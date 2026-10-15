@@ -12,7 +12,12 @@ const transportSchema = new mongoose.Schema(
 
     descriptionAr: String,
     descriptionEn: String,
-    capacity: Number,
+    capacity: {
+      type: Number,
+      required: true,
+      min: 1,
+      validate: Number.isInteger,
+    },
 
     specs: {
       // type: Object,
@@ -43,6 +48,20 @@ const transportSchema = new mongoose.Schema(
     isActive: {
       type: Boolean,
       default: true,
+    },
+    isDeleted: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    deletedAt: {
+      type: Date,
+      default: null,
+    },
+    deletedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
     },
   },
   { timestamps: true },

@@ -43,6 +43,11 @@ import {
 } from "./paymentTransaction-service.js";
 import { getPaymentProviderByIdService } from "./payment-provider-service.js";
 import { completeProviderPaymentService } from "./complete-provider-payment-service.js";
+import { appendConfirmedFinancialEvent } from "./payment-financial-event-service.js";
+import {
+  FINANCIAL_EVENT_TYPES,
+  FINANCIAL_EVIDENCE_SOURCES,
+} from "../../constants/payments/payment-financial-events.js";
 import {
   cancelProviderPayment,
   captureProviderPayment,
@@ -85,6 +90,123 @@ const hasExternalProvider = (transaction) =>
       String(transaction?.providerCode || "").trim(),
   );
 
+const ACTIVE_OPERATION_STATUSES = [
+  "CLAIMED",
+  "PROVIDER_PENDING",
+  "UNKNOWN",
+];
+
+const buildOperationKey = (type, transactionId) =>
+  `payment:${String(transactionId)}:${String(type).toLowerCase()}`;
+
+export const createFinancialOperationClaim = ({
+  PaymentTransactionModel = PaymentTransaction,
+} = {}) => async ({ transaction, type, amount = transaction.amount, operationKey = "" }) => {
+  const key = String(operationKey || "").trim() || buildOperationKey(type, transaction._id);
+  const claimed = await PaymentTransactionModel.findOneAndUpdate(
+    {
+      _id: transaction._id,
+      isDeleted: false,
+      status: transaction.status,
+      $or: [
+        { financialOperation: { $exists: false } },
+        { "financialOperation.status": { $in: ["FAILED"] } },
+        {
+          "financialOperation.status": "SUCCEEDED",
+          "financialOperation.type": { $ne: type },
+        },
+      ],
+    },
+    {
+      $set: {
+        financialOperation: {
+          type,
+          key,
+          status: "CLAIMED",
+          previousStatus: transaction.status,
+          amount,
+          currency: transaction.currency,
+          startedAt: new Date(),
+          completedAt: null,
+          providerOperationReference: "",
+          lastError: "",
+        },
+      },
+    },
+    { new: true, runValidators: true },
+  ).select("+financialOperation");
+
+  if (claimed) return { transaction: claimed, key, resume: false };
+
+  const current = await PaymentTransactionModel.findOne({
+    _id: transaction._id,
+    isDeleted: false,
+  }).select("+financialOperation");
+
+  if (current?.financialOperation?.key === key &&
+    Math.abs(Number(current.financialOperation.amount || 0) - Number(amount || 0)) >= 0.01) {
+    throw new AppError("FINANCIAL_EVENT_IDEMPOTENCY_CONFLICT", 409, "operationKey");
+  }
+
+  if (
+    current?.financialOperation?.key === key &&
+    current.financialOperation.status === "SUCCEEDED"
+  ) {
+    return { transaction: current, key, resume: true };
+  }
+
+  if (
+    current?.financialOperation?.key === key &&
+    current.financialOperation.status === "PROVIDER_PENDING"
+  ) {
+    return { transaction: current, key, providerPending: true };
+  }
+
+  const operationStatus = current?.financialOperation?.status;
+  if (ACTIVE_OPERATION_STATUSES.includes(operationStatus)) {
+    throw new AppError(
+      "PAYMENT_OPERATION_IN_PROGRESS",
+      409,
+      "financialOperation",
+    );
+  }
+  throw new AppError(
+    "PAYMENT_CONCURRENT_CHANGE",
+    409,
+    "financialOperation",
+  );
+};
+
+const claimFinancialOperation = createFinancialOperationClaim();
+
+const updateFinancialOperation = async ({
+  transactionId,
+  key,
+  status,
+  providerResult = null,
+  error = null,
+}) => PaymentTransaction.findOneAndUpdate(
+  {
+    _id: transactionId,
+    "financialOperation.key": key,
+  },
+  {
+    $set: {
+      "financialOperation.status": status,
+      "financialOperation.completedAt":
+        ["SUCCEEDED", "FAILED"].includes(status) ? new Date() : null,
+      "financialOperation.providerOperationReference":
+        providerResult?.operationReference ||
+        providerResult?.providerReference ||
+        "",
+      "financialOperation.lastError": error
+        ? String(error?.code || error?.message || error).slice(0, 1000)
+        : "",
+    },
+  },
+  { new: true },
+).select("+financialOperation");
+
 export const resolveAdminPaymentReference = (transaction = {}) =>
   transaction.paymentReference ||
   transaction.providerReference ||
@@ -94,6 +216,8 @@ export const resolveAdminPaymentReference = (transaction = {}) =>
 const executeExternalProviderOperation = async ({
   transaction,
   operation,
+  operationKey,
+  amount = transaction.amount,
 }) => {
   if (!hasExternalProvider(transaction)) return null;
 
@@ -113,9 +237,11 @@ const executeExternalProviderOperation = async ({
   const payload = {
     providerCode: transaction.providerCode || provider.code,
     referencedPaymentId: transaction.providerReference,
-    amount: transaction.amount,
+    amount,
     currency: transaction.currency,
     providerConfig,
+    operationKey,
+    paymentReference: transaction.paymentReference,
   };
   const operations = {
     capture: captureProviderPayment,
@@ -457,7 +583,7 @@ export const getPaymentTransactionDetailsAdminService =
         _id: transactionId,
         isDeleted: false,
       })
-        .select("+events")
+        .select("+events +financialOperation")
         .populate({
           path: "booking",
           select:
@@ -529,6 +655,14 @@ export const getPaymentTransactionDetailsAdminService =
         [],
       notes:
         transaction.notes || "",
+      operationState: transaction.financialOperation
+        ? {
+            type: transaction.financialOperation.type,
+            status: transaction.financialOperation.status,
+            startedAt: transaction.financialOperation.startedAt,
+            completedAt: transaction.financialOperation.completedAt,
+          }
+        : null,
       timeline:
         Array.isArray(transaction.events)
           ? transaction.events.map(
@@ -609,9 +743,39 @@ export const capturePaymentTransactionAdminService =
       );
     }
 
-    const providerResult = await executeExternalProviderOperation({
+    const claim = await claimFinancialOperation({
       transaction,
-      operation: "capture",
+      type: "CAPTURE",
+    });
+    let providerResult = null;
+
+    if (!claim.resume) {
+      try {
+        providerResult = await executeExternalProviderOperation({
+          transaction: claim.transaction,
+          operation: "capture",
+          operationKey: claim.key,
+        });
+      } catch (error) {
+        await updateFinancialOperation({
+          transactionId,
+          key: claim.key,
+          status: "UNKNOWN",
+          error,
+        });
+        throw error;
+      }
+    }
+
+    await appendConfirmedFinancialEvent({
+      transactionId,
+      operationKey: claim.key,
+      type: FINANCIAL_EVENT_TYPES.CAPTURE,
+      amount: providerResult?.amount || transaction.amount,
+      currency: providerResult?.currency || transaction.currency,
+      occurredAt: providerResult?.timestamp || new Date(),
+      evidenceSource: FINANCIAL_EVIDENCE_SOURCES.ADMIN,
+      providerReference: providerResult?.providerReference || transaction.providerReference,
     });
 
     let updated = await updatePaymentTransactionStatusService({
@@ -637,6 +801,13 @@ export const capturePaymentTransactionAdminService =
       },
     });
 
+    await updateFinancialOperation({
+      transactionId,
+      key: claim.key,
+      status: "SUCCEEDED",
+      providerResult,
+    });
+
     if (providerResult && updated.draftBooking) {
       await completeProviderPaymentService({ transactionId, req });
       updated = await findPaymentTransactionService({ transactionId });
@@ -659,19 +830,29 @@ export const refundPaymentTransactionAdminService =
   async ({
     transactionId,
     reason = "",
+    amount = null,
+    operationKey = "",
     userId = null,
     req = null,
   }) => {
     const transaction =
-      await findPaymentTransactionService({
-        transactionId,
-      });
+      await PaymentTransaction.findOne({ _id: transactionId, isDeleted: false })
+        .select("+financialEvents +financialOperation");
+    if (!transaction) throw new AppError("PAYMENT_TRANSACTION_NOT_FOUND", 404, "transactionId");
 
-    if (
-      transaction.status ===
-      PAYMENT_TRANSACTION_STATUSES.REFUNDED
-    ) {
-      return transaction;
+    if (transaction.status === PAYMENT_TRANSACTION_STATUSES.REFUNDED) return transaction;
+    if (transaction.status === PAYMENT_TRANSACTION_STATUSES.REFUND_PENDING) return transaction;
+
+    const captured = (transaction.financialEvents || [])
+      .filter((event) => event.type === FINANCIAL_EVENT_TYPES.CAPTURE)
+      .reduce((sum, event) => sum + Number(event.amount || 0), 0);
+    const refunded = (transaction.financialEvents || [])
+      .filter((event) => event.type === FINANCIAL_EVENT_TYPES.REFUND)
+      .reduce((sum, event) => sum + Number(event.amount || 0), 0);
+    const remainingCaptured = Math.round(Math.max(0, captured - refunded) * 100) / 100;
+    const requestedAmount = amount == null ? remainingCaptured : Math.round(Number(amount) * 100) / 100;
+    if (!(requestedAmount > 0) || requestedAmount > remainingCaptured) {
+      throw new AppError("PAYMENT_REFUND_EXCEEDS_CAPTURED", 409, "amount");
     }
 
     const allowedStatuses =
@@ -695,15 +876,75 @@ export const refundPaymentTransactionAdminService =
       );
     }
 
-    const providerResult = await executeExternalProviderOperation({
+    const claim = await claimFinancialOperation({
       transaction,
-      operation: "refund",
+      type: "REFUND",
+      amount: requestedAmount,
+      operationKey,
     });
 
-    return updatePaymentTransactionStatusService({
+    if (claim.providerPending) return claim.transaction;
+    if (claim.resume) return claim.transaction;
+
+    let providerResult = null;
+    if (!claim.resume) {
+      try {
+        providerResult = await executeExternalProviderOperation({
+          transaction: claim.transaction,
+          operation: "refund",
+          operationKey: claim.key,
+          amount: requestedAmount,
+        });
+      } catch (error) {
+        await updateFinancialOperation({
+          transactionId,
+          key: claim.key,
+          status: "UNKNOWN",
+          error,
+        });
+        throw error;
+      }
+    }
+
+    if (providerResult?.operationStatus === "PENDING") {
+      await updateFinancialOperation({
+        transactionId,
+        key: claim.key,
+        status: "PROVIDER_PENDING",
+        providerResult,
+      });
+
+      return updatePaymentTransactionStatusService({
+        transactionId,
+        toStatus: PAYMENT_TRANSACTION_STATUSES.REFUND_PENDING,
+        source: PAYMENT_TRANSACTION_EVENT_SOURCES.ADMIN,
+        eventCode: PAYMENT_TRANSACTION_EVENT_CODES.STATUS_CHANGED,
+        message: "Provider refund is pending confirmation",
+        updatedBy: userId,
+        req,
+        providerResult,
+        providerReference:
+          providerResult?.providerReference || undefined,
+        extraUpdates: { notes: String(reason || "").trim() },
+      });
+    }
+
+    await appendConfirmedFinancialEvent({
       transactionId,
-      toStatus:
-        PAYMENT_TRANSACTION_STATUSES.REFUNDED,
+      operationKey: claim.key,
+      type: FINANCIAL_EVENT_TYPES.REFUND,
+      amount: providerResult?.amount || requestedAmount,
+      currency: providerResult?.currency || claim.transaction.financialOperation?.currency || transaction.currency,
+      occurredAt: providerResult?.timestamp || new Date(),
+      evidenceSource: FINANCIAL_EVIDENCE_SOURCES.ADMIN,
+      providerReference: providerResult?.operationReference || providerResult?.providerReference || transaction.providerReference,
+    });
+
+    const updated = await updatePaymentTransactionStatusService({
+      transactionId,
+      toStatus: requestedAmount < remainingCaptured
+        ? PAYMENT_TRANSACTION_STATUSES.PARTIALLY_REFUNDED
+        : PAYMENT_TRANSACTION_STATUSES.REFUNDED,
       source:
         PAYMENT_TRANSACTION_EVENT_SOURCES.ADMIN,
       eventCode:
@@ -722,6 +963,14 @@ export const refundPaymentTransactionAdminService =
           String(reason || "").trim(),
       },
     });
+
+    await updateFinancialOperation({
+      transactionId,
+      key: claim.key,
+      status: "SUCCEEDED",
+      providerResult,
+    });
+    return updated;
   };
 
 /*
@@ -766,12 +1015,31 @@ export const cancelPaymentTransactionAdminService =
       );
     }
 
-    const providerResult = await executeExternalProviderOperation({
+    const claim = await claimFinancialOperation({
       transaction,
-      operation: "cancel",
+      type: "CANCEL",
     });
+    let providerResult = null;
 
-    return updatePaymentTransactionStatusService({
+    if (!claim.resume) {
+      try {
+        providerResult = await executeExternalProviderOperation({
+          transaction: claim.transaction,
+          operation: "cancel",
+          operationKey: claim.key,
+        });
+      } catch (error) {
+        await updateFinancialOperation({
+          transactionId,
+          key: claim.key,
+          status: "UNKNOWN",
+          error,
+        });
+        throw error;
+      }
+    }
+
+    const updated = await updatePaymentTransactionStatusService({
       transactionId,
       toStatus:
         PAYMENT_TRANSACTION_STATUSES.CANCELED,
@@ -793,4 +1061,91 @@ export const cancelPaymentTransactionAdminService =
           String(reason || "").trim(),
       },
     });
+
+    await updateFinancialOperation({
+      transactionId,
+      key: claim.key,
+      status: "SUCCEEDED",
+      providerResult,
+    });
+    return updated;
   };
+
+export const finalizePendingRefundService = async ({
+  transactionId,
+  succeeded,
+  providerResult = null,
+  req = null,
+}) => {
+  const transaction = await PaymentTransaction.findOne({
+    _id: transactionId,
+    isDeleted: false,
+  }).select("+financialOperation +financialEvents");
+
+  if (!transaction) {
+    throw new AppError("PAYMENT_TRANSACTION_NOT_FOUND", 404, "transactionId");
+  }
+
+  if (transaction.status === PAYMENT_TRANSACTION_STATUSES.REFUNDED) {
+    return transaction;
+  }
+
+  if (
+    transaction.status !== PAYMENT_TRANSACTION_STATUSES.REFUND_PENDING ||
+    transaction.financialOperation?.type !== "REFUND" ||
+    transaction.financialOperation?.status !== "PROVIDER_PENDING"
+  ) {
+    throw new AppError("PAYMENT_REFUND_CONFIRMATION_INVALID", 409, "status");
+  }
+
+  const key = transaction.financialOperation.key;
+  const captured = (transaction.financialEvents || [])
+    .filter((event) => event.type === FINANCIAL_EVENT_TYPES.CAPTURE)
+    .reduce((sum, event) => sum + Number(event.amount || 0), 0);
+  const refunded = (transaction.financialEvents || [])
+    .filter((event) => event.type === FINANCIAL_EVENT_TYPES.REFUND)
+    .reduce((sum, event) => sum + Number(event.amount || 0), 0);
+  const completesRefund = Number(transaction.financialOperation.amount || 0) >= captured - refunded;
+  const targetStatus = succeeded
+    ? (completesRefund
+      ? PAYMENT_TRANSACTION_STATUSES.REFUNDED
+      : PAYMENT_TRANSACTION_STATUSES.PARTIALLY_REFUNDED)
+    : transaction.financialOperation.previousStatus;
+
+  if (succeeded) {
+    await appendConfirmedFinancialEvent({
+      transactionId,
+      operationKey: key,
+      type: FINANCIAL_EVENT_TYPES.REFUND,
+      amount: providerResult?.amount || transaction.financialOperation.amount,
+      currency: providerResult?.currency || transaction.financialOperation.currency,
+      occurredAt: providerResult?.timestamp || new Date(),
+      evidenceSource: FINANCIAL_EVIDENCE_SOURCES.WEBHOOK,
+      providerReference: providerResult?.operationReference || providerResult?.providerReference || transaction.providerReference,
+    });
+  }
+
+  const updated = await updatePaymentTransactionStatusService({
+    transactionId,
+    toStatus: targetStatus,
+    source: PAYMENT_TRANSACTION_EVENT_SOURCES.PROVIDER,
+    eventCode: succeeded
+      ? PAYMENT_TRANSACTION_EVENT_CODES.PAYMENT_REFUNDED
+      : PAYMENT_TRANSACTION_EVENT_CODES.STATUS_CHANGED,
+    message: succeeded
+      ? "Provider refund confirmed"
+      : "Provider refund failed; captured payment state restored",
+    req,
+    providerResult,
+    providerReference: providerResult?.providerReference || undefined,
+  });
+
+  await updateFinancialOperation({
+    transactionId,
+    key,
+    status: succeeded ? "SUCCEEDED" : "FAILED",
+    providerResult,
+    error: succeeded ? null : "Provider refund failed",
+  });
+  return updated;
+};

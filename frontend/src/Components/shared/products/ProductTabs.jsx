@@ -115,7 +115,9 @@ export default function ProductTabs({
         onSelect={(key) => setActiveTab(key)}
         className="mb-4"
       >
-        {PRODUCT_CATEGORIES.map((category) => (
+        {PRODUCT_CATEGORIES.filter(
+          ({ key }) => mode === "admin" || key !== "transports",
+        ).map((category) => (
           <Tab
             key={category.key}
             eventKey={category.key}

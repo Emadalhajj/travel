@@ -29,6 +29,7 @@ export const createUser = asyncHandler(async (req, res) => {
     data: req.body,
     actor: req.user,
     profileImage: getProfileImage(req.files),
+    req,
   });
   res
     .status(201)
@@ -41,6 +42,7 @@ export const updateUser = asyncHandler(async (req, res) => {
     data: req.body,
     actor: req.user,
     profileImage: getProfileImage(req.files),
+    req,
   });
   res
     .status(200)
@@ -51,6 +53,7 @@ export const deleteUser = asyncHandler(async (req, res) => {
   const user = await deactivateUserService({
     targetUserId: req.params.id,
     actor: req.user,
+    req,
   });
   res
     .status(200)
@@ -65,6 +68,7 @@ export const toggleUserStatus = asyncHandler(async (req, res) => {
   const user = await toggleUserStatusService({
     targetUserId: req.params.id,
     actor: req.user,
+    req,
   });
   res.status(200).json({
     success: true,
@@ -80,6 +84,7 @@ export const changePasswordUser = asyncHandler(async (req, res) => {
     targetUserId: req.params.id,
     password: req.body.password,
     actor: req.user,
+    req,
   });
   res
     .status(200)

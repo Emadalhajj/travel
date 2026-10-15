@@ -2,6 +2,31 @@ import { useCallback, useState } from "react";
 
 const emptyDeleteModal = { show: false, id: null, name: "" };
 
+const cloneMediaFields = new Set([
+  "images",
+  "attachments",
+  "deleteimages",
+  "deletedimages",
+  "imagesdeleted",
+  "deleteattachments",
+]);
+
+const withoutCloneMedia = (value) => {
+  if (Array.isArray(value)) {
+    return value.map(withoutCloneMedia);
+  }
+
+  if (!value || Object.prototype.toString.call(value) !== "[object Object]") {
+    return value;
+  }
+
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !cloneMediaFields.has(key.toLowerCase().replace(/\[\]$/, "")))
+      .map(([key, nestedValue]) => [key, withoutCloneMedia(nestedValue)]),
+  );
+};
+
 export default function useAdminEntityCrudState({
   prepareForForm,
   prepareClone,
@@ -44,7 +69,7 @@ export default function useAdminEntityCrudState({
       const cloned = prepareClone
         ? prepareClone(item, prepared)
         : { ...prepared, _id: null };
-      setCurrentItem(cloned);
+      setCurrentItem(withoutCloneMedia(cloned));
       setFormMode("clone");
       setFormErrors({});
       setShowModal(true);

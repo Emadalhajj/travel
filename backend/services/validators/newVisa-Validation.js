@@ -25,7 +25,7 @@ export const createVisaSchema = Joi.object({
     }),
   }).required(),
 
-  visaType: Joi.string().required().messages({
+  visaType: Joi.string().hex().length(24).required().messages({
     "any.required": "نوع التأشيرة مطلوب",
   }),
 
@@ -65,7 +65,7 @@ export const updateVisaSchema = Joi.object({
     ar: Joi.string().min(5).max(1000),
     en: Joi.string().min(5).max(1000),
   }),
-  visaType: Joi.string(),
+  visaType: Joi.string().hex().length(24),
   price: Joi.number().positive(),
   duration: Joi.string().max(365),
   validity: Joi.string().max(365),

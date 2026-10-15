@@ -23,15 +23,14 @@ import {
   selectPublicDraftLoading,
 } from "../../../redux/public/bookingSlice";
 import useDraftBookingPartyForm from "../../../hooks/public-booking/useDraftBookingPartyForm";
-import { isRequirementVisible } from
-  "../../../config/public-booking/bookingRequirements";
+import { isRequirementVisible } from "../../../config/public-booking/bookingRequirements";
 
 export default function PublicBookingPartyPage() {
   const { draftId } = useParams();
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { t, i18n } = useTranslation();
-  const isArabic = i18n.language === "ar";
+  const { i18n } = useTranslation();
+  const isArabic = i18n.language?.startsWith("ar");
   const draftBooking = useSelector(selectPublicDraftBooking);
   const loading = useSelector(selectPublicDraftLoading);
   const submitLoading = useSelector(selectPublicBookingSubmitLoading);
@@ -70,9 +69,14 @@ export default function PublicBookingPartyPage() {
       );
       return;
     }
-    const packageType = String(draftBooking?.data?.packageType || "").toUpperCase();
+    const packageType = String(
+      draftBooking?.data?.packageType || "",
+    ).toUpperCase();
     const selectedPackage = draftBooking?.data?.selectedPackage;
-    const programId = selectedPackage?._id || selectedPackage?.id || draftBooking?.program?.programId;
+    const programId =
+      selectedPackage?._id ||
+      selectedPackage?.id ||
+      draftBooking?.program?.programId;
 
     if (packageType === "READY_PACKAGE" && programId) {
       navigate(`/programs/${programId}`);
@@ -99,18 +103,26 @@ export default function PublicBookingPartyPage() {
       <PageHeader
         eyebrowAr="تفاصيل الحجز"
         eyebrowEn="Booking Details"
-        titleAr={party.bookingType === "UMRAH"
-          ? "بيانات العميل والمعتمرين"
-          : isRequirementVisible(party.requirements.travelers)
-            ? "بيانات المسافرين"
-            : "بيانات الحجز"}
-        titleEn={party.bookingType === "UMRAH" ? "Customer and Travelers" : "Travelers"}
-        subtitleAr={party.bookingType === "UMRAH"
-          ? "أكمل بيانات العميل والمعتمرين والمستضيفين ثم انتقل للمراجعة."
-          : "أكمل فقط البيانات المطلوبة لهذه الخدمة ثم انتقل للمراجعة."}
-        subtitleEn={party.bookingType === "UMRAH"
-          ? "Complete customer, traveler, and host details, then continue to review."
-          : "Complete only the details required for this service, then continue to review."}
+        titleAr={
+          party.bookingType === "UMRAH"
+            ? "بيانات العميل والمعتمرين"
+            : isRequirementVisible(party.requirements.travelers)
+              ? "بيانات المسافرين"
+              : "بيانات الحجز"
+        }
+        titleEn={
+          party.bookingType === "UMRAH" ? "Customer and Travelers" : "Travelers"
+        }
+        subtitleAr={
+          party.bookingType === "UMRAH"
+            ? "أكمل بيانات العميل والمعتمرين والمستضيفين ثم انتقل للمراجعة."
+            : "أكمل فقط البيانات المطلوبة لهذه الخدمة ثم انتقل للمراجعة."
+        }
+        subtitleEn={
+          party.bookingType === "UMRAH"
+            ? "Complete customer, traveler, and host details, then continue to review."
+            : "Complete only the details required for this service, then continue to review."
+        }
       />
 
       <BookingProgressTimeline
@@ -119,7 +131,10 @@ export default function PublicBookingPartyPage() {
         steps={customPackageSteps}
       />
       <ErrorOverlay show={Boolean(error)} message={error} />
-      <ErrorOverlay show={Boolean(party.localError)} message={party.localError} />
+      <ErrorOverlay
+        show={Boolean(party.localError)}
+        message={party.localError}
+      />
 
       <PublicSectionCard>
         <BookingPartyDetailsForm
@@ -138,23 +153,32 @@ export default function PublicBookingPartyPage() {
           requirements={party.requirements}
         />
 
-        {isRequirementVisible(party.requirements.travelers) && party.availableSeats !== null && !party.canAddTraveler && (
-          <Alert variant="warning" className="mt-5 mb-0 rounded-4">
-            <p className="mb-1 fw-semibold">
-              {t(
-                "readyPackageCapacityReached",
-                "لا يمكن إضافة معتمر جديد لأن السعة المتاحة للبرنامج وصلت إلى الحد الأقصى.",
-              )}
-            </p>
-            <p className="mb-0 small">
-              {t("availableCapacity", "السعة المتاحة")}: {party.availableSeats}
-              {" — "}
-              {party.bookingType === "UMRAH"
-                ? t("currentTravelersCount", "عدد المعتمرين الحالي")
-                : t("currentTravelersCount", "عدد المسافرين الحالي")}: {party.travelersCount}
-            </p>
-          </Alert>
-        )}
+        {isRequirementVisible(party.requirements.travelers) &&
+          party.availableSeats !== null &&
+          !party.canAddTraveler && (
+            <Alert variant="warning" className="mt-5 mb-0 rounded-4">
+              <p className="mb-1 fw-semibold">
+                {isArabic
+                  ? "لا يمكن إضافة معتمر جديد لأن السعة المتاحة للبرنامج وصلت إلى الحد الأقصى."
+                  : party.bookingType === "UMRAH"
+                    ? "No additional pilgrim can be added because the program has reached its available capacity."
+                    : "No additional traveler can be added because the program has reached its available capacity."}
+              </p>
+              <p className="mb-0 small">
+                {isArabic ? "السعة المتاحة" : "Available capacity"}:{" "}
+                {party.availableSeats}
+                {" — "}
+                {isArabic
+                  ? party.bookingType === "UMRAH"
+                    ? "عدد المعتمرين الحالي"
+                    : "عدد المسافرين الحالي"
+                  : party.bookingType === "UMRAH"
+                    ? "Current pilgrims"
+                    : "Current travelers"}
+                : {party.travelersCount}
+              </p>
+            </Alert>
+          )}
 
         <div className="mt-8">
           <BookingWizardNavigation
@@ -163,9 +187,15 @@ export default function PublicBookingPartyPage() {
             disabled={party.saving}
             loading={party.saving}
             backLabel={isArabic ? "رجوع" : "Back"}
-            nextLabel={party.uploading
-              ? (isArabic ? "جاري رفع المرفقات..." : "Uploading attachments...")
-              : (isArabic ? "حفظ والانتقال للمراجعة" : "Save and review")}
+            nextLabel={
+              party.uploading
+                ? isArabic
+                  ? "جاري رفع المرفقات..."
+                  : "Uploading attachments..."
+                : isArabic
+                  ? "حفظ والانتقال للمراجعة"
+                  : "Save and review"
+            }
           />
         </div>
       </PublicSectionCard>
@@ -175,7 +205,11 @@ export default function PublicBookingPartyPage() {
         onHide={party.closeSaveConfirmation}
         onConfirm={handleConfirmedSave}
         title={isArabic ? "تأكيد حفظ المسودة" : "Confirm draft save"}
-        message={isArabic ? "هل تريد حفظ البيانات الحالية والانتقال إلى مراجعة المسودة؟" : "Save the current data and continue to draft review?"}
+        message={
+          isArabic
+            ? "هل تريد حفظ البيانات الحالية والانتقال إلى مراجعة المسودة؟"
+            : "Save the current data and continue to draft review?"
+        }
         confirmText={isArabic ? "نعم، حفظ ومتابعة" : "Save and continue"}
         cancelText={isArabic ? "العودة للنموذج" : "Back to form"}
         variant="success"

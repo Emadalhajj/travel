@@ -36,6 +36,8 @@ import {
 } from "../../../../redux/umrah/umrahProgramSlice";
 import PackageBasicInfoForm from "./PackageBasicInfoForm";
 import PageHeader from "../../../../Components/layout/PageHeader";
+import LoadingOverlay from "../../../../Components/common/feedback/LoadingOverlay";
+import ErrorOverlay from "../../../../Components/common/feedback/ErrorOverlay";
 
 export default function CreateUmrahPackagePage() {
   const dispatch = useDispatch();
@@ -48,6 +50,9 @@ export default function CreateUmrahPackagePage() {
 
   const { id } = useParams();
   const location = useLocation();
+  const [programLoading, setProgramLoading] = React.useState(Boolean(id));
+  const [programLoadError, setProgramLoadError] = React.useState("");
+  const [loadedProgramId, setLoadedProgramId] = React.useState(null);
 
   // const isEditMode = Boolean(id);
   const isEditMode = location.pathname.includes("/edit/");
@@ -65,6 +70,7 @@ export default function CreateUmrahPackagePage() {
     setFormErrors,
     addItem,
     removeItem,
+    updateAllocationWeight,
     buildPayload,
     canLoadProducts,
     loadPackageForEdit,
@@ -95,35 +101,66 @@ export default function CreateUmrahPackagePage() {
 
   //useEffect
   useEffect(() => {
-    if (!id) return;
+    if (!id) {
+      setProgramLoading(false);
+      setProgramLoadError("");
+      setLoadedProgramId(null);
+      return undefined;
+    }
+
+    let active = true;
+    setProgramLoading(true);
+    setProgramLoadError("");
+    setLoadedProgramId(null);
 
     const loadProgram = async () => {
-      const data = await dispatch(fetchOneUmrahProgram(id)).unwrap();
+      try {
+        const data = await dispatch(fetchOneUmrahProgram(id)).unwrap();
 
-      if (isCloneMode) {
-        loadPackageForEdit({
-          ...data,
-          _id: null,
-          nameAr: `${data.nameAr} (نسخة)`,
-          nameEn: `${data.nameEn} (copy)`,
-          status: "draft",
-        });
-      } else {
-        loadPackageForEdit(data);
+        if (!active) return;
 
-        //   toast.success(
-        //   isArabic
-        //     ? isEditMode
-        //       ? "تم تعديل برنامج العمرة بنجاح"
-        //       : "تم إنشاء برنامج العمرة بنجاح"
-        //     : isEditMode
-        //       ? "Umrah package updated successfully"
-        //       : "Umrah package created successfully",
-        // );
+        if (isCloneMode) {
+          loadPackageForEdit({
+            ...data,
+            _id: null,
+            nameAr: `${data.nameAr} (نسخة)`,
+            nameEn: `${data.nameEn} (copy)`,
+            status: "draft",
+          });
+        } else {
+          loadPackageForEdit(data);
+
+          //   toast.success(
+          //   isArabic
+          //     ? isEditMode
+          //       ? "تم تعديل برنامج العمرة بنجاح"
+          //       : "تم إنشاء برنامج العمرة بنجاح"
+          //     : isEditMode
+          //       ? "Umrah package updated successfully"
+          //       : "Umrah package created successfully",
+          // );
+        }
+
+        setLoadedProgramId(id);
+      } catch (requestError) {
+        if (!active) return;
+        setProgramLoadError(
+          requestError?.payload ||
+            requestError?.message ||
+            (isArabic
+              ? "تعذر تحميل بيانات البرنامج"
+              : "Unable to load program details"),
+        );
+      } finally {
+        if (active) setProgramLoading(false);
       }
     };
-    loadProgram();
-  }, [dispatch, id, isCloneMode, loadPackageForEdit]);
+
+    void loadProgram();
+    return () => {
+      active = false;
+    };
+  }, [dispatch, id, isArabic, isCloneMode, loadPackageForEdit]);
 
   const handleSavePackage = async () => {
     try {
@@ -174,67 +211,89 @@ export default function CreateUmrahPackagePage() {
     }
   };
 
+  const canRenderPackage =
+    !id || (loadedProgramId === id && !programLoading && !programLoadError);
+
   return (
-    <div className="container-fluid py-3">
+    <div className="container-fluid position-relative py-3">
       <PageHeader
         titleAr={isEditMode ? "تعديل برنامج العمرة" : "إنشاء برنامج عمرة جديد"}
         titleEn={isEditMode ? "Edit Umrah Package" : "Create New Umrah Package"}
         subtitleAr="قم بإدخال معلومات البرنامج ثم اختر الخدمات المتاحة حسب الفترة المحددة."
         subtitleEn="Enter package information, then select available services by date."
       />
+      <LoadingOverlay
+        show={
+          Boolean(id) &&
+          (programLoading || loadedProgramId !== id) &&
+          !programLoadError
+        }
+        text={
+          isArabic
+            ? "جارٍ تحميل بيانات البرنامج..."
+            : "Loading program details..."
+        }
+      />
+      <ErrorOverlay
+        show={Boolean(id && programLoadError)}
+        message={programLoadError}
+      />
 
-      <Row className="g-4">
-        <Col lg={8}>
-          <PackageBasicInfoForm
-            key={id && basicInfo.nameAr ? id : "new-program"}
-            ref={basicInfoFormRef}
-            initialData={basicInfo}
-            onSave={(data) => {
-              setBasicInfo((prev) => ({
-                ...prev,
-                ...data,
-              }));
-            }}
-            errors={formErrors}
-            loading={loadingSave}
-          />
+      {canRenderPackage && (
+        <Row className="g-4">
+          <Col lg={8}>
+            <PackageBasicInfoForm
+              key={id && basicInfo.nameAr ? id : "new-program"}
+              ref={basicInfoFormRef}
+              initialData={basicInfo}
+              onSave={(data) => {
+                setBasicInfo((prev) => ({
+                  ...prev,
+                  ...data,
+                }));
+              }}
+              errors={formErrors}
+              loading={loadingSave}
+            />
 
-          <div className="mt-4">
-            {!canLoadProducts && (
-              <Alert variant="info" className="rounded-4">
-                {isArabic
-                  ? "بعد تحديد تاريخ البداية والنهاية سيتم عرض الخدمات المتاحة تلقائياً."
-                  : "Available services will appear automatically after selecting start and end dates."}
-              </Alert>
-            )}
+            <div className="mt-4">
+              {!canLoadProducts && (
+                <Alert variant="info" className="rounded-4">
+                  {isArabic
+                    ? "بعد تحديد تاريخ البداية والنهاية سيتم عرض الخدمات المتاحة تلقائياً."
+                    : "Available services will appear automatically after selecting start and end dates."}
+                </Alert>
+              )}
 
-            <ProductTabs
-              startDate={basicInfo.startDate}
-              endDate={basicInfo.endDate}
-              availableProducts={availableProducts}
+              <ProductTabs
+                startDate={basicInfo.startDate}
+                endDate={basicInfo.endDate}
+                availableProducts={availableProducts}
+                selectedItems={selectedItems}
+                loading={loadingProducts}
+                error={productsError}
+                onAddItem={addItem}
+                onRemoveItem={removeItem}
+                mode="admin"
+              />
+            </div>
+          </Col>
+
+          <Col lg={4}>
+            <PackageSummaryPanel
               selectedItems={selectedItems}
-              loading={loadingProducts}
-              error={productsError}
-              onAddItem={addItem}
+              maxCapacity={basicInfo.maxCapacity}
+              discount={discount}
+              totals={totals}
+              loading={loadingSave}
               onRemoveItem={removeItem}
+              onAllocationWeightChange={updateAllocationWeight}
+              onAction={handleSavePackage}
               mode="admin"
             />
-          </div>
-        </Col>
-
-        <Col lg={4}>
-          <PackageSummaryPanel
-            selectedItems={selectedItems}
-            maxCapacity={basicInfo.maxCapacity}
-            discount={discount}
-            totals={totals}
-            loading={loadingSave}
-            onRemoveItem={removeItem}
-            onAction={handleSavePackage}
-  mode="admin"
-          />
-        </Col>
-      </Row>
+          </Col>
+        </Row>
+      )}
     </div>
   );
 }

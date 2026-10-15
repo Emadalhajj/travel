@@ -53,6 +53,8 @@ export const fetchPaymentProviders =
         return handleApiError(
           error,
           rejectWithValue,
+          "ar",
+          { structured: true },
         );
       }
     },
@@ -78,6 +80,8 @@ export const fetchPaymentProviderById =
         return handleApiError(
           error,
           rejectWithValue,
+          "ar",
+          { structured: true },
         );
       }
     },
@@ -103,6 +107,8 @@ export const createPaymentProvider =
         return handleApiError(
           error,
           rejectWithValue,
+          "ar",
+          { structured: true },
         );
       }
     },
@@ -132,6 +138,8 @@ export const updatePaymentProvider =
         return handleApiError(
           error,
           rejectWithValue,
+          "ar",
+          { structured: true },
         );
       }
     },
@@ -161,6 +169,8 @@ export const updatePaymentProviderStatus =
         return handleApiError(
           error,
           rejectWithValue,
+          "ar",
+          { structured: true },
         );
       }
     },
@@ -185,6 +195,8 @@ export const deletePaymentProvider =
         return handleApiError(
           error,
           rejectWithValue,
+          "ar",
+          { structured: true },
         );
       }
     },

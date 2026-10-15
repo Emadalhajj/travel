@@ -36,7 +36,7 @@ export default function CalendarField({
   const [viewYear, setViewYear] = useState(initialView.getFullYear());
   const [viewMonth, setViewMonth] = useState(initialView.getMonth());
   const containerRef = useRef(null);
-  const locale = isArabic ? "en-US" : "en-US";
+  const locale = isArabic ? "ar-SA" : "en-US";
 
   useEffect(() => {
     if (!selectedDate) return;

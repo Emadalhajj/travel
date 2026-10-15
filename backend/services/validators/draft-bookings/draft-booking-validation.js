@@ -8,6 +8,7 @@ const customerSchema = Joi.object({
 });
 
 const travelerSchema = Joi.object({
+  travelerId: Joi.string().trim().optional(),
   fullName: Joi.string().allow("", null),
   givenName: Joi.string().allow("", null),
   familyName: Joi.string().allow("", null),

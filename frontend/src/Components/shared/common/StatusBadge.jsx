@@ -43,8 +43,10 @@ const STATUS_TONES = {
   /* Payment */
   paid: "success",
   success: "success",
+  sent: "success",
   captured: "success",
   paid_pending_booking: "info",
+  refund_pending: "warning",
   partial: "info",
   rejected: "danger",
   refunded: "violet",
@@ -170,6 +172,11 @@ const LABELS = {
       en: "Paid, pending booking",
     },
 
+    refund_pending: {
+      ar: "الاسترداد قيد المعالجة",
+      en: "Refund pending",
+    },
+
     failed: {
       ar: "فشل الدفع",
       en: "Failed",
@@ -260,6 +267,11 @@ const LABELS = {
       ar: "مكتملة",
       en: "Completed",
     },
+  },
+  notification: {
+    pending: { ar: "قيد الإرسال", en: "Pending" },
+    sent: { ar: "تم الإرسال", en: "Sent" },
+    failed: { ar: "فشل الإرسال", en: "Failed" },
   },
 };
 

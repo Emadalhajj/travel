@@ -131,10 +131,6 @@ export const createExtraServiceSchema = ({ req, isArabic } = {}) => {
     isAlwaysAvailable: Joi.boolean().default(true),
     isActive: Joi.boolean().default(true),
 
-    // حقول إدارية (اختيارية)
-    createdBy: Joi.string().optional(),
-    updatedBy: Joi.string().optional(),
-
     // للتوافق مع FormData
     data: Joi.any().optional(),
     deleteImages: Joi.array().items(Joi.string()).optional(),

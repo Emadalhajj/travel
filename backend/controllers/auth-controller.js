@@ -8,8 +8,22 @@ import {
   registerUserService,
   requestPasswordResetService,
   resetPasswordService,
+  sanitizeUser,
   updateMyProfileService,
 } from "../services/auth/auth-service.js";
+import {
+  issueRefreshSession,
+  revokeCurrentRefreshSession,
+  rotateRefreshSession,
+} from "../services/auth/refresh-session-service.js";
+import {
+  CSRF_COOKIE,
+  REFRESH_COOKIE,
+  authCookieOptions,
+  clearRefreshCookie,
+  issueCsrfToken,
+  setRefreshCookie,
+} from "../middleware/security/auth-cookie-security.js";
 
 const GOOGLE_HANDOFF_COOKIE = "google_auth_handoff";
 const googleCookieOptions = () => ({
@@ -24,11 +38,18 @@ const frontendUrl = () =>
 
 export const register = asyncHandler(async (req, res) => {
   const result = await registerUserService({ data: req.body });
-  res.status(201).json({ message: "User registered successfully", ...result });
+  setRefreshCookie(res, await issueRefreshSession({ user: result.user, req }));
+  res.status(201).json({ message: "User registered successfully", ...result, csrfToken: issueCsrfToken(res) });
 });
 
 export const login = asyncHandler(async (req, res) => {
-  res.status(200).json(await loginUserService(req.body));
+  const result = await loginUserService(req.body);
+  setRefreshCookie(res, await issueRefreshSession({ user: result.user, req }));
+  res.status(200).json({ ...result, csrfToken: issueCsrfToken(res) });
+});
+
+export const getCurrentUser = asyncHandler(async (req, res) => {
+  res.status(200).json({ success: true, data: sanitizeUser(req.user) });
 });
 
 export const updateProfile = asyncHandler(async (req, res) => {
@@ -84,7 +105,30 @@ export const exchangeGoogleAuth = asyncHandler(async (req, res) => {
   const result = await exchangeGoogleAuthService({
     handoffToken: req.cookies?.[GOOGLE_HANDOFF_COOKIE],
   });
-  res.status(200).json({ success: true, ...result });
+  setRefreshCookie(res, await issueRefreshSession({ user: result.user, req }));
+  res.status(200).json({ success: true, ...result, csrfToken: issueCsrfToken(res) });
+});
+
+export const getAuthCsrfToken = asyncHandler(async (_req, res) => {
+  res.status(200).json({ success: true, csrfToken: issueCsrfToken(res) });
+});
+
+export const refreshAuthSession = asyncHandler(async (req, res) => {
+  const result = await rotateRefreshSession({ token: req.cookies?.[REFRESH_COOKIE], req });
+  setRefreshCookie(res, result.refreshToken);
+  res.status(200).json({
+    success: true,
+    token: result.accessToken,
+    user: sanitizeUser(result.user),
+    csrfToken: issueCsrfToken(res),
+  });
+});
+
+export const logout = asyncHandler(async (req, res) => {
+  await revokeCurrentRefreshSession({ token: req.cookies?.[REFRESH_COOKIE] });
+  clearRefreshCookie(res);
+  res.clearCookie(CSRF_COOKIE, authCookieOptions());
+  res.status(200).json({ success: true });
 });
 
 export const getGoogleFailureRedirect = () =>

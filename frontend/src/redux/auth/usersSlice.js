@@ -4,7 +4,6 @@ import {
   createUser,
   deleteUser,
   toggleUserStatus,
-  getUserById,
   changePasswordUser,
   updatedUser,
 } from "../../services/api/admin/users";
@@ -16,18 +15,6 @@ export const fetchUsers = createAsyncThunk(
     try {
       const res = await getAllUsers(params);
       return res.data.data || res.data; // // { users , total } تأكد من إرجاع البيانات بشكل صحيح
-    } catch (err) {
-      return handleApiError(err, rejectWithValue);
-    }
-  },
-);
-
-export const fetchUserById = createAsyncThunk(
-  "users/fetchUserById",
-  async (id, { rejectWithValue }) => {
-    try {
-      const res = await getUserById(id);
-      return res.data.data || res.data; // تأكد من إرجاع البيانات بشكل صحيح
     } catch (err) {
       return handleApiError(err, rejectWithValue);
     }
@@ -98,7 +85,6 @@ const usersSlice = createSlice({
   name: "users",
   initialState: {
     usersList: [],
-    currentUser: null, // لتخزين بيانات المستخدم الحالي عند التعديل
     total: 0,
     loading: {
       fetch: false,
@@ -124,18 +110,6 @@ const usersSlice = createSlice({
         state.total = action.payload?.total;
       })
       .addCase(fetchUsers.rejected, (state, action) => {
-        state.loading.fetch = false;
-        state.error = action.payload;
-      })
-      .addCase(fetchUserById.pending, (state) => {
-        state.loading.fetch = true;
-        state.error = null;
-      })
-      .addCase(fetchUserById.fulfilled, (state, action) => {
-        state.loading.fetch = false;
-        state.currentUser = action.payload;
-      })
-      .addCase(fetchUserById.rejected, (state, action) => {
         state.loading.fetch = false;
         state.error = action.payload;
       })

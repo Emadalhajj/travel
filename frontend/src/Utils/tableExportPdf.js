@@ -1,7 +1,10 @@
-import pdfMake from "pdfmake-rtl";
-import pdfFonts from "pdfmake-rtl/build/vfs_fonts";
 import { exportTablePDF as exportWithPdfMake } from "./tableExportCore";
 
-pdfMake.vfs = pdfFonts?.pdfMake?.vfs || pdfFonts?.vfs || {};
-
-export const exportTablePDF = (options) => exportWithPdfMake(options, pdfMake);
+export const exportTablePDF = async (options) => {
+  const [{ default: pdfMake }, { default: pdfFonts }] = await Promise.all([
+    import("pdfmake-rtl"),
+    import("pdfmake-rtl/build/vfs_fonts"),
+  ]);
+  pdfMake.vfs = pdfFonts?.pdfMake?.vfs || pdfFonts?.vfs || {};
+  return exportWithPdfMake(options, pdfMake);
+};

@@ -1,7 +1,7 @@
 import { auditLegacyTrips } from "./trip-migration-lib.js";
-import { printReport, withMigrationDatabase } from "./migration-runtime.js";
+import { printReport, withDmrReadOnlyDatabase } from "./migration-runtime.js";
 
-await withMigrationDatabase(async (db) => {
+await withDmrReadOnlyDatabase(async (db) => {
   const report = await auditLegacyTrips(db);
   printReport("Legacy Trips Audit (read-only)", report.counts);
   const reviews = report.classifications

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useTranslation } from "react-i18next";
 import { toast } from "react-toastify";
@@ -20,6 +20,7 @@ import {
 import { bankAccountFormConfig } from "../../../Components/common/ModalForms/payments/bankAccountFormConfig";
 import { buildQuery } from "../../../Utils/buildQuery";
 import { createHandleSave } from "../../../Utils/formData/createHandleSave";
+import { createHandleDelete } from "../../../Utils/formData/createHandleDelete";
 import { normalizeForForm } from "../../../Utils/formData/normalize";
 import { handleApiError } from "../../../Utils/handleApiError";
 import useAdminEntityCrudState from "../../../hooks/admin/useAdminEntityCrudState";
@@ -37,6 +38,33 @@ import ConfirmDialog from "../../../Components/common/ConfirmModal";
 import StatusBadge from "../../../Components/shared/common/StatusBadge";
 import AdminPageActions from "../../../Components/layout/AdminPageActions";
 
+const INITIAL_FILTERS = {
+  search: "",
+  currency: "",
+  isActive: "",
+  isPublic: "",
+};
+
+const ACTIVE_STATUS_OPTIONS = [
+  { value: "true", labelAr: "مفعل", labelEn: "Active" },
+  { value: "false", labelAr: "غير مفعل", labelEn: "Inactive" },
+];
+
+const PUBLIC_STATUS_OPTIONS = [
+  { value: "true", labelAr: "ظاهر للعملاء", labelEn: "Public" },
+  { value: "false", labelAr: "مخفي", labelEn: "Hidden" },
+];
+
+const prepareBankAccountClone = (account, normalized) => ({
+  ...normalized,
+  _id: null,
+  bankNameAr: `${account.bankNameAr || ""} (نسخة)`,
+  bankNameEn: `${account.bankNameEn || account.bankNameAr || ""} (Copy)`,
+  iban: "",
+  accountNumber: "",
+  isDefault: false,
+});
+
 export default function AdminBankAccountsPage() {
   const dispatch = useDispatch();
   const { i18n } = useTranslation();
@@ -46,18 +74,15 @@ export default function AdminBankAccountsPage() {
   const pagination = useSelector(selectBankAccountPagination);
   const loading = useSelector(selectBankAccountListLoading);
   const error = useSelector(selectBankAccountError);
-  const [filters, setFilters] = useState({
-    search: "",
-    currency: "",
-    isActive: "",
-    isPublic: "",
-  });
+  const [filters, setFilters] = useState(INITIAL_FILTERS);
 
   const formConfig = useMemo(() => bankAccountFormConfig(), []);
-  const listQuery = useMemo(
-    () => buildQuery(filters, { page: pagination.page, limit: pagination.limit }),
-    [filters, pagination.page, pagination.limit],
+
+  const prepareBankAccountForForm = useCallback(
+    (account) => normalizeForForm(account, formConfig),
+    [formConfig],
   );
+
   const {
     showModal,
     showDetails,
@@ -78,17 +103,46 @@ export default function AdminBankAccountsPage() {
     setFormErrors,
     setLoadingSave,
   } = useAdminEntityCrudState({
-    prepareForForm: (account) => normalizeForForm(account, formConfig),
-    prepareClone: (account, normalized) => ({
-      ...normalized,
-      _id: null,
-      bankNameAr: `${account.bankNameAr || ""} (نسخة)`,
-      bankNameEn: `${account.bankNameEn || account.bankNameAr || ""} (Copy)`,
-      iban: "",
-      accountNumber: "",
-      isDefault: false,
-    }),
+    prepareForForm: prepareBankAccountForForm,
+    prepareClone: prepareBankAccountClone,
   });
+
+  const filterConfig = useMemo(
+    () => ({
+      search: {
+        type: "text",
+        col: 3,
+        placeholder: isArabic
+          ? "بحث بالبنك أو الآيبان"
+          : "Search bank or IBAN",
+      },
+      currency: {
+        type: "select",
+        col: 3,
+        options: CURRENCY_OPTIONS,
+      },
+      isActive: {
+        type: "select",
+        col: 3,
+        options: ACTIVE_STATUS_OPTIONS,
+      },
+      isPublic: {
+        type: "select",
+        col: 3,
+        options: PUBLIC_STATUS_OPTIONS,
+      },
+    }),
+    [isArabic],
+  );
+
+  const listQuery = useMemo(
+    () =>
+      buildQuery(filters, {
+        page: pagination.page,
+        limit: pagination.limit,
+      }),
+    [filters, pagination.page, pagination.limit],
+  );
 
   useEffect(() => {
     dispatch(fetchBankAccounts(listQuery));
@@ -110,17 +164,16 @@ export default function AdminBankAccountsPage() {
     useFormData: false,
   });
 
-  const confirmDelete = async () => {
-    try {
-      await dispatch(deleteBankAccount(deleteModal.id)).unwrap();
-      toast.success(isArabic ? "تم حذف الحساب البنكي" : "Bank account deleted");
-      dispatch(fetchBankAccounts(listQuery));
-    } catch (err) {
-      toast.error(handleApiError(err, (message) => message, lang));
-    } finally {
-      closeDelete();
-    }
-  };
+  const handleDelete = createHandleDelete({
+    dispatch,
+    deleteAction: deleteBankAccount,
+    refreshAction: () => fetchBankAccounts(listQuery),
+    toast,
+    lang,
+    closeDelete,
+    successMessageAr: "تم حذف الحساب البنكي",
+    successMessageEn: "Bank account deleted",
+  });
 
   const handleStatusChange = async (account, field, value) => {
     try {
@@ -135,9 +188,13 @@ export default function AdminBankAccountsPage() {
   };
 
   const accountName = (account) =>
-    (isArabic ? account.bankNameAr : account.bankNameEn || account.bankNameAr) || "-";
+    (isArabic
+      ? account.bankNameAr
+      : account.bankNameEn || account.bankNameAr) || "-";
   const holderName = (account) =>
-    (isArabic ? account.accountNameAr : account.accountNameEn || account.accountNameAr) || "-";
+    (isArabic
+      ? account.accountNameAr
+      : account.accountNameEn || account.accountNameAr) || "-";
 
   const columns = [
     {
@@ -175,37 +232,70 @@ export default function AdminBankAccountsPage() {
     },
   ];
 
+  const unavailable = isArabic ? "غير متوفر" : "Not available";
+
+  const detailsFields = [
+    {
+      label: isArabic ? "اسم البنك" : "Bank Name",
+      value: currentAccount ? accountName(currentAccount) : unavailable,
+    },
+    {
+      label: isArabic ? "اسم الحساب" : "Account Name",
+      value: currentAccount ? holderName(currentAccount) : unavailable,
+    },
+    {
+      label: isArabic ? "اسم المستفيد" : "Beneficiary",
+      value: currentAccount?.beneficiaryName || unavailable,
+    },
+    {
+      label: isArabic ? "رقم الحساب" : "Account Number",
+      value: currentAccount?.accountNumber || unavailable,
+    },
+    {
+      label: isArabic ? "الآيبان" : "IBAN",
+      value: currentAccount?.iban || unavailable,
+    },
+    {
+      label: "SWIFT / BIC",
+      value: currentAccount?.swiftCode || unavailable,
+    },
+    {
+      label: isArabic ? "العملة" : "Currency",
+      value: currentAccount?.currency || unavailable,
+    },
+    {
+      label: isArabic ? "الحالة" : "Status",
+      value: currentAccount?.isActive
+        ? isArabic
+          ? "مفعل"
+          : "Active"
+        : isArabic
+          ? "غير مفعل"
+          : "Inactive",
+    },
+  ];
+
   return (
     <div className="container-fluid py-3">
       <PageHeader titleAr="إدارة الحسابات البنكية" titleEn="Bank Accounts Management" subtitleAr="إدارة الحسابات البنكية الخاصة بطرق الدفع" subtitleEn="Manage payment bank accounts" actions={<AdminPageActions><ActionButton action="add" size="md" label={isArabic ? "إضافة حساب بنكي" : "Add Bank Account"} onClick={openCreate} /><ExportTableButtons data={bankAccountsList} columns={columns} fileName="bank-accounts" lang={lang} title={isArabic ? "الحسابات البنكية" : "Bank Accounts"} /></AdminPageActions>} />
-      <EntityFilter filters={filters} setFilters={setFilters} config={{
-        search: { type: "text", col: 3, placeholder: isArabic ? "بحث بالبنك أو الآيبان" : "Search bank or IBAN" },
-        currency: { type: "select", col: 3, options: CURRENCY_OPTIONS },
-        isActive: { type: "select", col: 3, options: [
-          { value: "true", labelAr: "مفعل", labelEn: "Active" },
-          { value: "false", labelAr: "غير مفعل", labelEn: "Inactive" },
-        ] },
-        isPublic: { type: "select", col: 3, options: [
-          { value: "true", labelAr: "ظاهر للعملاء", labelEn: "Public" },
-          { value: "false", labelAr: "مخفي", labelEn: "Hidden" },
-        ] },
-      }} />
+      <EntityFilter
+        filters={filters}
+        setFilters={setFilters}
+        config={filterConfig}
+      />
       <LoadingOverlay show={loading} />
       <ErrorOverlay show={Boolean(error)} message={error} />
       <UniversalTable columns={columns} data={bankAccountsList} lang={lang} emptyMessage={isArabic ? "لا توجد حسابات بنكية" : "No bank accounts found"} />
       <PaginationComponent total={pagination.total} page={pagination.page} limit={pagination.limit} totalPages={pagination.totalPages} onPageChange={(page) => dispatch(setPage(page))} onLimitChange={(limit) => dispatch(setLimit(limit))} />
       <UniversalFormModal show={showModal} onHide={closeForm} onSave={(data) => handleSave(data, { formMode, currentItem: currentAccount })} config={formConfig} initialData={currentAccount} titleAr={formMode === "edit" ? "تعديل الحساب البنكي" : "إضافة حساب بنكي"} titleEn={formMode === "edit" ? "Edit Bank Account" : "Add Bank Account"} errors={formErrors} loading={loadingSave} />
-      <EntityDetailsModal show={showDetails} onHide={closeDetails} title={isArabic ? "تفاصيل الحساب البنكي" : "Bank Account Details"} entity={currentAccount} fields={[
-        { label: isArabic ? "اسم البنك" : "Bank Name", value: currentAccount ? accountName(currentAccount) : "-" },
-        { label: isArabic ? "اسم الحساب" : "Account Name", value: currentAccount ? holderName(currentAccount) : "-" },
-        { label: isArabic ? "اسم المستفيد" : "Beneficiary", value: currentAccount?.beneficiaryName || "-" },
-        { label: isArabic ? "رقم الحساب" : "Account Number", value: currentAccount?.accountNumber || "-" },
-        { label: isArabic ? "الآيبان" : "IBAN", value: currentAccount?.iban || "-" },
-        { label: "SWIFT / BIC", value: currentAccount?.swiftCode || "-" },
-        { label: isArabic ? "العملة" : "Currency", value: currentAccount?.currency || "SAR" },
-        { label: isArabic ? "الحالة" : "Status", value: currentAccount?.isActive ? (isArabic ? "مفعل" : "Active") : (isArabic ? "غير مفعل" : "Inactive") },
-      ]} />
-      <ConfirmDialog show={deleteModal.show} onHide={closeDelete} onConfirm={confirmDelete} title={isArabic ? "تأكيد الحذف" : "Confirm Delete"} message={isArabic ? `هل أنت متأكد من حذف ${deleteModal.name}؟` : `Are you sure you want to delete ${deleteModal.name}?`} confirmText={isArabic ? "نعم، احذف" : "Yes, Delete"} cancelText={isArabic ? "إلغاء" : "Cancel"} variant="danger" />
+      <EntityDetailsModal
+        show={showDetails}
+        onHide={closeDetails}
+        title={isArabic ? "تفاصيل الحساب البنكي" : "Bank Account Details"}
+        entity={currentAccount}
+        fields={detailsFields}
+      />
+      <ConfirmDialog show={deleteModal.show} onHide={closeDelete} onConfirm={() => handleDelete(deleteModal.id)} title={isArabic ? "تأكيد الحذف" : "Confirm Delete"} message={isArabic ? `هل أنت متأكد من حذف ${deleteModal.name}؟` : `Are you sure you want to delete ${deleteModal.name}?`} confirmText={isArabic ? "نعم، احذف" : "Yes, Delete"} cancelText={isArabic ? "إلغاء" : "Cancel"} variant="danger" />
     </div>
   );
 }

@@ -32,7 +32,24 @@ const repository = (overrides = {}) => ({
     bookingStatus: "confirmed",
     paymentStatus: "paid",
     customer: { name: "Customer" },
-    pilgrims: [],
+    pilgrims: [{
+      firstNameAr: "محمد",
+      lastNameAr: "علي",
+      passportNumber: "P123",
+      nationality: "SA",
+      passportImage: "/private/passport.jpg",
+      mobile: "0500000000",
+    }],
+    serviceType: "VISA",
+    fulfillment: { status: "in_progress", currentStep: "DOCUMENTS_REVIEW", serviceType: "VISA" },
+    bookingItems: {
+      visa: {
+        itemId: "507f191e810c19729de860ff",
+        nameAr: "تأشيرة",
+        status: "requested",
+        internalCredential: "must-not-leak",
+      },
+    },
     pricing: { totalPrice: 100, currency: "SAR" },
     createdAt: new Date("2026-08-01T00:00:00Z"),
   }),
@@ -165,6 +182,20 @@ test("operations response does not expose raw provider data or audit secrets", a
   assert.equal(serialized.includes('"password":"hidden"'), false);
   assert.equal(serialized.includes('"apiKey":"hidden"'), false);
   assert.equal(result.audit[0].after.password, "[REDACTED]");
+  assert.deepEqual(result.booking.fulfillment.workflow, [
+    "REQUEST_RECEIVED",
+    "DOCUMENTS_REVIEW",
+    "APPLICATION_SUBMITTED",
+    "UNDER_PROCESSING",
+    "VISA_ISSUED",
+    "DELIVERED",
+  ]);
+  assert.equal(result.booking.pilgrims[0].passportNumber, "P123");
+  assert.equal("passportImage" in result.booking.pilgrims[0], false);
+  assert.equal("mobile" in result.booking.pilgrims[0], false);
+  assert.equal(result.booking.bookedServices[0].type, "visa");
+  assert.equal(JSON.stringify(result.booking.bookedServices).includes("must-not-leak"), false);
+  assert.equal("bookingItems" in result.booking, false);
 });
 
 test("pagination is bounded and operational filters are validated", () => {
@@ -173,6 +204,7 @@ test("pagination is bounded and operational filters are validated", () => {
     bookingStatus: "confirmed",
     paymentStatus: "paid",
     paymentMethod: PAYMENT_METHOD_CODES.CARD,
+    fulfillmentStatus: "in_progress",
     paymentMethodBookingIds: [bookingId],
     dateFrom: "2026-08-01",
     dateTo: "2026-08-20",
@@ -180,9 +212,14 @@ test("pagination is bounded and operational filters are validated", () => {
   });
   assert.equal(filter.bookingStatus, "confirmed");
   assert.equal(filter.paymentStatus, "paid");
+  assert.equal(filter["fulfillment.status"], "in_progress");
   assert.equal(filter.createdAt.$lte.toISOString(), "2026-08-20T23:59:59.999Z");
   assert.equal(filter.$and.length, 2);
   assert.throws(() => buildOperationsBookingFilter({ bookingStatus: "unknown" }), ({ field }) => field === "bookingStatus");
+  assert.throws(
+    () => buildOperationsBookingFilter({ fulfillmentStatus: "unknown" }),
+    ({ field }) => field === "fulfillmentStatus",
+  );
 });
 
 test("operations list applies filters, bounded pagination and derived attention", async () => {
@@ -196,6 +233,8 @@ test("operations list applies filters, bounded pagination and derived attention"
         bookingNumber: "BK-000001",
         bookingStatus: "confirmed",
         paymentStatus: "pending",
+        serviceType: "VISA",
+        fulfillment: { status: "action_required", currentStep: "DOCUMENTS_REVIEW", serviceType: "VISA" },
         createdAt: new Date("2026-08-10T00:00:00Z"),
       }];
     },
@@ -219,6 +258,9 @@ test("operations list applies filters, bounded pagination and derived attention"
   assert.equal(receivedQuery.limit, 100);
   assert.equal(receivedQuery.filter.bookingStatus, "confirmed");
   assert.equal(result.items[0].attentionRequired, true);
+  assert.equal(result.items[0].fulfillment.status, "action_required");
+  assert.equal(result.items[0].fulfillment.progress, 33);
+  assert.equal("pilgrims" in result.items[0], false);
   assert.equal(result.pagination.total, 1);
 });
 

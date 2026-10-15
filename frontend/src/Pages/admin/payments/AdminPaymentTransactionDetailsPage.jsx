@@ -73,8 +73,17 @@ export default function AdminPaymentTransactionDetailsPage() {
   }, [dispatch, transactionId]);
 
   const status = String(transaction?.status || "").toUpperCase();
+  const operationStatus = String(
+    transaction?.operationState?.status || "",
+  ).toUpperCase();
+  const operationBlocked = [
+    "CLAIMED",
+    "PROVIDER_PENDING",
+    "UNKNOWN",
+  ].includes(operationStatus);
   const availableActions = useMemo(() => ({
     approve:
+      !operationBlocked &&
       transaction?.paymentMethodCode === "BANK_TRANSFER" &&
       [
         "PENDING_VERIFICATION",
@@ -82,16 +91,20 @@ export default function AdminPaymentTransactionDetailsPage() {
         "PAID_PENDING_BOOKING",
       ].includes(status),
     reject:
+      !operationBlocked &&
       transaction?.paymentMethodCode === "BANK_TRANSFER" &&
       ["PENDING_VERIFICATION", "PENDING_REVIEW"].includes(status),
-    capture: transaction?.providerCode
+    capture: !operationBlocked && (transaction?.providerCode
       ? status === "AUTHORIZED"
-      : ["AUTHORIZED", "PENDING_REVIEW"].includes(status),
+      : ["AUTHORIZED", "PENDING_REVIEW"].includes(status)),
     verify:
+      !operationBlocked &&
       Boolean(transaction?.providerCode) &&
       ["INITIATED", "PROCESSING"].includes(status),
-    refund: ["CAPTURED", "SUCCESS", "PAID_PENDING_BOOKING"].includes(status),
-    cancel: [
+    refund:
+      !operationBlocked &&
+      ["CAPTURED", "SUCCESS", "PAID_PENDING_BOOKING"].includes(status),
+    cancel: !operationBlocked && [
       "INITIATED",
       "PENDING",
       "PENDING_PROOF",
@@ -101,7 +114,7 @@ export default function AdminPaymentTransactionDetailsPage() {
       "PROCESSING",
       "AUTHORIZED",
     ].includes(status),
-  }), [status, transaction]);
+  }), [operationBlocked, status, transaction]);
 
   const timeline = useMemo(
     () => [...(transaction?.timeline || [])].sort(
@@ -271,6 +284,17 @@ export default function AdminPaymentTransactionDetailsPage() {
 
       {transaction && !error && (
         <div className="d-grid gap-4">
+          {operationBlocked && (
+            <div className="alert alert-warning mb-0" role="status">
+              {operationStatus === "UNKNOWN"
+                ? (isArabic
+                    ? "نتيجة العملية لدى مزود الدفع غير محسومة. أُوقفت إعادة المحاولة الآلية لحين التسوية."
+                    : "The provider operation outcome is ambiguous. Automatic retry is blocked until reconciliation.")
+                : (isArabic
+                    ? "توجد عملية مالية قيد المعالجة لدى مزود الدفع."
+                    : "A financial operation is currently being processed by the payment provider.")}
+            </div>
+          )}
           <PublicSectionCard
             title={isArabic ? "ملخص المعاملة" : "Transaction summary"}
             subtitle={isArabic ? "البيانات التشغيلية الآمنة للمعاملة." : "Safe operational transaction data."}

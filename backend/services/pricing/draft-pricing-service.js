@@ -3,16 +3,23 @@ import mongoose from "mongoose";
 import ExtraService from "../../models/extra-services/extra-service-model.js";
 import RoomType from "../../models/hotels/roomType-model.js";
 import TripDeparture from "../../models/transportition/trip-departure-model.js";
+import Trip from "../../models/transportition/trip-model.js";
 import UmrahProgram from "../../models/umrah-programs/umrah-program-model.js";
 import VehicleRental from "../../models/transportition/vehicle-rental-model.js";
 import Visa from "../../models/visa-model.js";
+import Transport from "../../models/transportition/transport-model.js";
 import AppError from "../../utils/AppError.js";
 import { getPriceForDate } from "./priceEngine.js";
 import { calculatePricingQuote } from "./pricing-calculator.js";
 import { resolveProductPricingLineInput } from "./product-pricing-policy.js";
+import { applyComponentPricingSnapshots } from "./component-financial-allocation-service.js";
 import { getDatesBetween } from "../availability/inventory-availability-service.js";
 import { isAccommodationServiceType } from "../../constants/booking/service-types.js";
 import { roundPrice } from "../../utils/roundPrice.js";
+import {
+  calculateRequiredVehicles,
+  resolveRentalDurationUnits,
+} from "../vehicle-rentals/vehicle-rental-contract.js";
 
 const CATEGORY_DOMAIN = Object.freeze({
   room: "ROOM_TYPE",
@@ -28,6 +35,8 @@ const CATEGORY_DOMAIN = Object.freeze({
   ticket: "TRIP_DEPARTURE",
   flight: "TRIP_DEPARTURE",
   flights: "TRIP_DEPARTURE",
+  ziyarat: "TRIP_DEPARTURE",
+  ziyarats: "TRIP_DEPARTURE",
   extras: "EXTRA_SERVICE",
   extraservice: "EXTRA_SERVICE",
   extraservices: "EXTRA_SERVICE",
@@ -80,9 +89,13 @@ const ensureObjectId = (value, field) => {
 };
 
 const activeFilterFor = (domain, id) => {
-  const filter = { _id: id, isActive: { $ne: false } };
-  if (domain !== "VISA") filter.isDeleted = { $ne: true };
+  const filter = {
+    _id: id,
+    isActive: { $ne: false },
+    isDeleted: { $ne: true },
+  };
   if (domain === "TRIP_DEPARTURE") filter.status = "SCHEDULED";
+  if (domain === "EXTRA_SERVICE") filter.isActive = true;
   return filter;
 };
 
@@ -109,8 +122,85 @@ const seasonalUnitPrice = ({ domain, product, draft }) => {
   return getPriceForDate(date, product.pricing).price;
 };
 
+const rentalPeriodOf = (draft = {}) => ({
+  startDate: draft.vehicleRental?.startDate || draft.program?.startDate || draft.data?.searchCriteria?.startDate,
+  endDate: draft.vehicleRental?.endDate || draft.program?.endDate || draft.data?.searchCriteria?.endDate,
+});
+
+const rentalUnitDates = ({ rentalType, startDate, units }) => {
+  const dates = [];
+  const cursor = new Date(startDate);
+  for (let index = 0; index < units; index += 1) {
+    dates.push(new Date(cursor));
+    if (rentalType === "hourly") cursor.setUTCHours(cursor.getUTCHours() + 1);
+    else if (rentalType === "daily") cursor.setUTCDate(cursor.getUTCDate() + 1);
+    else if (rentalType === "monthly") cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+    else if (rentalType === "yearly") cursor.setUTCFullYear(cursor.getUTCFullYear() + 1);
+  }
+  return dates;
+};
+
+const buildVehicleRentalPricingInput = async ({ product, draft, travelersCount }) => {
+  const transport = await Transport.findOne({
+    _id: product.transport,
+    isActive: true,
+    isDeleted: { $ne: true },
+    capacity: { $gte: 1 },
+  }).lean();
+  if (!transport) {
+    throw new AppError("VEHICLE_RENTAL_TRANSPORT_UNAVAILABLE", 409, "selectedProducts.productId");
+  }
+
+  const requiredVehicles = calculateRequiredVehicles({
+    pilgrimsCount: travelersCount,
+    capacity: transport.capacity,
+  });
+  const { startDate, endDate } = rentalPeriodOf(draft);
+  const durationUnits = resolveRentalDurationUnits({
+    rentalType: product.rentalType,
+    startDate,
+    endDate,
+  });
+  const unitDates = product.rentalType === "trip"
+    ? [startDate || null]
+    : rentalUnitDates({ rentalType: product.rentalType, startDate, units: durationUnits });
+  const rates = unitDates.map((date) => date
+    ? getPriceForDate(date, product.pricing, { endExclusive: true })
+    : { price: product.pricing?.basePrice || 0, source: "base" });
+  const pricePerVehicle = roundPrice(rates.reduce((sum, rate) => sum + Number(rate.price || 0), 0));
+  const input = resolveProductPricingLineInput({
+    domain: "VEHICLE_RENTAL",
+    product,
+    unitPrice: pricePerVehicle,
+    priceSource: rates.some(({ source }) => source === "period") ? "seasonal" : "base",
+    chargeType: "PER_UNIT",
+    quantity: requiredVehicles,
+  });
+  return {
+    ...input,
+    breakdown: {
+      type: "VEHICLE_RENTAL",
+      rentalType: product.rentalType,
+      startDate: startDate || null,
+      endDate: endDate || null,
+      durationUnits,
+      requiredVehicles,
+      passengerCapacityPerUnit: transport.capacity,
+      transportId: String(transport._id),
+      rates: rates.map((rate, index) => ({
+        date: unitDates[index],
+        rate: Number(rate.price || 0),
+        source: rate.source,
+      })),
+    },
+  };
+};
+
 const buildLocalProductInput = async ({ item, draft, travelersCount }) => {
   const domain = resolveDomain(item);
+  const selectionKey = normalizeKey(
+    item.category || item.type || item.productType || item.serviceType,
+  );
   if (!domain) {
     throw new AppError("PRICING_PRODUCT_TYPE_UNSUPPORTED", 400, "selectedProducts.type");
   }
@@ -118,13 +208,48 @@ const buildLocalProductInput = async ({ item, draft, travelersCount }) => {
   // authoritative selling price of its own. Priced vehicle rental selections
   // are handled by VEHICLE_RENTAL; never infer a transport price from client
   // snapshots or a generic fallback chain.
-  if (domain === "TRANSPORT_RESOURCE") return null;
+  if (domain === "TRANSPORT_RESOURCE") {
+    throw new AppError(
+      "TRANSPORT_RESOURCE_NOT_SELLABLE",
+      400,
+      "selectedProducts.type",
+    );
+  }
   const productId = productIdOf(item);
   ensureObjectId(productId, "selectedProducts.productId");
   const Model = MODEL_BY_DOMAIN[domain];
   const product = await Model.findOne(activeFilterFor(domain, productId)).lean();
   if (!product) {
     throw new AppError("PRICING_PRODUCT_UNAVAILABLE", 409, "selectedProducts.productId");
+  }
+  if (["ziyarat", "ziyarats"].includes(selectionKey)) {
+    const trip = await Trip.findOne({
+      _id: product.tripId,
+      type: "LAND",
+      subtype: { $in: ["TOUR", "ACTIVITY"] },
+      isActive: true,
+      isDeleted: { $ne: true },
+    }).lean();
+    if (!trip) {
+      throw new AppError("PRICING_PRODUCT_UNAVAILABLE", 409, "selectedProducts.productId");
+    }
+  }
+  if (domain === "VEHICLE_RENTAL") {
+    return buildVehicleRentalPricingInput({ product, draft, travelersCount });
+  }
+  if (domain === "EXTRA_SERVICE") {
+    return {
+      ...resolveProductPricingLineInput({
+        domain,
+        product,
+        chargeType: "PER_TRAVELER",
+        quantity: travelersCount,
+      }),
+      breakdown: {
+        type: "EXTRA_SERVICE",
+        isAlwaysAvailable: product.isAlwaysAvailable === true,
+      },
+    };
   }
   const { chargeType, quantity } = resolveQuantity({ domain, item, travelersCount });
   const resolvedSeasonalPrice = seasonalUnitPrice({ domain, product, draft });
@@ -140,7 +265,10 @@ const buildLocalProductInput = async ({ item, draft, travelersCount }) => {
 
 const buildProgramInput = async ({ draft, travelersCount }) => {
   const selected = draft.data?.selectedPackage || {};
-  const programId = selected._id || selected.id || selected.refId || selected.programId || draft.program?.programId;
+  const readyPackage = String(draft.bookingContext || "").toUpperCase() === "READY_PACKAGE";
+  const programId = readyPackage
+    ? draft.program?.programId
+    : selected._id || selected.id || selected.refId || selected.programId || draft.program?.programId;
   if (!programId) return null;
   ensureObjectId(programId, "program.programId");
   const program = await UmrahProgram.findOne({
@@ -249,12 +377,29 @@ export const buildAccommodationPricingInput = async (
 };
 
 export const buildAuthoritativeDraftQuote = async ({ draft, coupon = null, now = new Date() }) => {
+  if (
+    String(draft?.bookingContext || "").toUpperCase() === "SERVICE" &&
+    String(draft?.serviceType || "").toUpperCase() === "TRANSPORT"
+  ) {
+    throw new AppError(
+      "TRANSPORT_RESOURCE_NOT_SELLABLE",
+      400,
+      "serviceType",
+    );
+  }
+
   const externalInput = buildExternalFlightInput(draft);
-  if (externalInput) return calculatePricingQuote([externalInput], { now });
+  if (externalInput) {
+    const quote = calculatePricingQuote([externalInput], { now });
+    applyComponentPricingSnapshots(draft, quote);
+    return quote;
+  }
 
   const accommodationInput = await buildAccommodationPricingInput(draft);
   if (accommodationInput) {
-    return calculatePricingQuote([accommodationInput], { now, coupon });
+    const quote = calculatePricingQuote([accommodationInput], { now, coupon });
+    applyComponentPricingSnapshots(draft, quote);
+    return quote;
   }
 
   const travelersCount = travelerCountOf(draft);
@@ -272,7 +417,9 @@ export const buildAuthoritativeDraftQuote = async ({ draft, coupon = null, now =
   }
 
   if (!lines.length) throw new AppError("PRICING_LINES_REQUIRED", 400, "selectedProducts");
-  return calculatePricingQuote(lines, { now, coupon });
+  const quote = calculatePricingQuote(lines, { now, coupon });
+  applyComponentPricingSnapshots(draft, quote);
+  return quote;
 };
 
 const quoteFingerprint = (quote = {}) => JSON.stringify({

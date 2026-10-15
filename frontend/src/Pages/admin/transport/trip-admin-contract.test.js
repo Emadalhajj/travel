@@ -71,6 +71,11 @@ describe("unified admin trips contract", () => {
     const names = tripDepartureFormConfig([]).commonFields.map(({ name }) => name);
     expect(names).not.toContain("status");
     expect(names).not.toContain("tripId");
+    expect(names).not.toContain("source");
+    expect(names).not.toContain("isActive");
+    expect(names).not.toContain("providerId");
+    expect(names).not.toContain("externalId");
+    expect(names).not.toContain("providerSnapshot");
     expect(names).toContain("capacity.totalSeats");
     expect(names).toContain("segments");
   });
@@ -91,6 +96,7 @@ describe("unified admin trips contract", () => {
   });
 
   it("uses dedicated lifecycle endpoints and unwraps mutations", () => {
+    const tripApi = readFileSync(path.resolve(__dirname, "../../../services/api/admin/trips.js"), "utf8");
     const api = readFileSync(path.resolve(__dirname, "../../../services/api/admin/tripDepartures.js"), "utf8");
     const page = readFileSync(path.resolve(__dirname, "./AdminTripDeparturesPage.jsx"), "utf8");
     expect(api).toMatch(/\/\$\{id\}\/schedule/);
@@ -98,9 +104,25 @@ describe("unified admin trips contract", () => {
     expect(api).toMatch(/\/\$\{id\}\/complete/);
     expect(page).toContain(".unwrap()");
     expect(page).toContain("getTripById(tripId)");
-    expect(page).toContain("extraPayload: () => ({ tripId })");
+    expect(tripApi).toContain('const base = "/admin/trips"');
+    expect(api).toContain('const base = "/admin/trip-departures"');
+    expect(page).toContain('formMode === "edit" ? {} : { tripId }');
+    expect(page).toContain("new Date(row.departureAt).getTime() <= Date.now()");
     expect(page).toContain("formatTripRoute(parentTrip)");
     expect(page).toContain("parentTrip?.pricing?.basePrice");
     expect(page).not.toContain("window.confirm");
+  });
+
+  it("keeps pagination state-owned and fetches lists through effects", () => {
+    const tripsPage = readFileSync(path.resolve(__dirname, "./TransportTrips.jsx"), "utf8");
+    const departuresPage = readFileSync(path.resolve(__dirname, "./AdminTripDeparturesPage.jsx"), "utf8");
+
+    expect(tripsPage).toContain("dispatch(setPage(1));");
+    expect(tripsPage).toContain("setFilters(nextFilters);");
+    expect(departuresPage).toContain("dispatch(setPage(1));");
+    expect(departuresPage).toContain("setFilters(nextFilters);");
+    expect(departuresPage).toContain("onPageChange={(page) => dispatch(setPage(page))}");
+    expect(departuresPage).toContain("onLimitChange={(limit) => dispatch(setLimit(limit))}");
+    expect(departuresPage).not.toContain("onPageChange={(page) => dispatch(fetchTripDepartures");
   });
 });

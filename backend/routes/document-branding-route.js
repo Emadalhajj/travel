@@ -4,11 +4,14 @@ import { authorize, protect } from "../middleware/authMiddleware.js";
 import { USER_ROLES } from "../constants/auth/roles.js";
 
 const router = express.Router();
-router.get("/document-branding", getDocumentBranding);
-router.patch(
+router.use(
   "/document-branding",
   protect,
   authorize(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
+);
+router.get("/document-branding", getDocumentBranding);
+router.patch(
+  "/document-branding",
   updateDocumentBranding,
 );
 

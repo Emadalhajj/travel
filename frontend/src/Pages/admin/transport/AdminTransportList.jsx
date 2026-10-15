@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
@@ -17,9 +17,12 @@ import { formatImagePath } from "../../../Utils/imageUtils";
 import { buildQuery } from "../../../Utils/buildQuery";
 import { normalizeForForm } from "../../../Utils/formData/normalize";
 import { createHandleSave } from "../../../Utils/formData/createHandleSave";
-import { handleApiError } from "../../../Utils/handleApiError";
+import { createHandleDelete } from "../../../Utils/formData/createHandleDelete";
 import UniversalFormModal from "../../../Components/forms/UniversalFormModal";
-import { transportFormConfig } from "../../../Components/common/ModalForms/transport/transportFormConfig";
+import {
+  TRANSPORT_TYPE_OPTIONS,
+  transportFormConfig,
+} from "../../../Components/common/ModalForms/transport/transportFormConfig";
 import EntityDetailsModal from "../../../Components/common/cards/EntityDetailsModal";
 import ConfirmDialog from "../../../Components/common/ConfirmModal";
 import PageHeader from "../../../Components/layout/PageHeader";
@@ -31,6 +34,43 @@ import UniversalCardsContainer from "../../../Components/common/cards/UniversalC
 import useAdminEntityCrudState from "../../../hooks/admin/useAdminEntityCrudState";
 import AdminPageActions from "../../../Components/layout/AdminPageActions";
 
+const INITIAL_FILTERS = {
+  search: "",
+  vehicleType: "",
+  isActive: "",
+};
+
+const ACTIVE_STATUS_OPTIONS = [
+  { value: "true", labelAr: "نشط", labelEn: "Active" },
+  { value: "false", labelAr: "غير نشط", labelEn: "Inactive" },
+];
+
+const prepareTransportClone = (transport, normalized) => ({
+  ...normalized,
+  _id: null,
+  nameAr: `${transport.nameAr || ""} (نسخة)`,
+  nameEn: `${transport.nameEn || transport.nameAr || ""} (Copy)`,
+});
+
+const applyLegacySpecFallbacks = (transport, normalized) => {
+  const specs = { ...(normalized.specs || {}) };
+
+  if (transport.vehicleType === "car" && specs.carModel == null) {
+    specs.carModel = specs.vanModel;
+  }
+  if (transport.vehicleType === "ship" && specs.shipModel == null) {
+    specs.shipModel = specs.aircraftModel ?? specs.vanModel;
+  }
+  if (transport.vehicleType === "train" && specs.trainModel == null) {
+    specs.trainModel = specs.aircraftModel;
+  }
+  if (transport.vehicleType === "other" && specs.model == null) {
+    specs.model = specs.veicleName;
+  }
+
+  return { ...normalized, specs };
+};
+
 export default function AdminTransportList() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -40,13 +80,18 @@ export default function AdminTransportList() {
   const loading = useSelector(selectTransportListLoading);
   const error = useSelector(selectTransportError);
 
-  const [filters, setFilters] = useState({
-    search: "",
-    type: "",
-    isActive: "",
-  });
-  const memoizedConfig = useMemo(() => transportFormConfig, []);
-  const listQuery = useMemo(() => buildQuery(filters), [filters]);
+  const [filters, setFilters] = useState(INITIAL_FILTERS);
+  const formConfig = useMemo(() => transportFormConfig, []);
+
+  const prepareTransportForForm = useCallback(
+    (transport) =>
+      applyLegacySpecFallbacks(
+        transport,
+        normalizeForForm(transport, formConfig),
+      ),
+    [formConfig],
+  );
+
   const {
     showModal,
     showDetails,
@@ -67,14 +112,34 @@ export default function AdminTransportList() {
     setFormErrors,
     setLoadingSave,
   } = useAdminEntityCrudState({
-    prepareForForm: (transport) => normalizeForForm(transport, memoizedConfig),
-    prepareClone: (transport, normalized) => ({
-      ...normalized,
-      _id: null,
-      nameAr: `${transport.nameAr} (نسخة)`,
-      nameEn: `${transport.nameEn} (Copy)`,
-    }),
+    prepareForForm: prepareTransportForForm,
+    prepareClone: prepareTransportClone,
   });
+
+  const filterConfig = useMemo(
+    () => ({
+      search: {
+        type: "text",
+        col: 4,
+        placeholder:
+          lang === "ar" ? "بحث باسم وسيلة النقل" : "Search transport",
+      },
+      vehicleType: {
+        type: "select",
+        col: 4,
+        options: TRANSPORT_TYPE_OPTIONS,
+      },
+      isActive: {
+        type: "select",
+        col: 4,
+        options: ACTIVE_STATUS_OPTIONS,
+      },
+    }),
+    [lang],
+  );
+
+  const listQuery = useMemo(() => buildQuery(filters), [filters]);
+
   useEffect(() => {
     dispatch(fetchTransports(listQuery));
   }, [dispatch, listQuery]);
@@ -85,7 +150,7 @@ export default function AdminTransportList() {
     updateAction: updateExistingTransport,
     fetchAction: () => fetchTransports(listQuery),
     getId: (item) => item._id,
-    formConfig: memoizedConfig,
+    formConfig,
     toast,
     lang,
     closeModal: closeForm,
@@ -94,17 +159,45 @@ export default function AdminTransportList() {
     setFormErrors,
   });
 
-  const confirmDelete = async () => {
-    try {
-      await dispatch(deleteTransportById(deleteModal.id)).unwrap();
-      toast.success(lang === "ar" ? "تم الحذف بنجاح" : "Deleted successfully");
-      dispatch(fetchTransports(listQuery));
-    } catch (err) {
-      toast.error(handleApiError(err, (message) => message, lang));
-    } finally {
-      closeDelete();
-    }
+  const handleDelete = createHandleDelete({
+    dispatch,
+    deleteAction: deleteTransportById,
+    refreshAction: () => fetchTransports(listQuery),
+    toast,
+    lang,
+    closeDelete,
+  });
+
+  const unavailable = lang === "ar" ? "غير متوفر" : "Not available";
+
+  const getTransportTypeLabel = (value) => {
+    const option = TRANSPORT_TYPE_OPTIONS.find((item) => item.value === value);
+
+    return option
+      ? lang === "ar"
+        ? option.labelAr
+        : option.labelEn
+      : value || unavailable;
   };
+
+  const detailsFields = [
+    {
+      label: lang === "ar" ? "الاسم (عربي)" : "Name (Arabic)",
+      value: currentTransport?.nameAr || unavailable,
+    },
+    {
+      label: lang === "ar" ? "الاسم (إنجليزي)" : "Name (English)",
+      value: currentTransport?.nameEn || unavailable,
+    },
+    {
+      label: lang === "ar" ? "الوصف (عربي)" : "Description (Arabic)",
+      value: currentTransport?.descriptionAr || unavailable,
+    },
+    {
+      label: lang === "ar" ? "الوصف (إنجليزي)" : "Description (English)",
+      value: currentTransport?.descriptionEn || unavailable,
+    },
+  ];
 
   return (
     <div className="container-fluid py-3">
@@ -122,18 +215,20 @@ export default function AdminTransportList() {
               size="md"
             />
             <ActionButton
-              action="edit"
+              action="manage"
               onClick={() => navigate("/admin/trips")}
-              label={lang === "ar" ? "تعديل الرحلات" : "Trip Edit"}
+              label={lang === "ar" ? "إدارة الرحلات" : "Manage Trips"}
               size="md"
-              className="bg-green-100 text-green-700 hover:bg-green-200"
             />
             <ActionButton
-            action= "manage"
-            onClick={() => navigate("/admin/vehicle-rentals")}
-            label={lang === "ar" ? "إدارة تأجير النقل" : "Manage Vehicle Rentals"}
-            size="md"
-            className="bg-blue-100 text-blue-700 hover:bg-blue-200"
+              action="manage"
+              onClick={() => navigate("/admin/vehicle-rentals")}
+              label={
+                lang === "ar"
+                  ? "إدارة تأجير النقل"
+                  : "Manage Vehicle Rentals"
+              }
+              size="md"
             />
           </AdminPageActions>
         }
@@ -146,29 +241,7 @@ export default function AdminTransportList() {
       <EntityFilter
         filters={filters}
         setFilters={setFilters}
-        config={{
-          type: {
-            type: "select",
-            col: 4,
-            options: [
-              { value: "bus", labelAr: "باص", labelEn: "Bus" },
-              { value: "van", labelAr: "فان", labelEn: "Van" },
-              { value: "car", labelAr: "سيارة", labelEn: "Car" },
-              { value: "plane", labelAr: "طائرة", labelEn: "Plane" },
-              { value: "ship", labelAr: "سفينة", labelEn: "Ship" },
-              { value: "train", labelAr: "قطار", labelEn: "Train" },
-            ],
-          },
-
-          isActive: {
-            type: "select",
-            col: 4,
-            options: [
-              { value: "true", labelAr: "نشط", labelEn: "Active" },
-              { value: "false", labelAr: "غير نشط", labelEn: "Inactive" },
-            ],
-          },
-        }}
+        config={filterConfig}
       />
 
       <UniversalCardsContainer
@@ -187,7 +260,7 @@ export default function AdminTransportList() {
         }
         getBadges={(transport) => [
           {
-            label: transport.transportType?.toUpperCase() || "Transport",
+            label: getTransportTypeLabel(transport.vehicleType),
           },
         ]}
         onView={(transport) => {
@@ -210,7 +283,7 @@ export default function AdminTransportList() {
         show={showModal}
         onHide={closeForm}
         onSave={handleSave}
-        config={transportFormConfig}
+        config={formConfig}
         initialData={currentTransport}
         titleAr={
           formMode === "edit" ? "تعديل وسيلة النقل" : "إضافة وسيلة نقل"
@@ -224,24 +297,7 @@ export default function AdminTransportList() {
         onHide={closeDetails}
         title={lang === "ar" ? "عرض التفاصيل" : "Transport details show"}
         images={currentTransport?.images || []}
-        fields={[
-          {
-            label: lang === "ar" ? "الاسم (عربي)" : "Name (Arabic)",
-            value: currentTransport?.nameAr || "غير متوفر",
-          },
-          {
-            label: lang === "ar" ? "الاسم (إنجليزي)" : "Name (English)",
-            value: currentTransport?.nameEn || "غير متوفر",
-          },
-          {
-            label: lang === "ar" ? "الوصف (عربي)" : "Description (Arabic)",
-            value: currentTransport?.descriptionAr || "غير متوفر",
-          },
-          {
-            label: lang === "en" ? "الوصف (إنجليزي)" : "Description (English)",
-            value: currentTransport?.descriptionEn || "غير متوفر",
-          },
-        ]}
+        fields={detailsFields}
         entity={currentTransport}
       />
       <ConfirmDialog
@@ -253,7 +309,7 @@ export default function AdminTransportList() {
             ? `هل أنت متأكد من حذف ${deleteModal.name}?`
             : `Are you sure you want to delete ${deleteModal.name}?`
         }
-        onConfirm={confirmDelete}
+        onConfirm={() => handleDelete(deleteModal.id)}
         confirmText={lang === "ar" ? "نعم، احذف" : "Yes, Delete"}
         cancelText={lang === "ar" ? "إلغاء" : "Cancel"}
         variant="danger"

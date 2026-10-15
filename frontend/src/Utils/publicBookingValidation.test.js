@@ -105,3 +105,16 @@ test("flight passport must remain valid through the end of travel", () => {
 
   expect(errors["travelers.0.passportExpiryDate"]).toBeTruthy();
 });
+
+test("duplicate traveler documents are rejected before upload", () => {
+  const errors = validateBookingParty({
+    customer,
+    travelers: [
+      { fullName: "One", documentType: "passport", documentNumber: " ab123 " },
+      { fullName: "Two", documentType: "PASSPORT", passportNumber: "AB123" },
+    ],
+    partyMode: "BASIC",
+  });
+
+  expect(errors["travelers.1.documentNumber"]).toBeTruthy();
+});

@@ -52,10 +52,6 @@ export default function DefaultField(props) {
       newValue,
     );
 
-    if (field.name === "inventoryType") {
-      updated = set(updated, "itemId", "");
-    }
-
     /*
     يسمح للـConfig بتنظيف أو اشتقاق حقول مرتبطة عند
     تغيير قيمة حقل محدد، دون وضع Business Logic داخل

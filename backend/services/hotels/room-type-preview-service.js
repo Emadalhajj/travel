@@ -1,6 +1,6 @@
 import RoomType from "../../models/hotels/roomType-model.js";
 import AppError from "../../utils/AppError.js";
-import { calculateBookingPrice } from "../pricing/index.js";
+import { buildAuthoritativeDraftQuote } from "../pricing/draft-pricing-service.js";
 import { checkAvailability } from "../booking/availability.js";
 
 export const previewRoomTypeBookingPrice = async ({
@@ -9,24 +9,29 @@ export const previewRoomTypeBookingPrice = async ({
   checkOut,
   adults = 1,
   children = 0,
+  roomsCount = 1,
   req,
+  dependencies = {},
 }) => {
   if (!roomTypeId || !checkIn || !checkOut) {
     throw new AppError("REQUIRED_FIELDS_MISSING", 400, "roomTypeId");
   }
 
-  const roomType = await RoomType.findOne({
+  const findRoomType = dependencies.findRoomType || ((filter) => RoomType.findOne(filter));
+  const verifyAvailability = dependencies.checkAvailability || checkAvailability;
+  const buildQuote = dependencies.buildQuote || buildAuthoritativeDraftQuote;
+  const roomType = await findRoomType({
     _id: roomTypeId,
     isActive: true,
     isDeleted: false,
   });
   if (!roomType) throw new AppError("ROOM_TYPE_NOT_FOUND", 404, "roomTypeId");
 
-  const availability = await checkAvailability({
+  const availability = await verifyAvailability({
     roomTypeId,
     checkIn,
     checkOut,
-    requestedRooms: 1,
+    requestedRooms: Number(roomsCount) || 1,
     RoomType,
     req,
   });
@@ -38,12 +43,19 @@ export const previewRoomTypeBookingPrice = async ({
 
   return {
     availability,
-    pricing: calculateBookingPrice({
-      roomType,
-      checkIn,
-      checkOut,
-      adults: Number(adults) || 1,
-      children: Number(children) || 0,
+    pricing: await buildQuote({
+      draft: {
+        bookingContext: "SERVICE",
+        serviceType: "ACCOMMODATION",
+        hotel: {
+          roomTypeId,
+          checkIn,
+          checkOut,
+          roomsCount: Number(roomsCount) || 1,
+          adults: Number(adults) || 1,
+          children: Number(children) || 0,
+        },
+      },
     }),
   };
 };

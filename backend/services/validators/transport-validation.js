@@ -12,7 +12,7 @@ export const createTransportSchema = Joi.object({
 
   vehicleType: Joi.string().valid("bus", "van", "car", "plane", "ship","train" , "other").required(),
 
-  capacity: Joi.number().min(1).required(),
+  capacity: Joi.number().integer().min(1).required(),
   specs: Joi.alternatives().try(Joi.object(), Joi.string()).default({}) ,
   features: Joi.alternatives().try(Joi.object(), Joi.string()).default({}),
 
@@ -27,7 +27,7 @@ export const updateTransportSchema = Joi.object({
   descriptionAr: arabicTextSchema().allow(""),
   vehicleType: Joi.string().valid("bus", "van", "car", "plane", "ship","train" , "other").required(),
 
-  capacity: Joi.number().min(1).required(),
+  capacity: Joi.number().integer().min(1).required(),
   
   /* ======================
    * FEATURES (Dynamic Options)

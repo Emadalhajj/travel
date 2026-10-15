@@ -1,4 +1,5 @@
 import { get } from "./objectPath";
+import { getFieldPath } from "./fieldPath";
 import { isArabicText, isEnglishText } from "../../../Utils/validation/textLanguage";
 
 const isEmpty = (value) =>
@@ -70,7 +71,7 @@ export const validateFormField = (field, value, isArabic, formState = {}) => {
 export const validateFormFields = (fields, formState, isArabic) =>
   fields.reduce((errors, field) => {
     if (!field?.name || field.type === "hidden") return errors;
-    const path = field.path || (field.isSpec ? `specs.${field.name}` : field.name);
+    const path = getFieldPath(field);
     const message = validateFormField(field, get(formState, path), isArabic, formState);
     if (message) errors[path] = message;
     return errors;

@@ -42,11 +42,13 @@ test("private booking and payment documents do not fall through public static up
   const server = read("../../server.js");
   const presets = read("../../middleware/upload/uploadPresets.js");
   const routes = read("../../routes/private-file-routes.js");
-  assert.match(server, /"\/uploads\/draft-bookings"/);
-  assert.match(server, /"\/uploads\/payment-proofs"/);
+  const allowlist = server.match(/const publicUploadDirectories = Object\.freeze\(\[([\s\S]*?)\]\);/)?.[1] || "";
+  assert.doesNotMatch(allowlist, /draft-bookings|payment-proofs|vouchers|service-documents/);
+  assert.match(server, /app\.use\("\/uploads", \(_req, res\) => res\.sendStatus\(404\)\)/);
   assert.match(presets, /folder:\s*"payment-proofs",\s*storageRoot:\s*"private-uploads"/);
   assert.match(presets, /folder:\s*"draft-bookings",\s*storageRoot:\s*"private-uploads"/);
-  assert.match(routes, /protect,\s*downloadDraftDocument/);
+  assert.match(routes, /"\/private-files\/draft-documents\/:documentId",\s*protect,\s*downloadOwnedPrivateDocument/);
+  assert.doesNotMatch(routes, /private-files\/drafts\/:draftId\/:filename/);
   assert.match(routes, /protect,\s*downloadPaymentProof/);
 });
 

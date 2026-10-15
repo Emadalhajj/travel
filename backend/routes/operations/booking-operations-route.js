@@ -6,6 +6,10 @@ import {
   getBookingOperationsDetails,
   listBookingOperations,
   updateBookingFulfillment,
+  updateBookingComponentFulfillment,
+  recordCancellationCostEvidence,
+  calculateCancellationEntitlement,
+  executeCancellationSettlement,
   uploadBookingServiceDocuments,
   redeliverBookingServiceDocuments,
 } from "../../controllers/operations/booking-operations-controller.js";
@@ -30,6 +34,34 @@ bookingOperationsRoute.patch(
   protect,
   authorize(OPERATIONS_READ_ROLES),
   updateBookingFulfillment,
+);
+
+bookingOperationsRoute.patch(
+  "/operations/bookings/:bookingId/components/:sourceType/:sourceId/fulfillment",
+  protect,
+  authorize(OPERATIONS_READ_ROLES),
+  updateBookingComponentFulfillment,
+);
+
+bookingOperationsRoute.post(
+  "/operations/bookings/:bookingId/cancellation-cost-evidence",
+  protect,
+  authorize(OPERATIONS_READ_ROLES),
+  recordCancellationCostEvidence,
+);
+
+bookingOperationsRoute.post(
+  "/operations/bookings/:bookingId/cancellation-entitlement",
+  protect,
+  authorize(OPERATIONS_READ_ROLES),
+  calculateCancellationEntitlement,
+);
+
+bookingOperationsRoute.post(
+  "/operations/bookings/:bookingId/cancellation-settlement",
+  protect,
+  authorize(OPERATIONS_READ_ROLES),
+  executeCancellationSettlement,
 );
 
 bookingOperationsRoute.post(

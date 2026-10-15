@@ -2,16 +2,22 @@ import express from "express";
 
 import { protect, authorize } from "../middleware/authMiddleware.js";
 import {
-  downloadDraftDocument,
   downloadPaymentProof,
   downloadLegacyPrivateFile,
   downloadBookingActionDocument,
   downloadServiceDocument,
   downloadLegacyVoucher,
   downloadHotelAttachment,
+  downloadOwnedPrivateDocument,
 } from "../controllers/private-file-controller.js";
 
 const router = express.Router();
+
+router.get(
+  "/private-files/draft-documents/:documentId",
+  protect,
+  downloadOwnedPrivateDocument,
+);
 
 router.get(
   "/private-files/hotels/:hotelId/:attachmentId",
@@ -41,7 +47,6 @@ router.get(
   downloadBookingActionDocument,
 );
 
-router.get("/private-files/drafts/:draftId/:filename", protect, downloadDraftDocument);
 router.get(
   "/private-files/payment-proofs/:transactionId/:filename",
   protect,

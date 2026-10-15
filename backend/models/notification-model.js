@@ -107,6 +107,23 @@ const notificationSchema = new mongoose.Schema(
       default: "",
     },
 
+    retryClaimedAt: {
+      type: Date,
+      default: null,
+    },
+
+    retryClaimedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+
+    retryAttempts: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
     metadata: {
       type: mongoose.Schema.Types.Mixed,
       default: {},
@@ -170,6 +187,12 @@ notificationSchema.index(
 notificationSchema.index({
   booking: 1,
   createdAt: -1,
+});
+
+notificationSchema.index({
+  status: 1,
+  retryClaimedAt: 1,
+  isDeleted: 1,
 });
 
 export default mongoose.model("Notification", notificationSchema);

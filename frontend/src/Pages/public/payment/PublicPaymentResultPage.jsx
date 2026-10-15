@@ -14,35 +14,17 @@ Public Payment Result Page
 =========================================================
 */
 
-import {
-  useEffect,
-  useState,
-} from "react";
+import { useEffect, useRef, useState } from "react";
 
-import {
-  Alert,
-  Button,
-  Spinner,
-} from "react-bootstrap";
+import { Alert, Button, Spinner } from "react-bootstrap";
 
-import {
-  useDispatch,
-  useSelector,
-} from "react-redux";
+import { useDispatch } from "react-redux";
 
-import {
-  useNavigate,
-  useParams,
-  useSearchParams,
-} from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
-import {
-  useTranslation,
-} from "react-i18next";
+import { useTranslation } from "react-i18next";
 
-import {
-  fetchPaymentStatus,
-} from "../../../redux/public/publicPaymentSlice";
+import { fetchPaymentStatus } from "../../../redux/public/publicPaymentSlice";
 
 import BookingProgressTimeline, {
   bookingSteps,
@@ -59,77 +41,58 @@ Transaction Status Groups
 أو وصول Webhook. حالات التحويل البنكي لا توضع هنا لأنها
 تنتظر مراجعة بشرية، ويكفي طلب واحد عند فتح الصفحة.
 */
-const POLLING_STATUSES =
-  new Set([
-    "INITIATED",
-    "PENDING",
-    "PROCESSING",
-    "CAPTURED",
-    "PAID_PENDING_BOOKING",
-  ]);
+const POLLING_STATUSES = new Set([
+  "INITIATED",
+  "PENDING",
+  "PROCESSING",
+  "CAPTURED",
+  "PAID_PENDING_BOOKING",
+]);
 
-const FAILED_STATUSES =
-  new Set([
-    "FAILED",
-    "REJECTED",
-    "CANCELED",
-    "CANCELLED",
-    "EXPIRED",
-  ]);
+const FAILED_STATUSES = new Set([
+  "FAILED",
+  "REJECTED",
+  "CANCELED",
+  "CANCELLED",
+  "EXPIRED",
+]);
 
-const SUCCESS_STATUSES =
-  new Set([
-    "SUCCESS",
+const SUCCESS_STATUSES = new Set([
+  "SUCCESS",
 
-    /*
+  /*
     توافق مؤقت مع المعاملات القديمة.
+  import PublicPageLayout from "../../../Components/layout/PublicPageLayout";
     */
-    "PAID",
-    "PAID_PENDING_BOOKING",
-  ]);
+  "PAID",
+  "PAID_PENDING_BOOKING",
+]);
+
+const BOOKING_WAIT_STATUSES = new Set(["SUCCESS", "PAID"]);
 
 const POLLING_INTERVAL_MS = 3000;
 const MAX_POLLING_ATTEMPTS = 20;
 
-const getErrorMessage = (
-  error,
-  fallback,
-) => {
-  if (
-    typeof error ===
-    "string"
-  ) {
+const getErrorMessage = (error, fallback) => {
+  if (typeof error === "string") {
     return error;
   }
 
-  return (
-    error?.message ||
-    fallback
-  );
+  return error?.message || fallback;
 };
 
 export default function PublicPaymentResultPage() {
-  const {
-    draftId,
-  } = useParams();
+  const { draftId } = useParams();
 
-  const [
-    searchParams,
-  ] = useSearchParams();
+  const [searchParams] = useSearchParams();
 
-  const dispatch =
-    useDispatch();
+  const dispatch = useDispatch();
 
-  const navigate =
-    useNavigate();
+  const navigate = useNavigate();
 
-  const {
-    i18n,
-  } = useTranslation();
+  const { i18n } = useTranslation();
 
-  const isArabic =
-    i18n.language ===
-    "ar";
+  const isArabic = i18n.language === "ar";
 
   /*
   المرجع الأساسي هو معرف PaymentTransaction.
@@ -138,35 +101,29 @@ export default function PublicPaymentResultPage() {
   بديلًا إذا كان يحتوي merchantTransactionId.
   */
 
-  const transactionId =
-    searchParams.get(
-      "transactionId",
-    );
+  const transactionId = searchParams.get("transactionId");
 
-  const {
-    statusLoading,
-    paymentStatus,
-    statusError,
-  } = useSelector(
-    (
-      state,
-    ) =>
-      state.publicPayment ||
-      {},
-  );
-
-  const normalizedStatus =
-    String(
-      paymentStatus?.status ||
-      "",
-    ).toUpperCase();
-
+  const [resultState, setResultState] = useState({
+    transactionId: null,
+    paymentStatus: null,
+    statusLoading: false,
+    statusError: null,
+  });
   const [pollingTimedOut, setPollingTimedOut] = useState(false);
+  const restartPollingRef = useRef(null);
+
+  const isCurrentTransaction = resultState.transactionId === transactionId;
+  const paymentStatus = isCurrentTransaction ? resultState.paymentStatus : null;
+  const statusLoading =
+    Boolean(transactionId) &&
+    (!isCurrentTransaction || resultState.statusLoading);
+  const statusError = isCurrentTransaction ? resultState.statusError : null;
+
+  const normalizedStatus = String(paymentStatus?.status || "").toUpperCase();
 
   const isBankTransferSubmitted =
     paymentStatus?.paymentMethodCode === "BANK_TRANSFER" &&
     ["PENDING_VERIFICATION", "PENDING_REVIEW"].includes(normalizedStatus);
-
   const bankTransferSubmittedSteps = bookingSteps.map((step) =>
     step.key === "success"
       ? {
@@ -191,89 +148,141 @@ export default function PublicPaymentResultPage() {
 
   useEffect(() => {
     if (!transactionId) {
+      restartPollingRef.current = null;
       return undefined;
     }
 
-    let isActive = true;
+    let currentRun = null;
 
-    let pollingTimer =
-      null;
+    const isActiveRun = (run) => run.active && currentRun === run;
 
-    let pollingAttempts = 0;
+    const startPolling = ({ resetAttempts = true } = {}) => {
+      if (currentRun?.inFlight) {
+        return;
+      }
 
-    setPollingTimedOut(false);
+      const nextAttempt = resetAttempts ? 0 : currentRun?.attempts || 0;
 
-    const checkStatus =
-      async () => {
+      if (currentRun) {
+        currentRun.active = false;
+        if (currentRun.timer) {
+          window.clearTimeout(currentRun.timer);
+        }
+      }
+
+      const run = {
+        active: true,
+        attempts: nextAttempt,
+        inFlight: false,
+        timer: null,
+      };
+      currentRun = run;
+      setPollingTimedOut(false);
+      setResultState((previous) => ({
+        transactionId,
+        paymentStatus:
+          previous.transactionId === transactionId
+            ? previous.paymentStatus
+            : null,
+        statusLoading: true,
+        statusError: null,
+      }));
+
+      const checkStatus = async () => {
+        if (!isActiveRun(run) || run.inFlight) {
+          return;
+        }
+
+        run.timer = null;
+        run.inFlight = true;
+        setResultState((previous) =>
+          previous.transactionId === transactionId
+            ? {
+                ...previous,
+                statusLoading: true,
+                statusError: null,
+              }
+            : previous,
+        );
+
         try {
-          const response =
-            await dispatch(
-              fetchPaymentStatus(
-                transactionId,
-              ),
-            ).unwrap();
+          const response = await dispatch(
+            fetchPaymentStatus(transactionId),
+          ).unwrap();
 
-          if (!isActive) {
+          run.inFlight = false;
+          if (!isActiveRun(run)) {
             return;
           }
 
-          const transaction =
-            response?.data ||
-            response;
+          const transaction = response?.data || response;
+          setResultState({
+            transactionId,
+            paymentStatus: transaction,
+            statusLoading: false,
+            statusError: null,
+          });
 
-          const status =
-            String(
-              transaction?.status ||
-              "",
-            ).toUpperCase();
+          const status = String(transaction?.status || "").toUpperCase();
 
           /*
           نستمر في الاستعلام فقط للحالات التي قد تتغير.
           */
 
-          if (
-            POLLING_STATUSES.has(
-              status,
-            )
-          ) {
-            pollingAttempts += 1;
+          const waitingForBooking =
+            BOOKING_WAIT_STATUSES.has(status) && !transaction?.bookingId;
 
-            if (pollingAttempts >= MAX_POLLING_ATTEMPTS) {
+          if (POLLING_STATUSES.has(status) || waitingForBooking) {
+            run.attempts += 1;
+
+            if (run.attempts >= MAX_POLLING_ATTEMPTS) {
               setPollingTimedOut(true);
               return;
             }
 
-            pollingTimer =
-              window.setTimeout(
-                checkStatus,
-                POLLING_INTERVAL_MS,
-              );
+            run.timer = window.setTimeout(checkStatus, POLLING_INTERVAL_MS);
           }
-        } catch {
-          /*
-          الخطأ محفوظ داخل Redux بواسطة rejected case.
+        } catch (requestError) {
+          run.inFlight = false;
+          if (!isActiveRun(run)) {
+            return;
+          }
 
-          لا نستمر في Polling عند فشل الطلب حتى لا
-          نرسل طلبات متكررة إلى Backend.
+          setResultState((previous) => ({
+            transactionId,
+            paymentStatus:
+              previous.transactionId === transactionId
+                ? previous.paymentStatus
+                : null,
+            statusLoading: false,
+            statusError: requestError,
+          }));
+          /*
+          لا نعيد إرسال الطلب تلقائيًا بعد الفشل؛ يظل القرار
+          بيد المستخدم عبر زر إعادة التحقق.
           */
         }
       };
 
-    checkStatus();
+      run.checkStatus = checkStatus;
+      void checkStatus();
+    };
+
+    restartPollingRef.current = startPolling;
+    startPolling();
 
     return () => {
-      isActive = false;
-
-      if (pollingTimer) {
-        window.clearTimeout(
-          pollingTimer,
-        );
+      if (currentRun) {
+        currentRun.active = false;
+        if (currentRun.timer) {
+          window.clearTimeout(currentRun.timer);
+        }
+      }
+      if (restartPollingRef.current === startPolling) {
+        restartPollingRef.current = null;
       }
     };
-  }, [
-    dispatch,
-    transactionId,
-  ]);
+  }, [dispatch, transactionId]);
 
   /*
   =======================================================
@@ -290,16 +299,8 @@ export default function PublicPaymentResultPage() {
             : "Unable to identify the payment transaction"}
         </Alert>
 
-        <Button
-          onClick={() =>
-            navigate(
-              `/booking/payment/${draftId}`,
-            )
-          }
-        >
-          {isArabic
-            ? "العودة إلى الدفع"
-            : "Back to payment"}
+        <Button onClick={() => navigate(`/booking/payment/${draftId}`)}>
+          {isArabic ? "العودة إلى الدفع" : "Back to payment"}
         </Button>
       </div>
     );
@@ -315,16 +316,10 @@ export default function PublicPaymentResultPage() {
   =======================================================
   */
 
-  if (
-    statusLoading &&
-    !paymentStatus
-  ) {
+  if (statusLoading && !paymentStatus) {
     return (
       <div className="container py-5 text-center">
-        <Spinner
-          animation="border"
-          role="status"
-        />
+        <Spinner animation="border" role="status" />
 
         <div className="mt-3">
           {isArabic
@@ -356,29 +351,17 @@ export default function PublicPaymentResultPage() {
         <div className="d-flex gap-2">
           <Button
             onClick={() =>
-              dispatch(
-                fetchPaymentStatus(
-                  transactionId,
-                ),
-              )
+              restartPollingRef.current?.({ resetAttempts: false })
             }
           >
-            {isArabic
-              ? "إعادة التحقق"
-              : "Check again"}
+            {isArabic ? "إعادة التحقق" : "Check again"}
           </Button>
 
           <Button
             variant="outline-secondary"
-            onClick={() =>
-              navigate(
-                `/booking/payment/${draftId}`,
-              )
-            }
+            onClick={() => navigate(`/booking/payment/${draftId}`)}
           >
-            {isArabic
-              ? "العودة إلى الدفع"
-              : "Back to payment"}
+            {isArabic ? "العودة إلى الدفع" : "Back to payment"}
           </Button>
         </div>
       </div>
@@ -439,19 +422,13 @@ export default function PublicPaymentResultPage() {
   =======================================================
   */
 
-  if (
-    SUCCESS_STATUSES.has(
-      normalizedStatus,
-    )
-  ) {
+  if (SUCCESS_STATUSES.has(normalizedStatus)) {
     /*
     ربما نجح الدفع لكن تحويل المسودة إلى حجز ما زال
     قيد التنفيذ.
     */
 
-    if (
-      !paymentStatus?.bookingId
-    ) {
+    if (!paymentStatus?.bookingId) {
       return (
         <div className="container py-5">
           <Alert variant="info">
@@ -472,24 +449,17 @@ export default function PublicPaymentResultPage() {
     return (
       <div className="container py-5">
         <Alert variant="success">
-          {isArabic
-            ? "تم الدفع بنجاح"
-            : "Payment completed successfully"}
+          {isArabic ? "تم الدفع بنجاح" : "Payment completed successfully"}
         </Alert>
 
         <Button
           onClick={() =>
-            navigate(
-              `/booking/${paymentStatus.bookingId}`,
-              {
-                replace: true,
-              },
-            )
+            navigate(`/booking/${paymentStatus.bookingId}`, {
+              replace: true,
+            })
           }
         >
-          {isArabic
-            ? "عرض الحجز"
-            : "View booking"}
+          {isArabic ? "عرض الحجز" : "View booking"}
         </Button>
       </div>
     );
@@ -501,42 +471,27 @@ export default function PublicPaymentResultPage() {
   =======================================================
   */
 
-  if (
-    FAILED_STATUSES.has(
-      normalizedStatus,
-    )
-  ) {
+  if (FAILED_STATUSES.has(normalizedStatus)) {
     return (
       <div className="container py-5">
         <Alert variant="danger">
           <div>
-            {isArabic
-              ? "لم تكتمل عملية الدفع"
-              : "Payment was not completed"}
+            {isArabic ? "لم تكتمل عملية الدفع" : "Payment was not completed"}
           </div>
 
           {paymentStatus?.failureMessage && (
-            <div className="mt-2">
-              {
-                paymentStatus.failureMessage
-              }
-            </div>
+            <div className="mt-2">{paymentStatus.failureMessage}</div>
           )}
         </Alert>
 
         <Button
           onClick={() =>
-            navigate(
-              `/booking/payment/${draftId}`,
-              {
-                replace: true,
-              },
-            )
+            navigate(`/booking/payment/${draftId}`, {
+              replace: true,
+            })
           }
         >
-          {isArabic
-            ? "إعادة المحاولة"
-            : "Try again"}
+          {isArabic ? "إعادة المحاولة" : "Try again"}
         </Button>
       </div>
     );
@@ -552,12 +507,7 @@ export default function PublicPaymentResultPage() {
     <div className="container py-5">
       <Alert variant={pollingTimedOut ? "info" : "warning"}>
         <div className="d-flex align-items-center gap-2">
-          {statusLoading && (
-            <Spinner
-              animation="border"
-              size="sm"
-            />
-          )}
+          {statusLoading && <Spinner animation="border" size="sm" />}
 
           <span>
             {isArabic
@@ -573,22 +523,15 @@ export default function PublicPaymentResultPage() {
 
       {normalizedStatus && (
         <div className="text-muted">
-          {isArabic
-            ? "الحالة الحالية:"
-            : "Current status:"}{" "}
-          <strong>
-            {normalizedStatus}
-          </strong>
+          {isArabic ? "الحالة الحالية:" : "Current status:"}{" "}
+          <strong>{normalizedStatus}</strong>
         </div>
       )}
 
       {pollingTimedOut && (
         <Button
           className="mt-3"
-          onClick={() => {
-            setPollingTimedOut(false);
-            dispatch(fetchPaymentStatus(transactionId));
-          }}
+          onClick={() => restartPollingRef.current?.({ resetAttempts: true })}
         >
           {isArabic ? "إعادة التحقق" : "Check again"}
         </Button>

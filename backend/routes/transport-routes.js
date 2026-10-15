@@ -8,7 +8,9 @@ import {
 } from "../services/validators/transport-validation.js";
 import {
   getAllTransports,
+  getAllAdminTransports,
   getTransportById,
+  getAdminTransportById,
   createTransport,
   updateTransport,
   deleteTransport,
@@ -30,6 +32,20 @@ const uploadAndParse = [
 
 const TransportRoutes = express.Router()
 // public routes
+
+TransportRoutes.get(
+  "/admin",
+  protect,
+  authorize("admin", "superAdmin"),
+  getAllAdminTransports,
+)
+
+TransportRoutes.get(
+  "/admin/:id",
+  protect,
+  authorize("admin", "superAdmin"),
+  getAdminTransportById,
+)
 
 TransportRoutes.get("/" , getAllTransports)
 

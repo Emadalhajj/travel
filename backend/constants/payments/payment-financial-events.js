@@ -1,0 +1,21 @@
+export const FINANCIAL_EVENT_TYPES = Object.freeze({
+  CAPTURE: "CAPTURE",
+  REFUND: "REFUND",
+});
+
+export const FINANCIAL_EVENT_TYPE_VALUES = Object.freeze(
+  Object.values(FINANCIAL_EVENT_TYPES),
+);
+
+export const FINANCIAL_EVIDENCE_SOURCES = Object.freeze({
+  PROVIDER: "PROVIDER",
+  ADMIN: "ADMIN",
+  WEBHOOK: "WEBHOOK",
+  RECONCILIATION: "RECONCILIATION",
+  SYSTEM: "SYSTEM",
+  MIGRATION: "MIGRATION",
+});
+
+export const FINANCIAL_EVIDENCE_SOURCE_VALUES = Object.freeze(
+  Object.values(FINANCIAL_EVIDENCE_SOURCES),
+);

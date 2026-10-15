@@ -40,6 +40,10 @@ const setup = ({
   holdExpiresAt = "2026-10-01T11:00:00.000Z",
   conversionFails = false,
   releaseFailures = 0,
+  providerHandoffStartedAt = null,
+  providerReference = "provider-1",
+  bankAccount = null,
+  transferDate = null,
 } = {}) => {
   const transaction = {
     _id: "payment-1",
@@ -51,8 +55,11 @@ const setup = ({
     amount: 100,
     currency: "SAR",
     providerCode: "STRIPE",
-    providerReference: "provider-1",
+    providerReference,
     paymentReference: "PAY-1",
+    providerHandoffStartedAt,
+    bankAccount,
+    transferDate,
   };
   const hold = {
     _id: "hold-1",
@@ -130,6 +137,16 @@ const setup = ({
     },
     sendPaymentReceived: async () => null,
     sendPaidPending: async () => null,
+    reconcileProviderOperations: async () => ({
+      processed: 0,
+      succeeded: 0,
+      pending: 0,
+      failed: 0,
+      unknown: 0,
+      skipped: 0,
+      results: [],
+    }),
+    releaseCouponClaim: async () => null,
   });
 
   return {
@@ -221,6 +238,59 @@ test("failed transaction with a leaked hold releases inventory", async () => {
   assert.equal(result.released, 1);
   assert.equal(fixture.hold.status, INVENTORY_HOLD_STATUSES.RELEASED);
   assert.equal(fixture.state().inventoryReserved, 0);
+});
+
+test("expired local hold does not release an ambiguous provider handoff", async () => {
+  const fixture = setup({
+    providerHandoffStartedAt: "2026-10-01T10:00:00.000Z",
+    providerReference: "",
+  });
+  const result = await fixture.recoverExpiredPaymentHoldsService({ recoveryNow: RECOVERY_NOW });
+  assert.equal(result.results[0].status, "awaiting_provider");
+  assert.equal(fixture.hold.isActive, true);
+  assert.equal(fixture.state().releaseAttempts, 0);
+});
+
+test("expired hold never releases a financially uncertain submitted bank transfer", async () => {
+  const fixture = setup({
+    transactionStatus: PAYMENT_TRANSACTION_STATUSES.PENDING_REVIEW,
+    bankAccount: "bank-1",
+    transferDate: "2026-09-30T10:00:00.000Z",
+    providerReference: "",
+  });
+  const result = await fixture.recoverExpiredPaymentHoldsService({ recoveryNow: RECOVERY_NOW });
+  assert.equal(result.awaitingBankTransferReview, 1);
+  assert.equal(fixture.hold.isActive, true);
+  assert.equal(fixture.state().releaseAttempts, 0);
+});
+
+test("financial reconciliation precedes hold cleanup and releases a canceled hold once", async () => {
+  const fixture = setup({
+    transactionStatus: PAYMENT_TRANSACTION_STATUSES.PROCESSING,
+    holdExpiresAt: "2026-10-01T13:00:00.000Z",
+  });
+  const services = createPaymentRecoveryServiceLayer({
+    findTransactions: async () => [],
+    findTransaction: async () => fixture.transaction,
+    findHolds: async () => fixture.hold.isActive ? [fixture.hold] : [],
+    releaseHold: async () => {
+      fixture.hold.isActive = false;
+      fixture.hold.status = INVENTORY_HOLD_STATUSES.RELEASED;
+    },
+    updateTransactionStatus: async ({ toStatus }) => {
+      fixture.transaction.status = toStatus;
+    },
+    reconcileProviderOperations: async () => {
+      fixture.transaction.status = PAYMENT_TRANSACTION_STATUSES.CANCELED;
+      return { processed: 1, succeeded: 1, results: [] };
+    },
+    releaseCouponClaim: async () => null,
+    expireDrafts: async () => ({ modifiedCount: 0 }),
+  });
+  const result = await services.runPaymentRecoveryService({ recoveryNow: RECOVERY_NOW });
+  assert.equal(result.financialRecovery.succeeded, 1);
+  assert.equal(result.holdRecovery.released, 1);
+  assert.equal(fixture.hold.status, INVENTORY_HOLD_STATUSES.RELEASED);
 });
 
 test("successful transaction is ignored by recovery", async () => {

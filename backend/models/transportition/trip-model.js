@@ -120,16 +120,6 @@ const tripSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
-    startTime: {
-      type: Number,
-      // required: true,
-      min: 0,
-      max: 1439, // 23:59 = 1439 دقيقة
-      validate: {
-        validator: Number.isInteger,
-        message: "يجب أن يكون عدد دقائق صحيح",
-      },
-    },
 
     /* ======================
      *  PRICING

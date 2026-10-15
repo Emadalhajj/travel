@@ -16,7 +16,7 @@ const normalizeDate = (d) => {
 };
 const getDayName = (date) => DAYS[normalizeDate(date)?.getDay()];
 
-const checkPeriodMatch = (checkDate, dayName, period) => {
+const checkPeriodMatch = (checkDate, dayName, period, { endExclusive = false } = {}) => {
   switch (period.periodType) {
     case "weekend":
       return period.days?.includes(dayName);
@@ -27,7 +27,7 @@ const checkPeriodMatch = (checkDate, dayName, period) => {
       const start = normalizeDate(period.startDate)?.getTime();
       const end = normalizeDate(period.endDate)?.getTime();
       const current = normalizeDate(checkDate)?.getTime();
-      return current >= start && current <= end;
+      return current >= start && (endExclusive ? current < end : current <= end);
     }
     default:
       return false;
@@ -57,7 +57,7 @@ const sortPeriods = (a, b) => {
 /**
  * يُرجع السعر المطبق لتاريخ واحد
  */
-export const getPriceForDate = (date, pricing) => {
+export const getPriceForDate = (date, pricing, options = {}) => {
   const checkDate = normalizeDate(date);
   const dayName = getDayName(checkDate);
 
@@ -73,7 +73,7 @@ export const getPriceForDate = (date, pricing) => {
   // ✅ جمع كل الفترات المطبقة ثم ترتيبها كاملاً
   const applicablePeriods = pricing.pricingPeriods
     ?.filter((p) => p.isActive)
-    ?.filter((p) => checkPeriodMatch(checkDate, dayName, p))
+    ?.filter((p) => checkPeriodMatch(checkDate, dayName, p, options))
     ?.sort(sortPeriods); // ← الترتيب الكامل هنا
 
   if (!applicablePeriods?.length) {

@@ -72,20 +72,25 @@ test("hotel controller regression: sorting is initialized and not-found has no u
 });
 
 test("Hotel and RoomType deletion is soft and never removes product files", async () => {
-  const hotel = await read("../../controllers/hotels/hotel-controller.js");
-  const room = await read("../../controllers/hotels/roomType-controller.js");
-  assert.ok(hotel.includes("softDeleteDocument"));
-  assert.ok(room.includes("softDeleteDocument"));
-  assert.equal(hotel.includes("findByIdAndDelete(id)"), false);
-  assert.equal(room.includes("roomType.deleteOne()"), false);
-  assert.equal(room.includes("deleteImagesFromDisk(roomType.images)"), false);
+  const hotelController = await read("../../controllers/hotels/hotel-controller.js");
+  const roomController = await read("../../controllers/hotels/roomType-controller.js");
+  const hotelService = await read("../../services/hotels/hotel-service.js");
+  const roomService = await read("../../services/hotels/room-type-service.js");
+  assert.ok(hotelController.includes("deleteHotelService"));
+  assert.ok(roomController.includes("deleteRoomTypeService"));
+  assert.ok(hotelService.includes("softDeleteDocument"));
+  assert.ok(roomService.includes("softDeleteDocument"));
+  assert.equal(hotelService.includes("findByIdAndDelete(id)"), false);
+  assert.equal(roomService.includes("roomType.deleteOne()"), false);
+  assert.equal(roomService.includes("deleteImagesFromDisk(roomType.images)"), false);
 });
 
 test("preview price delegates to a domain service", async () => {
   const controller = await read("../../controllers/hotels/roomType-controller.js");
   const service = await read("../../services/hotels/room-type-preview-service.js");
   assert.ok(controller.includes("previewRoomTypeBookingPrice"));
-  assert.ok(service.includes("calculateBookingPrice"));
+  assert.ok(service.includes("buildAuthoritativeDraftQuote"));
+  assert.equal(service.includes("calculateBookingPrice"), false);
   assert.ok(service.includes("checkAvailability"));
   assert.ok(service.includes("isDeleted: false"));
 });

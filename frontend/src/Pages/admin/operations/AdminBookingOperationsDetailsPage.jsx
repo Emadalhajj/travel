@@ -12,7 +12,10 @@ import StatusBadge from "../../../Components/shared/common/StatusBadge";
 import EmptyState from "../../../Components/shared/common/EmptyState";
 import CustomerBookingTimeline from "../../../Components/shared/booking/CustomerBookingTimeline";
 import BookingFulfillmentTimeline from "../../../Components/shared/booking/BookingFulfillmentTimeline";
-import { getFulfillmentStepLabel, getFulfillmentWorkflow } from "../../../config/bookingFulfillment";
+import {
+  getFulfillmentStepLabel,
+  isTerminalFulfillmentStatus,
+} from "../../../config/bookingFulfillment";
 import {
   apiDeliverBookingServiceDocuments,
   apiGetBookingOperationsDetails,
@@ -79,9 +82,10 @@ export default function AdminBookingOperationsDetailsPage() {
 
   const booking = details?.booking;
   const latestPayment = details?.payments?.at(-1);
-  const fulfillmentSteps = getFulfillmentWorkflow(booking?.fulfillment?.serviceType || booking?.serviceType);
+  const fulfillmentSteps = booking?.fulfillment?.workflow || [];
   const fulfillmentIndex = fulfillmentSteps.indexOf(booking?.fulfillment?.currentStep);
   const nextFulfillmentStep = fulfillmentSteps[Math.min(Math.max(fulfillmentIndex + 1, 0), fulfillmentSteps.length - 1)];
+  const fulfillmentTerminal = isTerminalFulfillmentStatus(booking?.fulfillment?.status);
   const updateFulfillment = async ({ currentStep, status = "in_progress" }) => {
     setFulfillmentSaving(true);
     setError("");
@@ -234,16 +238,22 @@ export default function AdminBookingOperationsDetailsPage() {
             />
             <button
               type="button"
-              disabled={fulfillmentSaving || !fulfillmentReason.trim()}
+              disabled={fulfillmentSaving || fulfillmentTerminal || !fulfillmentReason.trim()}
               onClick={() => updateFulfillment({ currentStep: booking.fulfillment?.currentStep || fulfillmentSteps[0], status: "action_required" })}
               className="rounded-lg bg-amber-500 px-4 py-2 font-bold text-white disabled:opacity-50"
             >{isArabic ? "طلب إجراء" : "Require action"}</button>
             <button
               type="button"
-              disabled={fulfillmentSaving || booking.fulfillment?.status === "completed" || !nextFulfillmentStep}
+              disabled={fulfillmentSaving || fulfillmentTerminal || !nextFulfillmentStep}
               onClick={() => updateFulfillment({ currentStep: nextFulfillmentStep })}
               className="rounded-lg bg-emerald-600 px-4 py-2 font-bold text-white disabled:opacity-50"
             >{fulfillmentSaving ? (isArabic ? "جارٍ الحفظ..." : "Saving...") : `${isArabic ? "الانتقال إلى" : "Move to"} ${getFulfillmentStepLabel(nextFulfillmentStep, isArabic)}`}</button>
+            <button
+              type="button"
+              disabled={fulfillmentSaving || fulfillmentTerminal || !fulfillmentReason.trim()}
+              onClick={() => updateFulfillment({ currentStep: booking.fulfillment?.currentStep, status: "failed" })}
+              className="rounded-lg bg-rose-600 px-4 py-2 font-bold text-white disabled:opacity-50"
+            >{isArabic ? "تسجيل فشل التنفيذ" : "Mark fulfillment failed"}</button>
           </div>
         </PublicSectionCard>
 

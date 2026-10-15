@@ -21,7 +21,7 @@ import { arabicTextSchema, englishTextSchema } from "../../../utils/validation/t
 import { productPricingPolicyValidation } from "../pricing/product-pricing-policy-validation.js";
 
 import {
-  UMRAH_PROGRAM_STATUS_LIST,
+  UMRAH_PROGRAM_STATUS,
 } from "../../../constants/umrah-programs/umrah-program-status.js";
 
 import {
@@ -64,10 +64,6 @@ export const createUmrahProgramValidation = Joi.object({
     .valid(...UMRAH_PROGRAM_TYPES_LIST)
     .optional(),
 
-  status: Joi.string()
-    .valid(...UMRAH_PROGRAM_STATUS_LIST)
-    .optional(),
-
   startDate: Joi.date().required(),
   endDate: Joi.date().required(),
 
@@ -94,9 +90,7 @@ export const createUmrahProgramValidation = Joi.object({
 
   capacity: Joi.object({
     totalSeats: Joi.number().min(1).required(),
-    bookedSeats: Joi.number().min(0).optional(),
-    availableSeats: Joi.number().min(0).optional(),
-  }).required(),
+  }).required().unknown(false),
 
   hotel: Joi.object({
     hotelId: Joi.string().allow(null),
@@ -139,6 +133,7 @@ export const createUmrahProgramValidation = Joi.object({
         descriptionEn: Joi.string().allow("", null),
         image: Joi.any().allow(null),
         priceAtTime: Joi.number().min(0).optional(),
+        refundAllocationWeight: Joi.number().greater(0).max(100).allow(null).optional(),
         quantity: Joi.number().min(1).optional(),
         currency: Joi.string().default("SAR"),
         productSnapshot: Joi.object().unknown(true).allow(null),
@@ -164,7 +159,6 @@ export const createUmrahProgramValidation = Joi.object({
     .optional(),
 
   isFeatured: Joi.boolean().optional(),
-  isActive: Joi.boolean().optional(),
 });
 
 /*
@@ -202,8 +196,15 @@ umrahProgramIdValidation
 */
 
 export const umrahProgramIdValidation = Joi.object({
-  id: Joi.string().required().messages({
+  id: Joi.string().pattern(/^[0-9a-fA-F]{24}$/).required().messages({
     "string.empty": "Umrah Program ID is required",
+    "string.pattern.base": "Invalid Umrah Program ID",
     "any.required": "Umrah Program ID is required",
   }),
 });
+
+export const updateUmrahProgramStatusValidation = Joi.object({
+  status: Joi.string()
+    .valid(UMRAH_PROGRAM_STATUS.ACTIVE, UMRAH_PROGRAM_STATUS.INACTIVE)
+    .required(),
+}).unknown(false);

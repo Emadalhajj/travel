@@ -1,9 +1,22 @@
 import asyncHandler from "express-async-handler";
-import VisaType from "../models/visaType-model.js";
+import {
+  getAdminVisaTypesService,
+  getPublicVisaTypesService,
+  retireVisaTypeService,
+  createVisaTypeService,
+  updateVisaTypeService,
+} from "../services/visas/visa-type-service.js";
 
 // 🟢 جلب كل الأنواع
 export const getAllVisaTypes = asyncHandler(async (req, res) => {
-  const visaTypes = await VisaType.find().sort({ createdAt: -1 });
+  const visaTypes = await getPublicVisaTypesService();
+  res.status(200).json({ visaTypes });
+});
+
+export const getAdminVisaTypes = asyncHandler(async (req, res) => {
+  const visaTypes = await getAdminVisaTypesService({
+    includeDeleted: String(req.query.includeDeleted) === "true",
+  });
   res.status(200).json({ visaTypes });
 });
 
@@ -16,43 +29,37 @@ export const createVisaType = asyncHandler(async (req, res) => {
     throw new Error("Both Arabic and English names are required");
   }
 
-    const exists = await VisaType.findOne({
-    $or: [{ nameEn: nameEn.trim() }, { nameAr: nameAr.trim() }]// تحقق من وجود الاسمين مسبقًا
+  const visaType = await createVisaTypeService({
+    data: { nameEn, nameAr, isActive },
+    actorId: req.user?._id,
+    req,
   });
-
-  if (exists) {
-    return res.status(400).json({ message: "نوع التأشيرة موجود مسبقًا" });
-  }
-
-  const visaType = new VisaType({ nameEn, nameAr, isActive });
-  await visaType.save();
   res.status(201).json({ message: "تم إنشاء نوع التأشيرة بنجاح", visaType });
 });
 // 🟢 تحديث نوع تأشيرة
 export const updateVisaType = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { nameEn, nameAr, isActive } = req.body;
-  const updatedVisaType = await VisaType.findByIdAndUpdate(id, {
-    nameEn, 
-    nameAr,
-    isActive,
-   
-  } , { new: true});
-  if (!updatedVisaType){
-        return res.status(404).json({ message: "نوع التأشيرة غير موجود" });
-
-  }
+  const updatedVisaType = await updateVisaTypeService({
+    visaTypeId: id,
+    data: { nameEn, nameAr, isActive },
+    actorId: req.user?._id,
+    req,
+  });
   res.status(200).json({ message: "تم التحديث بنجاح", updatedVisaType })
 
 });
 // 🟢 حذف نوع تأشيرة
 
 export const deleteVisaType  = asyncHandler(async(req , res)=>{
-    const {id} = req.params
-    const deletedVisaType = await VisaType.findByIdAndDelete(id)
-      if (!deletedVisaType) {
-    return res.status(404).json({ message: "نوع التأشيرة غير موجود" });
-  }
-  res.status(200).json({ message: "تم الحذف بنجاح" });
+  const visaType = await retireVisaTypeService({
+    visaTypeId: req.params.id,
+    actorId: req.user?._id,
+    req,
+  });
+  res.status(200).json({
+    message: "تم إيقاف نوع التأشيرة بنجاح",
+    id: visaType._id,
+  });
 
 })

@@ -22,6 +22,7 @@ Bank Account Service
 import AppError from "../../utils/AppError.js";
 
 import BankAccount from "../../models/payments/bank-account-model.js";
+import PaymentConfiguration from "../../models/payments/payment-configuration-model.js";
 
 /*
 =====================================================
@@ -362,17 +363,25 @@ export const createBankAccountService =
       });
     }
 
-    const account =
-      await BankAccount.create({
+    let account;
+    try {
+      account = await BankAccount.create({
         ...data,
-
         iban: normalizedIban,
-
         currency,
-
         createdBy: userId || null,
         updatedBy: userId || null,
       });
+    } catch (error) {
+      if (error?.code === 11000 && error?.keyPattern?.currency) {
+        throw new AppError(
+          "BANK_ACCOUNT_DEFAULT_CONFLICT",
+          409,
+          "isDefault",
+        );
+      }
+      throw error;
+    }
 
     return account;
   };
@@ -401,6 +410,21 @@ export const updateBankAccountService =
         404,
         "bankAccount",
       );
+    }
+
+    if (data.isActive === false) {
+      const activeReference = await PaymentConfiguration.exists({
+        bankAccountIds: account._id,
+        isActive: true,
+        isDeleted: { $ne: true },
+      });
+      if (activeReference) {
+        throw new AppError(
+          "BANK_ACCOUNT_HAS_ACTIVE_CONFIGURATIONS",
+          409,
+          "bankAccount",
+        );
+      }
     }
 
     if (
@@ -487,7 +511,18 @@ export const updateBankAccountService =
     account.updatedBy =
       userId || null;
 
-    await account.save();
+    try {
+      await account.save();
+    } catch (error) {
+      if (error?.code === 11000 && error?.keyPattern?.currency) {
+        throw new AppError(
+          "BANK_ACCOUNT_DEFAULT_CONFLICT",
+          409,
+          "isDefault",
+        );
+      }
+      throw error;
+    }
 
     return account;
   };
@@ -540,6 +575,19 @@ export const deleteBankAccountService =
       throw new AppError(
         "BANK_ACCOUNT_NOT_FOUND",
         404,
+        "bankAccount",
+      );
+    }
+
+    const activeReference = await PaymentConfiguration.exists({
+      bankAccountIds: account._id,
+      isActive: true,
+      isDeleted: { $ne: true },
+    });
+    if (activeReference) {
+      throw new AppError(
+        "BANK_ACCOUNT_HAS_ACTIVE_CONFIGURATIONS",
+        409,
         "bankAccount",
       );
     }

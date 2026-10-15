@@ -352,7 +352,6 @@ export default function useCustomPackageBuilder() {
     const selectedTransport =
       selectedProducts.transports?.[0] ||
       selectedProducts.transport?.[0] ||
-      selectedProducts.vehicleRentals?.[0] ||
       null;
 
     if (!selectedTransport) {
@@ -463,6 +462,12 @@ export default function useCustomPackageBuilder() {
         type: "ROOM_TYPE",
         productId: item.roomTypeId || item.productId || item.refId || item._id,
         quantity: Math.max(1, Number(formData.roomsCount || 1)),
+      };
+    }
+    if (["vehicle", "vehicles", "vehiclerental", "vehiclerentals"].includes(normalizedCategory)) {
+      return {
+        type: "VEHICLE_RENTAL",
+        productId: item.vehicleRentalId || item.productId || item.refId || item._id,
       };
     }
     const selection = { ...item };

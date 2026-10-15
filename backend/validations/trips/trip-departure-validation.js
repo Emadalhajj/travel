@@ -97,4 +97,15 @@ export const createTripDepartureSchema = Joi.object({
 export const updateTripDepartureSchema = createTripDepartureSchema.fork(
   Object.keys(createTripDepartureSchema.describe().keys),
   (schema) => schema.optional(),
+).fork(
+  [
+    "tripId",
+    "status",
+    "source",
+    "providerId",
+    "externalId",
+    "providerSnapshot",
+    "isActive",
+  ],
+  (schema) => schema.forbidden(),
 );

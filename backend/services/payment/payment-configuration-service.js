@@ -59,6 +59,7 @@ import {
 import {
   AUDIT_ENTITIES,
 } from "../../constants/audit/audit-entities.js";
+import { assertPaymentMethodAllowedForSection } from "./payment-section-policy.js";
 
 /*
 =====================================================
@@ -491,6 +492,15 @@ const validatePaymentConfigurationRelations = async (configurationData) => {
     ...configurationData,
     configurationType,
   };
+
+  if (normalizedConfiguration.isActive !== false) {
+    assertPaymentMethodAllowedForSection({
+      sectionCode: normalizedConfiguration.sectionCode,
+      paymentMethodCode: normalizedConfiguration.paymentMethodCode,
+      configurationType: normalizedConfiguration.configurationType,
+      requireConfigurationType: true,
+    });
+  }
 
   if (configurationType === PAYMENT_CONFIGURATION_TYPES.PROVIDER) {
     await validateProviderRelation({
@@ -1014,7 +1024,10 @@ export const updatePaymentConfigurationStatusService = async ({
     */
 
   if (validatedData.isActive) {
-    await validatePaymentConfigurationRelations(configuration.toObject());
+    await validatePaymentConfigurationRelations({
+      ...configuration.toObject(),
+      isActive: true,
+    });
   }
 
   configuration.isActive = validatedData.isActive;

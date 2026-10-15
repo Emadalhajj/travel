@@ -303,7 +303,7 @@ export const verifyStripePayment = async ({
 
   try {
     const session = await stripe.checkout.sessions.retrieve(checkoutId, {
-      expand: ["payment_intent"],
+      expand: ["payment_intent", "payment_intent.latest_charge"],
     });
 
     const paymentIntent = resolvePaymentIntent(session);
@@ -343,6 +343,9 @@ export const verifyStripePayment = async ({
       paymentType,
       amount: fromMinorAmount(minorAmount, currency),
       currency,
+      timestamp: paymentIntent?.latest_charge?.created
+        ? new Date(paymentIntent.latest_charge.created * 1000).toISOString()
+        : null,
       paymentBrand: paymentIntent?.payment_method_types?.[0] || "card",
     };
   } catch (error) {
@@ -406,6 +409,9 @@ export const captureStripePayment = async ({
       resultCode: paymentIntent.status,
       resultDescription: "Stripe payment captured",
       providerReference: paymentIntent.id,
+      amount,
+      currency,
+      timestamp: new Date().toISOString(),
     };
   } catch (error) {
     throw normalizeStripeError(error, "تعذر تحصيل دفعة Stripe");
@@ -416,6 +422,8 @@ export const refundStripePayment = async ({
   referencedPaymentId,
   amount,
   currency,
+  operationKey,
+  paymentReference,
   providerConfig = {},
 }) => {
   const stripe = getStripeClient(providerConfig);
@@ -434,10 +442,21 @@ export const refundStripePayment = async ({
       );
     }
 
-    const refund = await stripe.refunds.create({
+    const refundPayload = {
       payment_intent: referencedPaymentId,
       amount: toMinorAmount(amount, currency),
-    });
+    };
+    if (paymentReference || operationKey) {
+      refundPayload.metadata = {
+        paymentReference: String(paymentReference || ""),
+        financialOperationKey: String(operationKey || ""),
+      };
+    }
+
+    const refund = await stripe.refunds.create(
+      refundPayload,
+      operationKey ? { idempotencyKey: operationKey } : undefined,
+    );
 
     if (!["succeeded", "pending"].includes(refund.status)) {
       throw new AppError(
@@ -454,6 +473,9 @@ export const refundStripePayment = async ({
       resultDescription: "Stripe refund created",
       providerReference: referencedPaymentId,
       operationReference: refund.id,
+      amount: fromMinorAmount(refund.amount, refund.currency || currency),
+      currency: String(refund.currency || currency || "").toUpperCase(),
+      timestamp: refund.created ? new Date(refund.created * 1000).toISOString() : null,
     };
   } catch (error) {
     throw normalizeStripeError(error, "تعذر استرجاع دفعة Stripe");
@@ -523,6 +545,114 @@ export const cancelStripePayment = async ({
     };
   } catch (error) {
     throw normalizeStripeError(error, "تعذر إلغاء دفعة Stripe");
+  }
+};
+
+export const verifyStripeFinancialOperation = async ({
+  operationType,
+  referencedPaymentId,
+  operationKey,
+  providerConfig = {},
+}) => {
+  const stripe = getStripeClient(providerConfig);
+  const type = String(operationType || "").toUpperCase();
+
+  try {
+    if (type === "REFUND") {
+      const refunds = await stripe.refunds.list({
+        payment_intent: referencedPaymentId,
+        limit: 100,
+      });
+      const refund = (refunds.data || []).find(
+        (item) => item.metadata?.financialOperationKey === operationKey,
+      );
+      if (!refund) return { operationStatus: "UNKNOWN" };
+      if (refund.status === "succeeded") {
+        return {
+          operationStatus: "SUCCESS",
+          operationReference: refund.id,
+          providerReference: referencedPaymentId,
+          amount: fromMinorAmount(refund.amount, refund.currency),
+          currency: String(refund.currency || "").toUpperCase(),
+          timestamp: refund.created ? new Date(refund.created * 1000).toISOString() : null,
+        };
+      }
+      if (refund.status === "pending") {
+        return {
+          operationStatus: "PENDING",
+          operationReference: refund.id,
+          providerReference: referencedPaymentId,
+        };
+      }
+      if (["failed", "canceled"].includes(refund.status)) {
+        return {
+          operationStatus: "FAILED",
+          operationReference: refund.id,
+          providerReference: referencedPaymentId,
+        };
+      }
+      return { operationStatus: "UNKNOWN" };
+    }
+
+    let paymentIntentId = referencedPaymentId;
+    if (String(paymentIntentId || "").startsWith("cs_")) {
+      const session = await stripe.checkout.sessions.retrieve(paymentIntentId);
+      paymentIntentId =
+        typeof session.payment_intent === "string"
+          ? session.payment_intent
+          : session.payment_intent?.id || "";
+      if (!paymentIntentId && type === "CANCEL" && session.status === "expired") {
+        return {
+          operationStatus: "SUCCESS",
+          operationReference: session.id,
+          providerReference: session.id,
+        };
+      }
+    }
+
+    if (!paymentIntentId) return { operationStatus: "UNKNOWN" };
+    const intent = await stripe.paymentIntents.retrieve(paymentIntentId, {
+      expand: ["latest_charge"],
+    });
+
+    if (type === "CAPTURE") {
+      if (intent.status === "succeeded") {
+        return {
+          operationStatus: "SUCCESS",
+          operationReference: intent.id,
+          providerReference: intent.id,
+          amount: fromMinorAmount(intent.amount_received || intent.amount, intent.currency),
+          currency: String(intent.currency || "").toUpperCase(),
+          timestamp: intent.latest_charge?.created
+            ? new Date(intent.latest_charge.created * 1000).toISOString()
+            : null,
+        };
+      }
+      if (["requires_capture", "processing"].includes(intent.status)) {
+        return { operationStatus: "PENDING", providerReference: intent.id };
+      }
+      if (["canceled", "requires_payment_method"].includes(intent.status)) {
+        return { operationStatus: "FAILED", providerReference: intent.id };
+      }
+    }
+
+    if (type === "CANCEL") {
+      if (intent.status === "canceled") {
+        return {
+          operationStatus: "SUCCESS",
+          operationReference: intent.id,
+          providerReference: intent.id,
+        };
+      }
+      if (intent.status === "succeeded") {
+        return { operationStatus: "FAILED", providerReference: intent.id };
+      }
+      return { operationStatus: "PENDING", providerReference: intent.id };
+    }
+
+    return { operationStatus: "UNKNOWN" };
+  } catch (error) {
+    throw normalizeStripeError(error, "تعذر التحقق من العملية المالية لدى Stripe");
   }
 };
 

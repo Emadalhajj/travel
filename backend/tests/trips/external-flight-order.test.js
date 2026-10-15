@@ -13,6 +13,7 @@ import { buildExternalFlightOrderInput } from "../../services/trips/external-fli
 const adultId = "64b000000000000000000001";
 const travelers = [{
   _id: adultId,
+  travelerId: "adult-stable-id",
   passengerCategory: "adult",
   givenName: "Ali",
   familyName: "Saleh",
@@ -25,8 +26,9 @@ const travelers = [{
   passportIssuingCountryCode: "SA",
 }, {
   _id: "64b000000000000000000002",
+  travelerId: "infant-stable-id",
   passengerCategory: "infant_without_seat",
-  responsibleAdultTravelerId: adultId,
+  responsibleAdultTravelerId: "adult-stable-id",
   givenName: "Sara",
   familyName: "Saleh",
   birthDate: "2025-01-02",

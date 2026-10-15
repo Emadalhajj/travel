@@ -28,12 +28,12 @@ import { getNationalityLabel } from "../../../Utils/nationality";
 import { formatDate } from "../../../Utils/dateUtils";
 import { formatPrice } from "../../../Utils/roundPrice";
 import {
-  buildTravelerFullName,
-  formatGenderLabel,
   getBookingTotal,
 } from "../../../Utils/bookingDisplay";
 import { apiSubmitBookingFulfillmentAction } from "../../../services/api/public/bookingApi";
 import AttachmentPreviewCard from "../../../Components/shared/attachments/AttachmentPreviewCard";
+import TravelerReviewCard from "../../../Components/shared/booking/TravelerReviewCard";
+import { getBookingRequirements } from "../../../config/public-booking/bookingRequirements";
 
 export default function PublicBookingDetailsPage() {
   const { bookingId } = useParams();
@@ -108,6 +108,8 @@ export default function PublicBookingDetailsPage() {
   }
 
   const travelers = finalBooking?.pilgrims || finalBooking?.travelers || [];
+  const bookingRequirements = getBookingRequirements(finalBooking);
+  const isExternalFlight = Boolean(finalBooking?.trip?.external);
 
   const customerItems = [
     {
@@ -311,10 +313,18 @@ export default function PublicBookingDetailsPage() {
                 ) : (
                   <div className="space-y-4">
                     {travelers.map((traveler, index) => (
-                      <DraftBookingInfoCard
-                        key={traveler._id || index}
-                        title={`${t("traveler", "معتمر")} ${index + 1}`}
-                        items={buildTravelerItems({ traveler, t, isArabic })}
+                      <TravelerReviewCard
+                        key={traveler.travelerId || traveler._id || index}
+                        traveler={traveler}
+                        index={index}
+                        t={t}
+                        isArabic={isArabic}
+                        documentRequirements={bookingRequirements.documents}
+                        isExternalFlight={isExternalFlight}
+                        allTravelers={travelers}
+                        supportedIdentityDocumentTypes={
+                          finalBooking?.trip?.external?.supportedIdentityDocumentTypes || []
+                        }
                       />
                     ))}
                   </div>
@@ -340,29 +350,4 @@ export default function PublicBookingDetailsPage() {
         )}
     </PublicPageLayout>
   );
-}
-
-function buildTravelerItems({ traveler, t, isArabic }) {
-  return [
-    {
-      label: t("fullName", "الاسم الكامل"),
-      value: traveler.fullName || buildTravelerFullName(traveler),
-    },
-    {
-      label: t("passportNumber", "رقم الجواز"),
-      value: traveler.passportNumber,
-    },
-    {
-      label: t("nationality", "الجنسية"),
-      value: getNationalityLabel(traveler.nationality, isArabic),
-    },
-    {
-      label: t("birthDate", "تاريخ الميلاد"),
-      value: formatDate(traveler.birthDate, { isArabic }),
-    },
-    {
-      label: t("gender", "الجنس"),
-      value: formatGenderLabel(traveler.gender, t),
-    },
-  ];
 }

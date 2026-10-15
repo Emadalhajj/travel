@@ -14,8 +14,10 @@ import visaTypeRouter from "./routes/visa/visaType-routes.js";
 import RoomTypeRoute from "./routes/hotel/roomtype-route.js";
 import HotelsRoute from "./routes/hotel/hotel-route.js";
 import TransportRoutes from "./routes/transport-routes.js";
-import tripRoutes from "./routes/trips/trip-routers.js";
-import tripDepartureRoutes from "./routes/trips/trip-departure-routes.js";
+import tripRoutes, { adminTripRoutes } from "./routes/trips/trip-routers.js";
+import tripDepartureRoutes, {
+  adminTripDepartureRoutes,
+} from "./routes/trips/trip-departure-routes.js";
 import duffelProviderRoutes from "./routes/trips/duffel-provider-route.js";
 import publicFlightRoutes from "./routes/trips/public-flight-route.js";
 import userRoutes from "./routes/users-routes.js";
@@ -34,6 +36,7 @@ import SecurityEventRoute from "./routes/audit/security-event-route.js";
 import BookingOperationsRoute from "./routes/operations/booking-operations-route.js";
 import ReportRoute from "./routes/reports/report-route.js";
 import DocumentBrandingRoute from "./routes/document-branding-route.js";
+import OfficialLetterRoute from "./routes/official-letters/official-letter-route.js";
 import UmrahProgramRoute from "./routes/umrah-programs/umrah-program-route.js";
 import AvailabilityRoute from "./routes/availability/availability-route.js";
 import ExtraService from "./routes/extra-services/extra-service-route.js";
@@ -54,12 +57,14 @@ import {
   validateStartupEnvironment,
 } from "./config/environment.js";
 import { paymentCallbackRateLimiter } from "./middleware/security/rate-limiters.js";
-import {
-  handleStripeWebhook,
-} from "./controllers/payment/stripe-webhook-controller.js";
+import { rejectDangerousMongoKeys } from "./middleware/security/reject-dangerous-mongo-keys.js";
+import { handleStripeWebhook } from "./controllers/payment/stripe-webhook-controller.js";
 import { handleDuffelWebhook } from "./controllers/trips/duffel-webhook-controller.js";
 import { requestContext } from "./middleware/request-context.js";
-import { operationalLogger, safeErrorContext } from "./utils/operational-logger.js";
+import {
+  operationalLogger,
+  safeErrorContext,
+} from "./utils/operational-logger.js";
 
 //use packages
 dotenv.config();
@@ -78,17 +83,35 @@ let isShuttingDown = false;
 
 // 1️⃣ CORS أول شيء
 const allowedOrigins = getAllowedOrigins();
-app.use(cors({
-  origin(origin, callback) {
-    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
-    return callback(new Error("Origin is not allowed by CORS"));
-  },
-  credentials: true,
-}));
-app.use(helmet({
-  contentSecurityPolicy: false,
-  crossOriginResourcePolicy: false,
-}));
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.includes(origin))
+        return callback(null, true);
+      return callback(new Error("Origin is not allowed by CORS"));
+    },
+    credentials: true,
+  }),
+);
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      reportOnly: true,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "https://cdn.jsdelivr.net"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net"],
+        imgSrc: ["'self'", "data:", "blob:", "https:"],
+        fontSrc: ["'self'", "data:", "https:"],
+        connectSrc: ["'self'", "https:"],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        frameAncestors: ["'self'"],
+      },
+    },
+    crossOriginResourcePolicy: false,
+  }),
+);
 app.use(requestContext);
 
 /*
@@ -111,23 +134,29 @@ app.post(
 // قراءة البيانات المتداخلة
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 
+app.use("/api/document-branding", express.json({ limit: "9mb" }));
+
 // 2️⃣ JSON Parser
 app.use(express.json({ limit: "1mb" }));
 // 3️⃣ Cookie Parser
 app.use(cookieParser()); // لتحليل الكوكيز في الريكوست
-// Private booking/payment documents must never fall through to static serving.
-app.use("/uploads/draft-bookings", (_req, res) => res.sendStatus(404));
-app.use("/uploads/payment-proofs", (_req, res) => res.sendStatus(404));
-app.use("/uploads/vouchers", (_req, res) => res.sendStatus(404));
-app.use(/^\/uploads\/(?:%5Bobject%20Object%5D|\[object%20Object\]|undefined|null)(?:\/|$)/i, (_req, res) =>
-  res.sendStatus(404),
-);
-app.use("/uploads/hotels", (req, res, next) => {
-  if (/\.(?:pdf|doc|docx)$/i.test(req.path)) return res.sendStatus(404);
-  return next();
-});
-// 4️⃣ Public Static Files
-app.use("/uploads", express.static("uploads"));
+app.use(rejectDangerousMongoKeys);
+
+// Only product/profile media is public. Every other upload path fails closed.
+const publicUploadDirectories = Object.freeze([
+  "users", "hotels", "room-types", "transport", "visa",
+  "umrah-programs", "extra-service", "payment-methods",
+]);
+for (const directory of publicUploadDirectories) {
+  app.use(
+    `/uploads/${directory}`,
+    express.static(path.resolve("uploads", directory), {
+      dotfiles: "deny",
+      index: false,
+    }),
+  );
+}
+app.use("/uploads", (_req, res) => res.sendStatus(404));
 // Stateless Passport initialization for Google OAuth.
 app.use(passport.initialize());
 
@@ -170,6 +199,8 @@ app.use("/api/transport", TransportRoutes);
 
 app.use("/api/trip", tripRoutes);
 app.use("/api/trip-departures", tripDepartureRoutes);
+app.use("/api/admin/trips", adminTripRoutes);
+app.use("/api/admin/trip-departures", adminTripDepartureRoutes);
 app.use("/api/admin/trips/providers", duffelProviderRoutes);
 
 app.use("/api/users", userRoutes);
@@ -202,6 +233,7 @@ app.use("/api", BookingOperationsRoute);
 
 app.use("/api", ReportRoute);
 app.use("/api", DocumentBrandingRoute);
+app.use("/api", OfficialLetterRoute);
 
 app.use("/api", UmrahProgramRoute);
 
@@ -257,7 +289,10 @@ export const shutdown = ({ reason = "shutdown", exitCode = 0 } = {}) => {
     if (mongoose.connection.readyState !== 0) await mongoose.disconnect();
     process.exitCode = exitCode;
   })().catch((error) => {
-    operationalLogger.error("api_shutdown_failed", safeErrorContext(error, { reason }));
+    operationalLogger.error(
+      "api_shutdown_failed",
+      safeErrorContext(error, { reason }),
+    );
     process.exitCode = 1;
   });
 
@@ -266,9 +301,13 @@ export const shutdown = ({ reason = "shutdown", exitCode = 0 } = {}) => {
 
 export const startServer = async ({
   connect = connectDB,
-  listen = () => app.listen(port, () => {
-    operationalLogger.info("api_started", { operation: "listen", status: "ready" });
-  }),
+  listen = () =>
+    app.listen(port, () => {
+      operationalLogger.info("api_started", {
+        operation: "listen",
+        status: "ready",
+      });
+    }),
 } = {}) => {
   validateStartupEnvironment();
   isShuttingDown = false;
@@ -292,7 +331,8 @@ export const installProcessHandlers = () => {
 
 const isMainModule =
   process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+  path.resolve(process.argv[1]) ===
+    path.resolve(fileURLToPath(import.meta.url));
 
 if (isMainModule) {
   installProcessHandlers();

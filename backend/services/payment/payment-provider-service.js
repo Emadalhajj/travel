@@ -26,6 +26,7 @@ Controller أو Frontend.
 import mongoose from "mongoose";
 
 import PaymentProvider from "../../models/payments/payment-provider-model.js";
+import PaymentConfiguration from "../../models/payments/payment-configuration-model.js";
 
 import {
   isPaymentProviderAdapterSupported,
@@ -1085,6 +1086,21 @@ export const updatePaymentProviderStatusService =
       });
     }
 
+    if (validatedData.isActive === false) {
+      const activeReference = await PaymentConfiguration.exists({
+        providerId: provider._id,
+        isActive: true,
+        isDeleted: { $ne: true },
+      });
+      if (activeReference) {
+        throw createServiceError({
+          message: "عطّل إعدادات الدفع المرتبطة بالمزود أولًا",
+          statusCode: 409,
+          field: "providerId",
+        });
+      }
+    }
+
     const beforeUpdate =
       provider.toObject({
         getters: false,
@@ -1187,6 +1203,19 @@ export const deletePaymentProviderService =
 
         statusCode: 404,
 
+        field: "providerId",
+      });
+    }
+
+    const activeReference = await PaymentConfiguration.exists({
+      providerId: provider._id,
+      isActive: true,
+      isDeleted: { $ne: true },
+    });
+    if (activeReference) {
+      throw createServiceError({
+        message: "عطّل إعدادات الدفع المرتبطة بالمزود أولًا",
+        statusCode: 409,
         field: "providerId",
       });
     }

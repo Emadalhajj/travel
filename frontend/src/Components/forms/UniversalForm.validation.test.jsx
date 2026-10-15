@@ -63,6 +63,36 @@ describe("UniversalForm field errors", () => {
     expect(await screen.findByDisplayValue("عدن")).toBeTruthy();
   });
 
+  it("initializes explicit and specification field paths consistently", async () => {
+    render(
+      <UniversalForm
+        config={{
+          commonFields: [
+            {
+              name: "city",
+              path: "location.city",
+              labelAr: "المدينة",
+              labelEn: "City",
+            },
+            {
+              name: "capacity",
+              isSpec: true,
+              labelAr: "السعة",
+              labelEn: "Capacity",
+            },
+          ],
+        }}
+        initialData={{
+          location: { city: "Makkah" },
+          specs: { capacity: "4" },
+        }}
+      />,
+    );
+
+    expect(await screen.findByDisplayValue("Makkah")).toBeTruthy();
+    expect(await screen.findByDisplayValue("4")).toBeTruthy();
+  });
+
   it("shows immediate and backend errors below a nested conditional field", async () => {
     await i18n.changeLanguage("ar");
     const { rerender, unmount } = render(

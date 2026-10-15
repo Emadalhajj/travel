@@ -147,3 +147,26 @@ test("accommodation selection is restored from the trusted draft snapshot", () =
     nameEn: "Deluxe",
   });
 });
+
+test("VehicleRental draft preserves only commercial selection identity and does not masquerade as Transport", () => {
+  const { result } = renderHook(() => useCustomPackageBuilder());
+
+  act(() => {
+    result.current.handleFormChange("startDate", "2030-10-10");
+    result.current.handleFormChange("endDate", "2030-10-13");
+    result.current.handleFormChange("travelersCount", 80);
+    result.current.addProduct("vehicleRentals", {
+      _id: "rental-1",
+      productId: "rental-1",
+      nameEn: "VIP Bus Rental",
+      price: 999,
+      transport: { _id: "transport-1", capacity: 50 },
+    });
+  });
+
+  const payload = result.current.buildDraftUpdatePayload();
+  expect(payload.transport).toBeNull();
+  expect(payload.data.selectedProducts).toEqual([
+    { type: "VEHICLE_RENTAL", productId: "rental-1" },
+  ]);
+});

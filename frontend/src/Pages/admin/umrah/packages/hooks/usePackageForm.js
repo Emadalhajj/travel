@@ -89,6 +89,7 @@ export default function usePackageForm() {
             product.basePrice ||
             product.pricing?.basePrice ||
             0,
+          refundAllocationWeight: null,
           currency: product.currency || product.pricing?.currency || "SAR",
           quantity: Number(basicInfo.maxCapacity || 1),
           productSnapshot: product,
@@ -130,6 +131,10 @@ const loadPackageForEdit = useCallback((program) => {
     },
     images: program.images || [],
   });
+  setSelectedItems((program.items || []).map((item) => ({
+    ...item,
+    refundAllocationWeight: item.refundAllocationWeight ?? null,
+  })));
 
   setDiscount({
     discountType: program.pricing?.discountType || "none",
@@ -138,7 +143,6 @@ const loadPackageForEdit = useCallback((program) => {
     discountExpiresAt: program.pricing?.discountExpiresAt?.slice(0, 10) || "",
   });
 
-  setSelectedItems(program.items || []);
 }, []);
 
 
@@ -152,6 +156,13 @@ const loadPackageForEdit = useCallback((program) => {
           )
       )
     );
+  };
+
+  const updateAllocationWeight = (item, value) => {
+    setSelectedItems((previous) => previous.map((candidate) =>
+      String(candidate.productId) === String(item.productId) && candidate.category === item.category
+        ? { ...candidate, refundAllocationWeight: value }
+        : candidate));
   };
 
   const totals = useMemo(() => {
@@ -264,6 +275,9 @@ const loadPackageForEdit = useCallback((program) => {
       descriptionEn: item.descriptionEn,
       image: item.image,
       priceAtTime: Number(item.priceAtTime || 0),
+      refundAllocationWeight: item.refundAllocationWeight === null || item.refundAllocationWeight === ""
+        ? null
+        : Number(item.refundAllocationWeight),
       quantity: Number(item.quantity || 1),
       currency: item.currency || "SAR",
       productSnapshot: item.productSnapshot || null,
@@ -290,6 +304,7 @@ const loadPackageForEdit = useCallback((program) => {
   setFormErrors,
   addItem,
   removeItem,
+  updateAllocationWeight,
   buildPayload,
   canLoadProducts,
   loadPackageForEdit,

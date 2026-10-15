@@ -5,7 +5,6 @@ import {
   createTripApi,
   updateTripApi,
   deleteTripApi,
-  toggleTripStatus,
 } from "../../services/api/admin/trips";
 import { handleApiError } from "../../Utils/handleApiError";
 
@@ -60,20 +59,6 @@ export const deleteTrip = createAsyncThunk(
     }
   },
 );
-//toggle trip
-export const toggleTripActiveStatus = createAsyncThunk(
-  "trip/toggle",
-  async (id, { rejectWithValue }) => {
-    try {
-      const res = await toggleTripStatus(id);
-
-      return res.data;
-    } catch (err) {
-      return handleApiError(err, rejectWithValue);
-    }
-  },
-);
-
 //slices
 
 const tripSlice = createSlice({
@@ -170,23 +155,6 @@ const tripSlice = createSlice({
       .addCase(deleteTrip.pending, (state) => {
         state.mutationLoading = true;
         state.mutationError = null;
-      })
-      //toggle
-
-      .addCase(toggleTripActiveStatus.fulfilled, (state, action) => {
-        state.mutationLoading = false;
-        const toggle = action.payload?.trip || action.payload?.data || action.payload;
-        state.tripList = state.tripList.map((to) =>
-          to._id === toggle._id ? toggle : to,
-        );
-      })
-      .addCase(toggleTripActiveStatus.rejected, (state, action) => {
-        state.mutationLoading = false;
-        state.mutationError = action.payload;
-      })
-      .addCase(toggleTripActiveStatus.pending, (state) => {
-        state.mutationLoading = true;
-        state.mutationError = null;
       });
   },
 });
@@ -195,5 +163,4 @@ export const selectTripItems = (state) => state.trip.tripList;
 export const selectTripPagination = (state) => state.trip.pagination;
 export const selectTripListLoading = (state) => state.trip.listLoading;
 export const selectTripError = (state) => state.trip.error;
-export const selectTripMutationLoading = (state) => state.trip.mutationLoading;
 export default tripSlice.reducer;

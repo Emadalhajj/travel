@@ -19,8 +19,8 @@ import {
 } from "../../../redux/transports/tripSlice";
 import { buildQuery } from "../../../Utils/buildQuery";
 import { createHandleSave } from "../../../Utils/formData/createHandleSave";
+import { createHandleDelete } from "../../../Utils/formData/createHandleDelete";
 import { normalizeForForm } from "../../../Utils/formData/normalize";
-import { handleApiError } from "../../../Utils/handleApiError";
 import { formatPrice } from "../../../Utils/roundPrice";
 import { tripFormConfig } from "../../../Components/common/ModalForms/transport/tripFormConfig";
 import DuffelFlightSearchPanel from "../../../Components/common/ModalForms/transport/DuffelFlightSearchPanel";
@@ -77,6 +77,11 @@ export default function TransportTrips() {
   const [filters, setFilters] = useState(INITIAL_FILTERS);
   const [loadedTransport, setLoadedTransport] = useState(false);
   const [tripFormState, setTripFormState] = useState({});
+
+  const handleFiltersChange = useCallback((nextFilters) => {
+    dispatch(setPage(1));
+    setFilters(nextFilters);
+  }, [dispatch]);
 
   const filterConfig = useMemo(
     () => ({
@@ -213,17 +218,16 @@ export default function TransportTrips() {
     setFormErrors: crud.setFormErrors,
   });
 
-  const confirmDelete = async () => {
-    try {
-      await dispatch(deleteTrip(crud.deleteModal.id)).unwrap();
-      toast.success(lang === "ar" ? "تم حذف الرحلة" : "Trip deleted");
-      dispatch(fetchTrips(listQuery));
-    } catch (requestError) {
-      toast.error(handleApiError(requestError, (message) => message, lang));
-    } finally {
-      crud.closeDelete();
-    }
-  };
+  const handleDelete = createHandleDelete({
+    dispatch,
+    deleteAction: deleteTrip,
+    refreshAction: () => fetchTrips(listQuery),
+    toast,
+    lang,
+    closeDelete: crud.closeDelete,
+    successMessageAr: "تم حذف الرحلة",
+    successMessageEn: "Trip deleted",
+  });
 
   const handleTripFormStateChange = useCallback(
     (state) => {
@@ -359,7 +363,7 @@ export default function TransportTrips() {
 
       <EntityFilter
         filters={filters}
-        setFilters={setFilters}
+        setFilters={handleFiltersChange}
         config={filterConfig}
   
       />
@@ -433,7 +437,7 @@ export default function TransportTrips() {
       <ConfirmDialog
         show={crud.deleteModal.show}
         onHide={crud.closeDelete}
-        onConfirm={confirmDelete}
+        onConfirm={() => handleDelete(crud.deleteModal.id)}
         title={lang === "ar" ? "حذف الرحلة" : "Delete Trip"}
         message={
           lang === "ar"

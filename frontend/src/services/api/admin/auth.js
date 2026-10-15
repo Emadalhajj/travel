@@ -1,9 +1,9 @@
 // src/api/auth.js
 
 import api from "../api";
+import { ensureAuthCsrfToken } from "../api";
 
-export const registerUser = (userData) => api.post("/register", userData);
-export const loginUser = (loginData) => api.post("/login", loginData);
+export const getCurrentUser = () => api.get("/users/me");
 export const updateUserProfile = (formData) => api.patch("/users/me", formData);
 
 export const changePasswordUser = (payload) =>
@@ -12,5 +12,7 @@ export const changePasswordUser = (payload) =>
 export const loginWithGoogle = () =>
   window.location.assign(`${api.defaults.baseURL}/auth/google`);
 
-export const exchangeGoogleAuth = () =>
-  api.post("/auth/google/exchange", {}, { withCredentials: true });
+export const exchangeGoogleAuth = async () => {
+  await ensureAuthCsrfToken();
+  return api.post("/auth/google/exchange", {}, { withCredentials: true });
+};

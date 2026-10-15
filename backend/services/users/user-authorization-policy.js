@@ -35,3 +35,10 @@ export const assertCanDeactivateUser = ({ actor, targetUser }) => {
     throw new AppError("SELF_DEACTIVATION_FORBIDDEN", 403, "user");
   }
 };
+
+export const assertCanResetUserPassword = ({ actor, targetUser }) => {
+  if (sameUser(actor, targetUser)) {
+    throw new AppError("SELF_ADMIN_PASSWORD_RESET_FORBIDDEN", 403, "user");
+  }
+  assertCanManageUser({ actor, targetUser });
+};

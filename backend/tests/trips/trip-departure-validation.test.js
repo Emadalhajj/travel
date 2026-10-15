@@ -78,3 +78,22 @@ test("keeps every field optional in the PATCH schema", () => {
   assert.equal(error, undefined);
   assert.equal(value.notesAr, "تحديث الملاحظة فقط");
 });
+
+test("forbids lifecycle-owned fields in the PATCH schema", () => {
+  for (const field of [
+    "tripId",
+    "status",
+    "source",
+    "providerId",
+    "externalId",
+    "providerSnapshot",
+    "isActive",
+  ]) {
+    const { error } = updateTripDepartureSchema.validate({
+      [field]: field === "isActive" ? false : "changed",
+    });
+
+    assert.ok(error, `${field} must be forbidden`);
+    assert.equal(error.details[0].type, "any.unknown");
+  }
+});

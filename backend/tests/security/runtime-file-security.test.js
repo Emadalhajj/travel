@@ -31,11 +31,12 @@ test("public accommodation projection does not expose attachments", () => {
   assert.doesNotMatch(publicSelect[1], /attachments/);
 });
 
-test("public static hotel documents are blocked before static uploads", () => {
+test("public uploads use an explicit directory allowlist and fail closed", () => {
   const server = read("../../server.js");
-  const blockIndex = server.indexOf('app.use("/uploads/hotels"');
-  const staticIndex = server.indexOf('app.use("/uploads", express.static');
-  assert.ok(blockIndex >= 0 && staticIndex > blockIndex);
-  assert.match(server.slice(blockIndex, staticIndex), /pdf\|doc\|docx/);
-  assert.match(server.slice(0, staticIndex), /object%20Object/);
+  assert.match(server, /const publicUploadDirectories = Object\.freeze\(\[/);
+  for (const folder of ["users", "hotels", "room-types", "transport", "visa", "umrah-programs", "extra-service"]) {
+    assert.match(server, new RegExp(`"${folder}"`));
+  }
+  assert.doesNotMatch(server.match(/publicUploadDirectories[\s\S]*?\]\);/)?.[0] || "", /draft-bookings|payment-proofs|vouchers|service-documents/);
+  assert.match(server, /app\.use\("\/uploads", \(_req, res\) => res\.sendStatus\(404\)\)/);
 });

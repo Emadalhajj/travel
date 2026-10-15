@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import {
@@ -21,6 +21,7 @@ import { useTranslation } from "react-i18next";
 import { formatImagePath } from "../../../Utils/imageUtils";
 import { normalizeForForm } from "../../../Utils/formData/normalize";
 import { createHandleSave } from "../../../Utils/formData/createHandleSave";
+import { createHandleDelete } from "../../../Utils/formData/createHandleDelete";
 
 import PageHeader from "../../../Components/layout/PageHeader";
 import ActionButton from "../../../Components/common/buttons/ActionButton";
@@ -33,12 +34,35 @@ import UniversalCardsContainer from "../../../Components/common/cards/UniversalC
 import ConfirmDialog from "../../../Components/common/ConfirmModal";
 import PaginationComponent from "../../../Components/common/Pagination";
 
-import { roomTypeFormConfig } from "../../../Components/common/ModalForms/hotel/roomTypeFormConfig";
-import { handleApiError } from "../../../Utils/handleApiError";
+import {
+  BED_TYPE_OPTIONS,
+  roomTypeFormConfig,
+} from "../../../Components/common/ModalForms/hotel/roomTypeFormConfig";
 import AdminPageActions from "../../../Components/layout/AdminPageActions";
 import useAdminLookups from "../../../hooks/admin/useAdminLookups";
+import useAdminEntityCrudState from "../../../hooks/admin/useAdminEntityCrudState";
+import { PRODUCT_SORT_OPTIONS } from "../../../constants/filters/productSortOptions";
 
 const EMPTY_LOOKUP = [];
+
+const INITIAL_FILTERS = {
+  search: "",
+  bedType: "",
+  isActive: "",
+  sort: "",
+};
+
+const ACTIVE_STATUS_OPTIONS = [
+  { value: "true", labelAr: "نشط", labelEn: "Active" },
+  { value: "false", labelAr: "غير نشط", labelEn: "Inactive" },
+];
+
+const prepareRoomTypeClone = (roomType, normalized) => ({
+  ...normalized,
+  _id: null,
+  nameAr: `${roomType.nameAr || ""} (نسخة)`,
+  nameEn: `${roomType.nameEn || roomType.nameAr || ""} (Copy)`,
+});
 
 export default function AdminHotelRooms() {
   const { hotelId } = useParams(); // ← يأخذ من URL: /admin/hotel/123/rooms
@@ -59,25 +83,76 @@ export default function AdminHotelRooms() {
     [hotelId, lookups, populatedHotel],
   );
 
-  const [showModal, setShowModal] = useState(false);
-  const [currentRoomType, setCurrentRoomType] = useState(null);
-  const [formMode, setFormMode] = useState("create"); // create | edit | clone
-  const [showDetails, setShowDetails] = useState(false);
-  const [deleteModal, setDeleteModal] = useState({
-    show: false,
-    id: null,
-    name: "",
-  });
-  const [loadingSave, setLoadingSave] = useState(false);
-  const [formErrors, setFormErrors] = useState({});
-  const [filters, setFilters] = useState({
-    search: "",
-    bedType: "",
-    isActive: "",
-    sort: "", // مهم: يجب أن يأخذ قيم مثل "basePrice_desc"
+  const [filters, setFilters] = useState(INITIAL_FILTERS);
+
+  const formConfig = useMemo(() => roomTypeFormConfig(hotels), [hotels]);
+
+  const prepareRoomTypeForForm = useCallback(
+    (room) => ({
+      ...normalizeForForm(room, formConfig),
+      hotel: typeof room.hotel === "object" ? room.hotel?._id : room.hotel,
+    }),
+    [formConfig],
+  );
+
+  const {
+    showModal,
+    showDetails,
+    currentItem: currentRoomType,
+    formMode,
+    formErrors,
+    loadingSave,
+    deleteModal,
+    openCreate: openCreateBase,
+    openEdit: openEditModal,
+    openClone: openCloneModal,
+    openDetails,
+    openDelete,
+    closeForm,
+    closeDetails,
+    closeDelete,
+    resetForm,
+    setFormErrors,
+    setLoadingSave,
+  } = useAdminEntityCrudState({
+    prepareForForm: prepareRoomTypeForForm,
+    prepareClone: prepareRoomTypeClone,
   });
 
-  const memoizedConfig = useMemo(() => roomTypeFormConfig(hotels), [hotels]);
+  const filterConfig = useMemo(
+    () => ({
+      search: {
+        type: "text",
+        col: 3,
+        placeholder:
+          lang === "ar" ? "ابحث باسم نوع الغرفة" : "Search room types",
+      },
+      bedType: {
+        type: "select",
+        col: 3,
+        placeholder:
+          lang === "ar" ? "اختر نوع السرير" : "Select Bed Type",
+        options: BED_TYPE_OPTIONS,
+      },
+      sort: {
+        type: "select",
+        col: 3,
+        showAllOption: false,
+        placeholder: lang === "ar" ? "ترتيب" : "Sort",
+        options: [
+          { value: "", labelAr: "الافتراضي", labelEn: "Default" },
+          ...PRODUCT_SORT_OPTIONS,
+        ],
+      },
+      isActive: {
+        type: "select",
+        col: 2,
+        placeholder: lang === "ar" ? "الحالة" : "Status",
+        options: ACTIVE_STATUS_OPTIONS,
+      },
+    }),
+    [lang],
+  );
 
   useEffect(() => {
     if (!hotelId) return;
@@ -96,36 +171,7 @@ export default function AdminHotelRooms() {
     }
   }, [hotelId, populatedHotel, loading, loadHotel, lookups]);
 
-  const openCreateModal = () => {
-    setFormMode("create");
-    setCurrentRoomType({ hotel: hotelId });
-    setShowModal(true);
-    setFormErrors({});
-  };
-
-  const openEditModal = (room) => {
-    const normalized = normalizeForForm(room, memoizedConfig);
-    setFormMode("edit");
-    setCurrentRoomType({
-      ...normalized,
-      hotel: typeof room.hotel === "object" ? room.hotel?._id : room.hotel,
-    });
-    setShowModal(true);
-    setFormErrors({});
-  };
-
-  const openCloneModal = (room) => {
-    const normalized = normalizeForForm(room, memoizedConfig);
-    setFormMode("clone");
-    setCurrentRoomType({
-      ...normalized,
-      _id: null,
-      hotel: typeof room.hotel === "object" ? room.hotel?._id : room.hotel,
-      nameAr: `${room.nameAr} (نسخة)`,
-      nameEn: `${room.nameEn} (Copy)`,
-    });
-    setShowModal(true);
-  };
+  const openCreateModal = () => openCreateBase({ hotel: hotelId });
 
   const handleSave = createHandleSave({
     dispatch,
@@ -133,27 +179,23 @@ export default function AdminHotelRooms() {
     updateAction: updateRoomType,
     fetchAction: () => fetchRoomByHotelId(hotelId),
     getId: (item) => item._id,
-    formConfig: memoizedConfig,
+    formConfig,
     toast,
     lang,
-    closeModal: () => setShowModal(false),
-    resetItem: () => setCurrentRoomType(null),
-    resetMode: () => setFormMode("create"),
+    closeModal: closeForm,
+    resetItem: resetForm,
     setLoading: setLoadingSave,
     setFormErrors,
   });
 
-  const confirmDelete = async () => {
-    try {
-      await dispatch(deleteRoomType(deleteModal.id)).unwrap();
-      toast.success(lang === "ar" ? "تم الحذف بنجاح" : "Deleted successfully");
-      dispatch(fetchRoomByHotelId(hotelId));
-    } catch (err) {
-      toast.error(handleApiError(err, (message) => message, lang));
-    } finally {
-      setDeleteModal({ show: false, id: null, name: "" });
-    }
-  };
+  const handleDelete = createHandleDelete({
+    dispatch,
+    deleteAction: deleteRoomType,
+    refreshAction: () => fetchRoomByHotelId(hotelId),
+    toast,
+    lang,
+    closeDelete,
+  });
 
   const hotel =
     rooms?.[0]?.hotel || hotels.find((item) => item._id === hotelId) || null;
@@ -205,37 +247,45 @@ export default function AdminHotelRooms() {
     return filteredRooms.slice(start, start + pagination.limit);
   }, [filteredRooms, pagination.page, pagination.limit]);
 
-  const getDetailsFields = (room) => [
+  const detailsFields = useMemo(() => {
+    if (!currentRoomType) return [];
+
+    const room = currentRoomType;
+    const unavailable = lang === "ar" ? "غير متوفر" : "Not available";
+
+    return [
     {
       label: lang === "ar" ? "الاسم (عربي)" : "Name (Arabic)",
-      value: room?.nameAr,
+      value: room.nameAr || unavailable,
     },
     {
       label: lang === "ar" ? "الاسم (إنجليزي)" : "Name (English)",
-      value: room?.nameEn,
+      value: room.nameEn || unavailable,
     },
     {
       label: lang === "ar" ? "الوصف" : "Description",
-      value: lang === "ar" ? room?.descriptionAr : room?.descriptionEn,
+      value:
+        (lang === "ar" ? room.descriptionAr : room.descriptionEn) ||
+        unavailable,
       col: "col-12",
     },
     {
       label: lang === "ar" ? "السعر الأساسي" : "Base Price",
-      value: room?.pricing?.basePrice
+      value: room.pricing?.basePrice != null
         ? `${room.pricing.basePrice} ${room.pricing.currency || "SAR"}`
-        : "",
+        : unavailable,
     },
     {
       label: lang === "ar" ? "سعر نهاية الأسبوع" : "Weekend Price",
-      value: room?.pricing?.weekendPrice
+      value: room.pricing?.weekendPrice != null
         ? `${room.pricing.weekendPrice} ${room.pricing.currency || "SAR"}`
-        : "",
+        : unavailable,
     },
     {
       label: lang === "ar" ? "نسبة الخصم" : "Discount",
-      value: room?.pricing?.discountPercent
+      value: room.pricing?.discountPercent != null
         ? `${room.pricing.discountPercent}%`
-        : "0%",
+        : unavailable,
     },
     {
       label: lang === "ar" ? "السعة" : "Capacity",
@@ -243,27 +293,31 @@ export default function AdminHotelRooms() {
     },
     {
       label: lang === "ar" ? "إجمالي السعة" : "Total Occupancy",
-      value: room?.totalOccupancy || room?.capacity?.maxOccupancy || "",
+      value:
+        room.totalOccupancy ?? room.capacity?.maxOccupancy ?? unavailable,
     },
     {
       label: lang === "ar" ? "نوع السرير" : "Bed Type",
-      value: room?.bedType,
+      value: room.bedType || unavailable,
     },
     {
       label: lang === "ar" ? "المساحة" : "Size",
-      value: room?.size ? `${room.size} م²` : "",
+      value: room.size != null ? `${room.size} m²` : unavailable,
     },
     {
       label: lang === "ar" ? "إجمالي الغرف" : "Total Rooms",
-      value: room?.totalRooms,
+      value: room.totalRooms ?? unavailable,
     },
     {
       label: lang === "ar" ? "المرافق" : "Amenities",
-      value: Array.isArray(room?.amenities) ? room.amenities.join("، ") : "",
+      value:
+        Array.isArray(room.amenities) && room.amenities.length
+          ? room.amenities.join("، ")
+          : unavailable,
     },
     {
       label: lang === "ar" ? "خطة الوجبات" : "Meal Plan",
-      value: room?.mealPlan,
+      value: room.mealPlan || unavailable,
     },
     {
       label: lang === "ar" ? "الحالة" : "Status",
@@ -277,13 +331,15 @@ export default function AdminHotelRooms() {
     },
     {
       label: lang === "ar" ? "الفندق" : "Hotel",
-      value: lang === "ar" ? room?.hotel?.nameAr : room?.hotel?.nameEn,
+      value:
+        (lang === "ar" ? room.hotel?.nameAr : room.hotel?.nameEn) ||
+        unavailable,
     },
     {
       label: lang === "ar" ? "تاريخ الإنشاء" : "Created At",
       value: room?.createdAt
         ? new Date(room.createdAt).toLocaleDateString(lang)
-        : "",
+        : unavailable,
     },
     {
       label: lang === "ar" ? "تم الإنشاء بواسطة" : "Created By",
@@ -291,13 +347,13 @@ export default function AdminHotelRooms() {
         ? lang === "ar"
           ? room.createdBy.nameAr
           : room.createdBy.nameEn
-        : "",
+        : unavailable,
     },
     {
       label: lang === "ar" ? "تاريخ التحديث" : "Updated At",
       value: room?.updatedAt
         ? new Date(room.updatedAt).toLocaleDateString(lang)
-        : "",
+        : unavailable,
     },
     {
       label: lang === "ar" ? "تم التحديث بواسطة" : "Updated By",
@@ -305,9 +361,10 @@ export default function AdminHotelRooms() {
         ? lang === "ar"
           ? room.updatedBy.nameAr
           : room.updatedBy.nameEn
-        : "",
+        : unavailable,
     },
-  ];
+    ];
+  }, [currentRoomType, lang]);
 
   return (
     <div className="container-fluid py-2">
@@ -348,90 +405,19 @@ export default function AdminHotelRooms() {
       <EntityFilter
         filters={filters}
         setFilters={setFilters}
-        config={{
-          search: {
-            type: "text",
-            col: 3,
-            placeholder:
-              lang === "ar" ? "ابحث باسم الفندق" : "Search by hotel name",
-          },
-          bedType: {
-            type: "select",
-            col: 3,
-            placeholder:
-              lang === "ar" ? "ابحث بنوع السرير" : "Search by Bed Type",
-            options: [
-              { value: "single", labelAr: "فردي", labelEn: "Single" },
-              { value: "twin", labelAr: "توأم", labelEn: "Twin" },
-              { value: "double", labelAr: "مزدوج", labelEn: "Double" },
-              { value: "queen", labelAr: "كوين", labelEn: "Queen" },
-              { value: "king", labelAr: "كينج", labelEn: "King" },
-              { value: "triple", labelAr: "ثلاثي", labelEn: "Triple" },
-              { value: "quad", labelAr: "رباعي", labelEn: "Quad" },
-              { value: "quintuple", labelAr: "خماسي", labelEn: "Quintuple" },
-              { value: "Hexagonal", labelAr: "سداسية", labelEn: "Quintuple" },
-              { value: "Seven", labelAr: "سباعية", labelEn: "Quintuple" },
-              { value: "family", labelAr: "عائلي", labelEn: "Family" },
-              { value: "suite", labelAr: "جناح", labelEn: "Suite" },
-            ],
-          },
-          sort: {
-            type: "select",
-            col: 3,
-            showAllOption: false,
-            placeholder: lang === "ar" ? "ترتيب حسب السعر" : "Sort by price",
-            customOnChange: (value, setFilters, currentFilters) => {
-              setFilters({
-                ...currentFilters,
-                sort: value,
-              });
-            },
-            options: [
-              { value: "", labelAr: "الافتراضي", labelEn: "Default" },
-              {
-                value: "pricing.basePrice_asc",
-                labelAr: "السعر: من الأقل إلى الأعلى",
-                labelEn: "Price: Low to High",
-              },
-              {
-                value: "pricing.basePrice_desc",
-                labelAr: "السعر: من الأعلى إلى الأقل",
-                labelEn: "Price: High to Low",
-              },
-              {
-                value: "createdAt_desc",
-                labelAr: "الأحدث أولاً",
-                labelEn: "Newest First",
-              },
-              {
-                value: "createdAt_asc",
-                labelAr: "الأقدم أولاً",
-                labelEn: "Oldest First",
-              },
-            ],
-          },
-          isActive: {
-            type: "select",
-            col: 2,
-            placeholder: lang === "ar" ? "الحالة" : "Status",
-            options: [
-              { value: "true", labelAr: "نشط", labelEn: "Active" },
-              { value: "false", labelAr: "غير نشط", labelEn: "Inactive" },
-            ],
-          },
-        }}
+        config={filterConfig}
       />
 
       <UniversalFormModal
         show={showModal}
-        onHide={() => setShowModal(false)}
+        onHide={closeForm}
         onSave={(data) =>
           handleSave(data, {
             formMode,
             currentItem: currentRoomType,
           })
         }
-        config={memoizedConfig}
+        config={formConfig}
         initialData={currentRoomType}
         titleAr={
           formMode === "edit"
@@ -449,7 +435,7 @@ export default function AdminHotelRooms() {
 
       <EntityDetailsModal
         show={showDetails}
-        onHide={() => setShowDetails(false)}
+        onHide={closeDetails}
         title={
           currentRoomType
             ? lang === "ar"
@@ -458,7 +444,7 @@ export default function AdminHotelRooms() {
             : ""
         }
         images={currentRoomType?.images || []}
-        fields={getDetailsFields(currentRoomType)}
+        fields={detailsFields}
       />
 
       <UniversalCardsContainer
@@ -503,17 +489,10 @@ export default function AdminHotelRooms() {
         getPrice={(room) => room.pricing?.basePrice}
         getCurrency={(room) => room.pricing?.currency || "SAR"}
         getDiscountPercent={(room) => room.pricing?.discountPercent || 0}
-        onView={(room) => {
-          setCurrentRoomType(room);
-          setShowDetails(true);
-        }}
+        onView={openDetails}
         onEdit={openEditModal}
         onDelete={(room) =>
-          setDeleteModal({
-            show: true,
-            id: room._id,
-            name: lang === "ar" ? room.nameAr : room.nameEn,
-          })
+          openDelete(room, lang === "ar" ? room.nameAr : room.nameEn)
         }
         onDuplicate={openCloneModal}
         onToggleStatus={(room) =>
@@ -531,8 +510,8 @@ export default function AdminHotelRooms() {
 
       <ConfirmDialog
         show={deleteModal.show}
-        onHide={() => setDeleteModal({ show: false })}
-        onConfirm={confirmDelete}
+        onHide={closeDelete}
+        onConfirm={() => handleDelete(deleteModal.id)}
         title={lang === "ar" ? "حذف نوع الغرفة؟" : "Delete Room Type?"}
         message={
           <span>

@@ -1,14 +1,24 @@
 import PaymentConfiguration from "../../models/payments/payment-configuration-model.js";
+import PaymentMethod from "../../models/payments/payment-method-model.js";
 
 import {
   isPaymentProviderAdapterSupported,
 } from "./providers/payment-provider-factory.js";
+import { isPublicBankAccountOperational } from "./payment-operational-policy.js";
+import { isPaymentConfigurationAllowedForSection } from "./payment-section-policy.js";
 
 const createServiceError = (message, statusCode = 400) => {
   const error = new Error(message);
   error.statusCode = statusCode;
   return error;
 };
+
+export const keepConfigurationsWithActiveMethods = (
+  configurations,
+  activeMethodCodes,
+) => configurations.filter((configuration) =>
+  activeMethodCodes.has(configuration.paymentMethodCode),
+);
 
 /*
 =============================================================================
@@ -107,6 +117,7 @@ const serializeBankAccount = (account) => ({
   swiftCode: account.swiftCode,
   currency: account.currency,
   isActive: account.isActive,
+  isPublic: account.isPublic,
 });
 
 /*
@@ -159,7 +170,7 @@ const serializeConfiguration = (configuration) => {
     provider: sanitizeProvider(data.providerId),
     bankAccounts: Array.isArray(data.bankAccountIds)
       ? data.bankAccountIds
-          .filter((account) => account?.isActive !== false)
+          .filter(isPublicBankAccountOperational)
           .map(serializeBankAccount)
       : [],
   };
@@ -206,11 +217,22 @@ export const getPublicPaymentConfigurationsService = async ({
     .populate({
       path: "bankAccountIds",
       select:
-        "bankNameAr bankNameEn accountNameAr accountNameEn beneficiaryName iban accountNumber swiftCode currency isActive",
+        "bankNameAr bankNameEn accountNameAr accountNameEn beneficiaryName iban accountNumber swiftCode currency isActive isPublic isDeleted",
     })
     .sort({ sortOrder: 1, createdAt: 1 });
 
-  return configurations
+  const activeMethodCodes = new Set(
+    (
+      await PaymentMethod.find({
+        code: { $in: configurations.map((item) => item.paymentMethodCode) },
+        isActive: true,
+        isDeleted: { $ne: true },
+      }).select("code").lean()
+    ).map((method) => method.code),
+  );
+
+  return keepConfigurationsWithActiveMethods(configurations, activeMethodCodes)
+    .filter(isPaymentConfigurationAllowedForSection)
     .filter((configuration) => isAmountAllowed(configuration, amount))
     .filter((configuration) => {
       if (configuration.configurationType === "PROVIDER") {
@@ -225,7 +247,7 @@ export const getPublicPaymentConfigurationsService = async ({
         return (
           Array.isArray(configuration.bankAccountIds) &&
           configuration.bankAccountIds.some(
-            (account) => account?.isActive !== false,
+            isPublicBankAccountOperational,
           )
         );
       }

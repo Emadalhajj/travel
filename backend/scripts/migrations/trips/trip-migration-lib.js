@@ -139,7 +139,11 @@ export const auditLegacyTrips = async (db) => {
     inventoryByTrip.set(key, [...(inventoryByTrip.get(key) || []), row]);
   }
   const migratedTripIds = new Set(
-    migratedDepartures.map(({ migration }) => String(migration?.legacyTripId || "")),
+    migratedDepartures
+      .filter(({ tripId, migration }) =>
+        String(tripId || "") === String(migration?.legacyTripId || ""),
+      )
+      .map(({ migration }) => String(migration.legacyTripId)),
   );
   const classifications = trips.map((trip) => {
     if (migratedTripIds.has(String(trip._id))) {
@@ -171,6 +175,7 @@ export const auditLegacyTrips = async (db) => {
       inconsistentInventory: classifications.filter((x) => x.classification.status === "INVENTORY_INCONSISTENT").length,
     },
     classifications,
+    legacyInventories,
     drafts,
     bookings,
     activeLegacyHolds,
@@ -252,11 +257,51 @@ export const migrateLegacyTrips = async (db, { execute = false, now = new Date()
 
 export const verifyTripMigration = async (db) => {
   const issues = [];
+  let invalidMigratedDepartureInventories = 0;
+  const audit = await auditLegacyTrips(db);
+  const blockingClassifications = new Map([
+    ["MANUAL_REVIEW", "MANUAL_REVIEW_REMAINING"],
+    ["UNMAPPABLE", "UNMAPPABLE_REMAINING"],
+    ["INVENTORY_INCONSISTENT", "INCONSISTENT_INVENTORY_REMAINING"],
+    ["AUTO_MAPPABLE", "REQUIRED_TRIP_WITHOUT_DEPARTURE"],
+  ]);
+
+  for (const [status, code] of blockingClassifications) {
+    const records = audit.classifications.filter(
+      ({ classification }) => classification.status === status,
+    );
+    if (records.length) {
+      issues.push({
+        code,
+        count: records.length,
+        tripIds: records.map(({ trip }) => trip._id),
+      });
+    }
+  }
+
+  const dependencyChecks = [
+    ["LEGACY_TRIP_INVENTORY_REMAINING", audit.counts.legacyTripInventories,
+      audit.legacyInventories.map(({ _id }) => _id), "inventoryIds"],
+    ["DRAFTS_WITHOUT_TRIP_DEPARTURE", audit.counts.draftsMissingDepartureId,
+      audit.drafts.map(({ _id }) => _id), "draftIds"],
+    ["BOOKINGS_WITHOUT_TRIP_DEPARTURE", audit.counts.bookingsMissingTripDeparture,
+      audit.bookings.map(({ _id }) => _id), "bookingIds"],
+    ["ACTIVE_LEGACY_HOLDS", audit.counts.activeLegacyHolds,
+      audit.activeLegacyHolds.map(({ _id }) => _id), "holdIds"],
+  ];
+
+  for (const [code, count, ids, idField] of dependencyChecks) {
+    if (count) issues.push({ code, count, [idField]: ids });
+  }
+
   const departures = await db.collection("tripdepartures").find({
     "migration.key": /^legacy-trip:/,
   }).toArray();
 
   for (const departure of departures) {
+    if (String(departure.tripId || "") !== String(departure.migration?.legacyTripId || "")) {
+      issues.push({ code: "MIGRATION_TRIP_MISMATCH", departureId: departure._id });
+    }
     const trip = await db.collection("trips").findOne({ _id: departure.tripId });
     if (!trip) issues.push({ code: "ORPHAN_DEPARTURE", departureId: departure._id });
     const inventories = await db.collection("inventories").find({
@@ -266,21 +311,32 @@ export const verifyTripMigration = async (db) => {
       isDeleted: { $ne: true },
     }).toArray();
     if (inventories.length !== 1) {
+      invalidMigratedDepartureInventories += 1;
       issues.push({ code: "INVENTORY_CARDINALITY", departureId: departure._id, count: inventories.length });
       continue;
     }
     const inventory = inventories[0];
     const expected = Number(inventory.total) - Number(inventory.reserved) - Number(inventory.blocked);
     if (expected < 0 || Number(inventory.available) !== expected) {
+      invalidMigratedDepartureInventories += 1;
       issues.push({ code: "INVENTORY_COUNTER_MISMATCH", inventoryId: inventory._id });
     }
   }
 
-  const activeLegacyHolds = await db.collection("inventoryholds").countDocuments({
-    isActive: true,
-    inventoryReservations: { $elemMatch: { inventoryType: "trip" } },
-  });
-  if (activeLegacyHolds) issues.push({ code: "ACTIVE_LEGACY_HOLDS", count: activeLegacyHolds });
-
-  return { ok: issues.length === 0, checkedDepartures: departures.length, issues };
+  return {
+    ok: issues.length === 0,
+    checkedDepartures: departures.length,
+    gate: {
+      manualReview: audit.counts.manualReview,
+      unmappable: audit.counts.unmappable,
+      inconsistentInventory: audit.counts.inconsistentInventory,
+      legacyTripInventories: audit.counts.legacyTripInventories,
+      draftsMissingDepartureId: audit.counts.draftsMissingDepartureId,
+      bookingsMissingTripDeparture: audit.counts.bookingsMissingTripDeparture,
+      requiredTripsWithoutDeparture: audit.counts.autoMappable,
+      invalidMigratedDepartureInventories,
+      activeLegacyHolds: audit.counts.activeLegacyHolds,
+    },
+    issues,
+  };
 };

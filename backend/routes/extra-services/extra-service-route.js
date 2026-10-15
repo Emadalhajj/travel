@@ -9,6 +9,8 @@ import {
 import {
   getAllExtraServices,
   getOneExtraService,
+  getAdminExtraService,
+  getAdminExtraServices,
   createExtraService,
   updateExtraService,
   deleteExtraService,
@@ -31,6 +33,18 @@ const extraServiceUploadMiddleware = [
 
 // Public routes
 ExtraService.get("/" , getAllExtraServices)
+ExtraService.get(
+  "/admin",
+  protect,
+  authorize("admin", "superAdmin"),
+  getAdminExtraServices,
+)
+ExtraService.get(
+  "/admin/:id",
+  protect,
+  authorize("admin", "superAdmin"),
+  getAdminExtraService,
+)
 ExtraService.get("/:id" , getOneExtraService)
 
 // protected routes

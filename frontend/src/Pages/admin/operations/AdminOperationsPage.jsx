@@ -13,11 +13,13 @@ import ActionButton from "../../../Components/common/buttons/ActionButton";
 import ExportTableButtons from "../../../Components/common/buttons/ExportTableButtons";
 import StatusBadge from "../../../Components/shared/common/StatusBadge";
 import ReportKpiCard from "../../../Components/admin/reports/ReportKpiCard";
+import FinancialDataQualityNotice from "../../../Components/admin/reports/FinancialDataQualityNotice";
 import CalendarField from "../../../Components/common/CalendarField";
 import { apiGetBookingOperations } from "../../../services/api/admin/operations";
 import { apiGetReportsOverview } from "../../../services/api/admin/reports";
+import { getFulfillmentStepLabel } from "../../../config/bookingFulfillment";
 
-const initialFilters = { search: "", bookingStatus: "", paymentStatus: "", paymentMethod: "", dateFrom: "", dateTo: "", page: 1, limit: 20 };
+const initialFilters = { search: "", bookingStatus: "", paymentStatus: "", fulfillmentStatus: "", paymentMethod: "", dateFrom: "", dateTo: "", page: 1, limit: 20 };
 
 export default function AdminOperationsPage() {
   const { i18n } = useTranslation();
@@ -55,12 +57,14 @@ export default function AdminOperationsPage() {
     bookingStatus: filters.bookingStatus,
     paymentStatus: filters.paymentStatus,
     paymentMethod: filters.paymentMethod,
+    fulfillmentStatus: filters.fulfillmentStatus,
     dateFrom: filters.dateFrom,
     dateTo: filters.dateTo,
   }).filter(([, value]) => value)), [
     filters.bookingStatus,
     filters.paymentStatus,
     filters.paymentMethod,
+    filters.fulfillmentStatus,
     filters.dateFrom,
     filters.dateTo,
   ]);
@@ -89,8 +93,11 @@ export default function AdminOperationsPage() {
     { header: isArabic ? "العميل" : "Customer", accessor: "customer.name" },
     { header: isArabic ? "حالة الحجز" : "Booking status", render: (row) => <StatusBadge value={row.bookingStatus} isArabic={isArabic} /> },
     { header: isArabic ? "حالة الدفع" : "Payment status", render: (row) => <StatusBadge value={row.paymentStatus} type="payment" isArabic={isArabic} /> },
+    { header: isArabic ? "حالة التنفيذ" : "Fulfillment", render: (row) => <StatusBadge value={row.fulfillment?.status} isArabic={isArabic} /> },
+    { header: isArabic ? "الخطوة الحالية" : "Current step", render: (row) => getFulfillmentStepLabel(row.fulfillment?.currentStep, isArabic) },
+    { header: isArabic ? "التقدم" : "Progress", render: (row) => `${row.fulfillment?.progress || 0}%` },
     { header: isArabic ? "آخر معاملة" : "Latest payment", accessor: "latestPayment.status" },
-    { header: isArabic ? "المبلغ" : "Amount", render: (row) => `${Number(row.pricing?.totalPrice || 0).toLocaleString()} ${row.pricing?.currency || "SAR"}` },
+    { header: isArabic ? "المبلغ" : "Amount", render: (row) => `${Number(row.pricing?.totalPrice || 0).toLocaleString()} ${row.pricing?.currency || "—"}` },
     { header: isArabic ? "يتطلب تدخلًا" : "Attention", render: (row) => row.attentionRequired ? <span className="rounded-full bg-rose-100 px-3 py-1 text-xs font-bold text-rose-700">{isArabic ? "نعم" : "Yes"}</span> : <span className="text-slate-400">—</span> },
     { header: isArabic ? "الإجراءات" : "Actions", exportable: false, render: (row) => <ActionButton action="view" showLabel label={isArabic ? "عرض 360°" : "View 360°"} onClick={() => navigate(`/admin/operations/bookings/${row.id}`)} /> },
   ], [isArabic, navigate]);
@@ -117,6 +124,11 @@ export default function AdminOperationsPage() {
       <LoadingOverlay show={loading} text={isArabic ? "جاري تحميل العمليات..." : "Loading operations..."} />
       <ErrorOverlay show={Boolean(error)} message={error} />
 
+      <FinancialDataQualityNotice
+        dataQuality={overview?.payments?.dataQuality}
+        isArabic={isArabic}
+      />
+
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <ReportKpiCard label={isArabic ? "تحتاج تدخلًا" : "Attention required"} value={attentionCount} tone="rose" />
         <ReportKpiCard label="PAID_PENDING_BOOKING" value={pendingBookingCount} tone="amber" />
@@ -125,7 +137,7 @@ export default function AdminOperationsPage() {
       </div>
 
       <PublicSectionCard title={isArabic ? "بحث وتصفية" : "Search and filters"}>
-        <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-7">
           <Form.Control aria-label="search" placeholder={isArabic ? "رقم الحجز أو العميل" : "Booking or customer"} value={draftFilters.search} onChange={(event) => setDraftFilters((old) => ({ ...old, search: event.target.value }))} />
           <Form.Select aria-label="bookingStatus" value={draftFilters.bookingStatus} onChange={(event) => setDraftFilters((old) => ({ ...old, bookingStatus: event.target.value }))}>
             <option value="">{isArabic ? "كل حالات الحجز" : "All booking statuses"}</option>
@@ -134,6 +146,10 @@ export default function AdminOperationsPage() {
           <Form.Select aria-label="paymentStatus" value={draftFilters.paymentStatus} onChange={(event) => setDraftFilters((old) => ({ ...old, paymentStatus: event.target.value }))}>
             <option value="">{isArabic ? "كل حالات الدفع" : "All payment statuses"}</option>
             {["pending", "partial", "paid", "failed", "refunded"].map((value) => <option key={value} value={value}>{value}</option>)}
+          </Form.Select>
+          <Form.Select aria-label="fulfillmentStatus" value={draftFilters.fulfillmentStatus} onChange={(event) => setDraftFilters((old) => ({ ...old, fulfillmentStatus: event.target.value }))}>
+            <option value="">{isArabic ? "كل حالات التنفيذ" : "All fulfillment statuses"}</option>
+            {["pending", "in_progress", "action_required", "ready", "completed", "failed", "cancelled"].map((value) => <option key={value} value={value}>{value}</option>)}
           </Form.Select>
           <Form.Select aria-label="paymentMethod" value={draftFilters.paymentMethod} onChange={(event) => setDraftFilters((old) => ({ ...old, paymentMethod: event.target.value }))}>
             <option value="">{isArabic ? "كل الطرق" : "All methods"}</option>

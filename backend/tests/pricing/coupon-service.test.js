@@ -98,6 +98,30 @@ test("usage, customer and minimum limits are enforced", async () => {
   }
 });
 
+test("fixed coupons require an explicit matching authoritative quote currency", async () => {
+  const cases = [
+    [couponFixture({ discountType: "FIXED", currency: null }), "COUPON_CURRENCY_REQUIRED"],
+    [couponFixture({ discountType: "FIXED", currency: "USD" }), "COUPON_CURRENCY_MISMATCH"],
+  ];
+  for (const [coupon, code] of cases) {
+    const restore = mockResolution({ coupon });
+    try {
+      await assert.rejects(
+        resolveCouponForDraft({ code: "SAVE10", draft: draftFixture(), userId }),
+        (error) => error.code === code,
+      );
+    } finally { restore(); }
+  }
+
+  const restore = mockResolution({
+    coupon: couponFixture({ discountType: "FIXED", currency: "SAR" }),
+  });
+  try {
+    const coupon = await resolveCouponForDraft({ code: "SAVE10", draft: draftFixture(), userId });
+    assert.equal(coupon.currency, "SAR");
+  } finally { restore(); }
+});
+
 test("service, product and pricing policy eligibility are enforced", async () => {
   const cases = [
     [couponFixture({ applicableTo: { scope: "SELECTED", serviceTypes: ["VISA"], productIds: [] } }), productFixture()],
@@ -134,11 +158,14 @@ test("coupon consumption is idempotent for a repeated payment callback", async (
   const originalUpdate = Coupon.findOneAndUpdate;
   const paymentTransactionId = new mongoose.Types.ObjectId();
   let updates = 0;
-  Coupon.findOne = async () => ({ _id: couponId });
+  Coupon.findOne = () => ({ select: async () => ({
+    _id: couponId,
+    usageRecords: [{ paymentTransaction: paymentTransactionId, state: "COMMITTED" }],
+  }) });
   Coupon.findOneAndUpdate = async () => { updates += 1; return { _id: couponId }; };
   try {
     const result = await consumeDraftCoupon({
-      draft: { pricing: { coupon: { couponId } } },
+      draft: { _id: new mongoose.Types.ObjectId(), pricing: { coupon: { couponId } } },
       userId,
       paymentTransactionId,
       bookingId: new mongoose.Types.ObjectId(),
@@ -153,7 +180,11 @@ test("successful consumption uses one atomic guarded update", async () => {
   const originalUpdate = Coupon.findOneAndUpdate;
   let capturedFilter;
   let capturedUpdate;
-  Coupon.findOne = async () => null;
+  const paymentTransactionId = new mongoose.Types.ObjectId();
+  Coupon.findOne = () => ({ select: async () => ({
+    _id: couponId,
+    usageRecords: [{ paymentTransaction: paymentTransactionId, state: "CLAIMED" }],
+  }) });
   Coupon.findOneAndUpdate = async (filter, update) => {
     capturedFilter = filter;
     capturedUpdate = update;
@@ -161,14 +192,14 @@ test("successful consumption uses one atomic guarded update", async () => {
   };
   try {
     await consumeDraftCoupon({
-      draft: { pricing: { coupon: { couponId } } },
+      draft: { _id: new mongoose.Types.ObjectId(), pricing: { coupon: { couponId } } },
       userId,
-      paymentTransactionId: new mongoose.Types.ObjectId(),
+      paymentTransactionId,
       bookingId: new mongoose.Types.ObjectId(),
     });
-    assert.ok(capturedFilter.$expr);
+    assert.equal(capturedFilter.usageRecords.$elemMatch.state, "CLAIMED");
     assert.equal(capturedUpdate.$inc.usageCount, 1);
-    assert.ok(capturedUpdate.$push.usageRecords.paymentTransaction);
+    assert.equal(capturedUpdate.$set["usageRecords.$[claim].state"], "COMMITTED");
   } finally { Coupon.findOne = originalFindOne; Coupon.findOneAndUpdate = originalUpdate; }
 });
 
@@ -176,16 +207,23 @@ test("concurrent duplicate consumption resolves as idempotent success", async ()
   const originalFindOne = Coupon.findOne;
   const originalUpdate = Coupon.findOneAndUpdate;
   let lookups = 0;
-  Coupon.findOne = async () => {
+  const paymentTransactionId = new mongoose.Types.ObjectId();
+  Coupon.findOne = () => {
     lookups += 1;
-    return lookups === 1 ? null : { _id: couponId };
+    if (lookups === 1) {
+      return { select: async () => ({
+        _id: couponId,
+        usageRecords: [{ paymentTransaction: paymentTransactionId, state: "CLAIMED" }],
+      }) };
+    }
+    return { _id: couponId };
   };
   Coupon.findOneAndUpdate = async () => null;
   try {
     const consumed = await consumeDraftCoupon({
-      draft: { pricing: { coupon: { couponId } } },
+      draft: { _id: new mongoose.Types.ObjectId(), pricing: { coupon: { couponId } } },
       userId,
-      paymentTransactionId: new mongoose.Types.ObjectId(),
+      paymentTransactionId,
       bookingId: new mongoose.Types.ObjectId(),
     });
     assert.equal(String(consumed._id), String(couponId));

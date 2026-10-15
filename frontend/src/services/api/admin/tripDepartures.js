@@ -1,8 +1,7 @@
 import api from "../api";
 
-const base = "/trip-departures";
+const base = "/admin/trip-departures";
 export const getTripDepartures = (params) => api.get(base, { params });
-export const getTripDeparture = (id) => api.get(`${base}/${id}`);
 export const createTripDepartureApi = (data) => api.post(base, data);
 export const updateTripDepartureApi = (id, data) => api.patch(`${base}/${id}`, data);
 export const scheduleTripDepartureApi = (id) => api.post(`${base}/${id}/schedule`);

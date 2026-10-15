@@ -132,5 +132,8 @@ test("frontend exchanges the cookie and does not read token or user from URL", a
   assert.doesNotMatch(page, /urlParams\.get\("user"\)/);
   assert.match(page, /history\.replaceState/);
   assert.match(slice, /completeGoogleLogin\.fulfilled/);
-  assert.match(slice, /localStorage\.setItem\("token", action\.payload\.token\)/);
+  assert.match(slice, /const persistSession =/);
+  assert.doesNotMatch(slice, /localStorage\.setItem\("token"/);
+  assert.match(slice, /setAuthMemory\(\{ token, csrfToken \}\)/);
+  assert.match(slice, /completeGoogleLogin\.fulfilled[\s\S]*persistSession\(state, action\.payload\)/);
 });

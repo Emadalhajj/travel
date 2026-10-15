@@ -28,12 +28,14 @@ export default function FileField(
     helpers,
   } = props;
 
+  const fieldPath = helpers.getFieldStatePath(field);
+
   const value =
     helpers.getFieldValue(
       field,
     ) || EMPTY_FILES;
 
-  const currentImages = initialData?.[field.name] || value;
+  const currentImages = get(initialData, fieldPath) || value;
   const normalizedInitialImages = useMemo(
     () => Array.isArray(currentImages)
       ? currentImages
@@ -114,7 +116,7 @@ export default function FileField(
       onChange={(data) =>
         setImageState((prev) => ({
           ...prev,
-          [field.name]: {
+          [fieldPath]: {
             newImages: data.newImages || [],
             deletedOldImages: data.deletedOldImages || [],
           },

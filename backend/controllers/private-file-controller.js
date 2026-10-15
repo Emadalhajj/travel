@@ -6,6 +6,7 @@ import PaymentTransaction from "../models/payments/paymentTransaction-model.js";
 import Booking from "../models/booking/booking-model.js";
 import Voucher from "../models/voucher-model.js";
 import Hotel from "../models/hotels/hotel-model.js";
+import PrivateDocument from "../models/private-document-model.js";
 import AppError from "../utils/AppError.js";
 
 const ADMIN_ROLES = new Set(["admin", "superAdmin"]);
@@ -27,25 +28,6 @@ const sendPrivateFile = ({ res, folder, filename, downloadName }) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Cache-Control", "private, no-store");
   return res.download(filePath, downloadName || filename);
-};
-
-export const downloadDraftDocument = async (req, res, next) => {
-  try {
-    const filename = safeFilename(req.params.filename);
-    const accessFilter = ADMIN_ROLES.has(req.user.role) ? {} : { user: req.user._id };
-    const draft = await DraftBooking.findOne({
-      _id: req.params.draftId,
-      isDeleted: { $ne: true },
-      ...accessFilter,
-    }).lean();
-    if (!draft) throw new AppError("DOCUMENT_NOT_FOUND", 404);
-
-    const associated = JSON.stringify(draft).includes(filename);
-    if (!associated) throw new AppError("DOCUMENT_NOT_FOUND", 404);
-    return sendPrivateFile({ res, folder: "draft-bookings", filename });
-  } catch (error) {
-    return next(error);
-  }
 };
 
 export const downloadPaymentProof = async (req, res, next) => {
@@ -74,6 +56,27 @@ export const downloadPaymentProof = async (req, res, next) => {
   } catch (error) {
     return next(error);
   }
+};
+
+export const downloadOwnedPrivateDocument = async (req, res, next) => {
+  try {
+    const document = await PrivateDocument.findById(req.params.documentId).lean();
+    if (!document) throw new AppError("DOCUMENT_NOT_FOUND", 404);
+    const isAdmin = ADMIN_ROLES.has(req.user.role);
+    const Owner = document.ownerType === "BOOKING" ? Booking : DraftBooking;
+    const owner = await Owner.findOne({
+      _id: document.ownerId,
+      isDeleted: { $ne: true },
+      ...(isAdmin ? {} : { user: req.user._id }),
+    }).select("_id").lean();
+    if (!owner) throw new AppError("DOCUMENT_NOT_FOUND", 404);
+    return sendPrivateFile({
+      res,
+      folder: "draft-bookings",
+      filename: safeFilename(document.storageName),
+      downloadName: document.originalName,
+    });
+  } catch (error) { return next(error); }
 };
 
 export const downloadHotelAttachment = async (req, res, next) => {
@@ -184,7 +187,7 @@ export const downloadLegacyPrivateFile = async (req, res, next) => {
   try {
     const filename = safeFilename(req.params.filename);
     const folder = String(req.params.folder || "");
-    if (!new Set(["draft-bookings", "payment-proofs"]).has(folder)) {
+    if (folder !== "payment-proofs") {
       throw new AppError("DOCUMENT_NOT_FOUND", 404);
     }
     const accessFilter = ADMIN_ROLES.has(req.user.role) ? {} : { user: req.user._id };
@@ -200,14 +203,6 @@ export const downloadLegacyPrivateFile = async (req, res, next) => {
         ],
       }).select("proofAttachments").lean();
       if (!transaction) throw new AppError("DOCUMENT_NOT_FOUND", 404);
-    } else {
-      const drafts = await DraftBooking.find({
-        isDeleted: { $ne: true },
-        ...accessFilter,
-      }).select("travelers hosts data").lean();
-      if (!drafts.some((draft) => JSON.stringify(draft).includes(legacyUrl))) {
-        throw new AppError("DOCUMENT_NOT_FOUND", 404);
-      }
     }
 
     return sendPrivateFile({ res, folder, filename });

@@ -1,7 +1,12 @@
-// //  ├── transportFormConfig.js   ✅ تعريف الحقول
-
-////////////////////--/////////////////
-// transportFormConfig.js
+export const TRANSPORT_TYPE_OPTIONS = [
+  { value: "bus", labelAr: "باص", labelEn: "Bus" },
+  { value: "van", labelAr: "فان", labelEn: "Van" },
+  { value: "car", labelAr: "سيارة", labelEn: "Car" },
+  { value: "plane", labelAr: "طائرة", labelEn: "Plane" },
+  { value: "ship", labelAr: "سفينة", labelEn: "Ship" },
+  { value: "train", labelAr: "قطار", labelEn: "Train" },
+  { value: "other", labelAr: "أخرى", labelEn: "Other" },
+];
 
 export const transportFormConfig = {
   // الحقول العامة (تظهر دائمًا)
@@ -13,14 +18,7 @@ export const transportFormConfig = {
       type: "select",
       order: 1,
       col: 12,
-      options: [
-        { value: "bus", labelAr: "باص", labelEn: "Bus" },
-        { value: "van", labelAr: "فان", labelEn: "Van" },
-        { value: "car", labelAr: "سيارة", labelEn: "Car" },
-        { value: "plane", labelAr: "طائرة", labelEn: "Plane" },
-        { value: "ship", labelAr: "سفينة", labelEn: "Ship" },
-        { value: "train", labelAr: "قطار", labelEn: "train" },
-      ],
+      options: TRANSPORT_TYPE_OPTIONS,
       required: true,
     },
     {
@@ -157,8 +155,8 @@ export const transportFormConfig = {
       // للباص أو السيارة البرية
       {
         name: "vanModel",
-        labelAr: "موديل الباص",
-        labelEn: "van Model",
+        labelAr: "موديل الفان",
+        labelEn: "Van Model",
         type: "text",
         col: 6,
         order: 4,
@@ -185,9 +183,9 @@ export const transportFormConfig = {
     car: [
       // للباص أو السيارة البرية
       {
-        name: "vanModel",
-        labelAr: "موديل الباص",
-        labelEn: "van Model",
+        name: "carModel",
+        labelAr: "موديل السيارة",
+        labelEn: "Car Model",
         isSpec: true,
         type: "text",
         col: 6,
@@ -239,11 +237,10 @@ export const transportFormConfig = {
       },
     ],
     ship: [
-      // للفان أو السيارة الخاصة
       {
-        name: "aircraftModel",
-        labelAr: "طراز الطائرة (مثل إيرباص A320)",
-        labelEn: "Aircraft Model (e.g., Airbus A320)",
+        name: "shipModel",
+        labelAr: "طراز السفينة",
+        labelEn: "Ship Model",
         type: "text",
         isSpec: true,
         col: 6,
@@ -254,47 +251,18 @@ export const transportFormConfig = {
         name: "manufacturer",
         labelAr: "الشركة المصنعة",
         labelEn: "Manufacturer",
-        type: "select",
-        isSpec: true,
-        col: 6,
-        order: 4,
-        options: [
-          { value: "airbus", labelAr: "إيرباص", labelEn: "Airbus" },
-          { value: "boeing", labelAr: "بوينغ", labelEn: "Boeing" },
-          { value: "embraer", labelAr: "إمبراير", labelEn: "Embraer" },
-        ],
-      },
-      {
-        name: "vanModel",
-        isSpec: true,
-        labelAr: "موديل الفان/السيارة",
-        labelEn: "Van/Car Model",
         type: "text",
-        col: 6,
-        order: 4,
-      },
-      {
-        name: "seatsConfig",
         isSpec: true,
-        labelAr: "ترتيب المقاعد",
-        labelEn: "Seats Configuration",
-        type: "select",
         col: 6,
-        options: [
-          { value: "2-2", labelAr: "2-2", labelEn: "2-2" },
-          { value: "2-3", labelAr: "2-3", labelEn: "2-3" },
-          { value: "luxury", labelAr: "فاخر", labelEn: "Luxury" },
-        ],
         order: 4,
       },
     ],
     train: [
-      // أضف حقول خاصة بالسفن إذا أردت
       {
-        name: "aircraftModel",
+        name: "trainModel",
         isSpec: true,
-        labelAr: "طراز الطائرة (مثل إيرباص A320)",
-        labelEn: "Aircraft Model (e.g., Airbus A320)",
+        labelAr: "طراز القطار",
+        labelEn: "Train Model",
         type: "text",
         col: 6,
         required: true,
@@ -305,23 +273,17 @@ export const transportFormConfig = {
         isSpec: true,
         labelAr: "الشركة المصنعة",
         labelEn: "Manufacturer",
-        type: "select",
+        type: "text",
         order: 4,
         col: 6,
-        options: [
-          { value: "airbus", labelAr: "إيرباص", labelEn: "Airbus" },
-          { value: "boeing", labelAr: "بوينغ", labelEn: "Boeing" },
-          { value: "embraer", labelAr: "إمبراير", labelEn: "Embraer" },
-        ],
       },
     ],
     other: [
-      // حقول خاصة بالقطار
       {
-        name: "veicleName",
+        name: "model",
         isSpec: true,
-        labelAr: "توع المركة",
-        labelEn: "veicleName",
+        labelAr: "النوع / الموديل",
+        labelEn: "Type / Model",
         type: "text",
         col: 6,
         required: true,
@@ -332,14 +294,9 @@ export const transportFormConfig = {
         isSpec: true,
         labelAr: "الشركة المصنعة",
         labelEn: "Manufacturer",
-        type: "select",
+        type: "text",
         order: 4,
         col: 6,
-        options: [
-          { value: "airbus", labelAr: "إيرباص", labelEn: "Airbus" },
-          { value: "boeing", labelAr: "بوينغ", labelEn: "Boeing" },
-          { value: "embraer", labelAr: "إمبراير", labelEn: "Embraer" },
-        ],
       },
     ],
   },

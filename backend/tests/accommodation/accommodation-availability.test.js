@@ -4,8 +4,11 @@ import assert from "node:assert/strict";
 import {
   evaluateRoomCapacity,
   assertAccommodationSelectionAvailable,
+  buildAccommodationCandidateSort,
+  buildAccommodationRoomFilter,
   mapPublicAccommodationResult,
   normalizeAccommodationSearchInput,
+  searchPublicAccommodations,
 } from "../../services/availability/accommodation-availability-service.js";
 import {
   getDatesBetween,
@@ -35,6 +38,60 @@ test("capacity respects adult, child and total limits across requested rooms", (
   assert.equal(evaluateRoomCapacity({ capacity, roomsCount: 2, adults: 4, children: 0 }).fits, true);
   assert.equal(evaluateRoomCapacity({ capacity, roomsCount: 2, adults: 5, children: 0 }).fits, false);
   assert.equal(evaluateRoomCapacity({ capacity, roomsCount: 2, adults: 3, children: 1 }).fits, false);
+});
+
+test("public search pushes safe capacity filters and candidate sorting into Mongo", () => {
+  const input = normalizeAccommodationSearchInput({
+    roomsCount: 2, adults: 3, children: 1, bedType: "king", mealPlan: "breakfast",
+  });
+  const filter = buildAccommodationRoomFilter({ input, hotelIds: ["hotel-1"] });
+  assert.deepEqual(filter.hotel, { $in: ["hotel-1"] });
+  assert.deepEqual(filter["capacity.maxAdults"], { $gte: 2 });
+  assert.deepEqual(filter["capacity.maxChildren"], { $gte: 1 });
+  assert.equal(filter.bedType, "king");
+  assert.equal(filter.mealPlan, "breakfast");
+  assert.deepEqual(buildAccommodationCandidateSort("price_desc"), {
+    "pricing.basePrice": -1, _id: 1,
+  });
+});
+
+test("public search refills bounded batches without hiding later valid results", async () => {
+  const rooms = Array.from({ length: 105 }, (_value, index) => ({
+    _id: `room-${String(index).padStart(3, "0")}`,
+    hotel: "hotel-1",
+    nameAr: `غرفة ${index}`,
+    nameEn: `Room ${String(index).padStart(3, "0")}`,
+    capacity: { maxAdults: 2, maxChildren: 0 },
+    pricing: { basePrice: index < 100 ? 10 : 1000, currency: "SAR" },
+  }));
+  let roomFindCalls = 0;
+  const query = (resolve) => {
+    const state = { skip: 0, limit: Infinity };
+    return {
+      select() { return this; }, sort() { return this; },
+      skip(value) { state.skip = value; return this; },
+      limit(value) { state.limit = value; return this; },
+      lean: async () => resolve(state),
+    };
+  };
+  const HotelModel = {
+    find: () => query(() => [{ _id: "hotel-1", nameAr: "فندق", nameEn: "Hotel", stars: 5 }]),
+  };
+  const RoomTypeModel = {
+    find: () => {
+      roomFindCalls += 1;
+      return query(({ skip, limit }) => rooms.slice(skip, skip + limit));
+    },
+  };
+
+  const result = await searchPublicAccommodations(
+    { page: 1, limit: 2, adults: 1, children: 0, minPrice: 1000 },
+    { HotelModel, RoomTypeModel },
+  );
+  assert.equal(roomFindCalls, 2);
+  assert.equal(result.pagination.total, 5);
+  assert.equal(result.pagination.totalPages, 3);
+  assert.deepEqual(result.data.map(({ _id }) => _id), ["room-100", "room-101"]);
 });
 
 test("bulk inventory uses requested rooms and minimum availability across the stay", async () => {

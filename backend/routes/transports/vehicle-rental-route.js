@@ -13,6 +13,11 @@ import {
   deleteVehicleRental,
   toggleVehicleRentalActive,
 } from "../../controllers/transports/vehicle-rental-controller.js";
+import { validate } from "../../middleware/validate.js";
+import {
+  createVehicleRentalSchema,
+  updateVehicleRentalSchema,
+} from "../../services/validators/vehicle-rental-validation.js";
 
 const VehicleRentalRoute = express.Router();
 
@@ -34,6 +39,7 @@ VehicleRentalRoute.post(
   "/vehicle-rentals",
   protect,
   authorize("admin", "superAdmin"),
+  validate(createVehicleRentalSchema),
   createVehicleRental,
 );
 
@@ -41,6 +47,7 @@ VehicleRentalRoute.put(
   "/vehicle-rentals/:id",
   protect,
   authorize("admin", "superAdmin"),
+  validate(updateVehicleRentalSchema),
   updateVehicleRental,
 );
 

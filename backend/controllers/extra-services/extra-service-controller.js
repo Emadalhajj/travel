@@ -1,10 +1,15 @@
 import asyncHandler from "express-async-handler";
-import ExtraService from "../../models/extra-services/extra-service-model.js";
-import AppError from "../../utils/AppError.js";
-import { buildPagination } from "../../utils/Builders/buildPagination.js";
 import { isArabicRequest } from "../../utils/getRequestLanguage.js";
-import { deleteImagesFromDisk } from "../../utils/imageManager.js";
-import { buildProductSort } from "../../utils/buildProductSort.js";
+import {
+  createExtraServiceMutationService,
+  getAdminExtraServiceByIdService,
+  getAdminExtraServicesService,
+  getPublicExtraServiceByIdService,
+  getPublicExtraServicesService,
+  retireExtraServiceService,
+  toggleExtraServiceStatusService,
+  updateExtraServiceMutationService,
+} from "../../services/extra-services/extra-service-service.js";
 
 const getUploadedImages = (req) =>
   (req.files?.images || []).map(
@@ -28,80 +33,40 @@ const getDeletedImages = (body = {}) => {
 };
 
 export const getAllExtraServices = asyncHandler(async (req, res) => {
-     const isArabic = isArabicRequest(req);
-  const filter = {
-    isDeleted: { $ne: true },
-  };
+  const result = await getPublicExtraServicesService({ query: req.query });
+  res.status(200).json({ success: true, ...result });
+});
 
-  if (req.query.isActive !== undefined) {
-    filter.isActive = req.query.isActive === "true";
-  }
-
-  if (req.query.category) {
-    filter.category = req.query.category;
-  }
-
-  if (req.query.search) {
-    filter.$or = [
-      { nameAr: { $regex: req.query.search, $options: "i" } },
-      { nameEn: { $regex: req.query.search, $options: "i" } },
-    ];
-  }
-  const { page, skip, limit } = buildPagination(req.query);
-  const sort = buildProductSort({
-    value: req.query.sort,
-    priceField: "pricing.basePrice",
-  });
-  const [items, total] = await Promise.all([
-    ExtraService.find(filter)
-      .sort(sort)
-      .skip(skip)
-      .limit(limit)
-      .populate("createdBy", "firstName lastName username email")
-      .populate("updatedBy", "firstName lastName username email"),
-
-    ExtraService.countDocuments(filter),
-  ]);
-  res.status(200).json({
-    success: true,
-    total,
-    page,
-    limit,
-    data: items,
-  });
+export const getAdminExtraServices = asyncHandler(async (req, res) => {
+  const result = await getAdminExtraServicesService({ query: req.query });
+  res.status(200).json({ success: true, ...result });
 });
 
 export const getOneExtraService = asyncHandler(async(req , res)=>{
-    // const {id} = req.params
-     const isArabic = isArabicRequest(req);
-     const service = await ExtraService.findOne({
-        _id : req.params.id,
-        isDeleted : {$ne : true}
-
-     })
-     if(!service){
-         throw new AppError(
-      "SERVICE_NOT_FOUND",
-      404,
-      "extraService",
-    )
-     }
-
-     res.status(200).json({
-         success: true,
-    data: service,
-     })
+  const service = await getPublicExtraServiceByIdService({
+    extraServiceId: req.params.id,
+  });
+  res.status(200).json({ success: true, data: service });
 })
+
+export const getAdminExtraService = asyncHandler(async (req, res) => {
+  const service = await getAdminExtraServiceByIdService({
+    extraServiceId: req.params.id,
+  });
+  res.status(200).json({ success: true, data: service });
+});
 
 export const createExtraService = asyncHandler(async(req , res)=>{
     const isArabic = isArabicRequest(req);
     const uploadedImages = getUploadedImages(req);
 
-    const service = await ExtraService.create({
-        ...req.body ,
-        images: [...normalizeImages(req.body.images), ...uploadedImages],
-        createdBy : req.user?._id
-    })
+    const service = await createExtraServiceMutationService({
+      data: req.body,
+      images: [...normalizeImages(req.body.images), ...uploadedImages],
+      cleanupImages: uploadedImages,
+      actorId: req.user?._id,
+      req,
+    });
     res.status(201).json({
         success : true ,
           message: isArabic
@@ -113,36 +78,16 @@ export const createExtraService = asyncHandler(async(req , res)=>{
 
 export const updateExtraService = asyncHandler(async(req , res)=>{
      const isArabic = isArabicRequest(req);
-      const service = await ExtraService.findById(req.params.id)
-
-      if (!service) {
-    throw new AppError(
-      "SERVICE_NOT_FOUND",
-      404,
-      "extraService",
-    );
-  }
   const uploadedImages = getUploadedImages(req);
   const deletedImages = getDeletedImages(req.body);
-
-  if (deletedImages.length > 0) {
-    await deleteImagesFromDisk(deletedImages);
-  }
-
-  const remainingImages = (service.images || []).filter(
-    (image) => !deletedImages.includes(image),
-  );
-
-  Object.assign(service , {
-    ...req.body,
-    images:
-      uploadedImages.length > 0 || deletedImages.length > 0
-        ? [...remainingImages, ...uploadedImages]
-        : service.images,
-  })
-  service.updatedBy = req.user?._id
-
-  await service.save()
+  const service = await updateExtraServiceMutationService({
+    extraServiceId: req.params.id,
+    data: req.body,
+    uploadedImages,
+    deletedImages,
+    actorId: req.user?._id,
+    req,
+  });
 
   res.status(200).json({
      success: true,
@@ -156,24 +101,11 @@ export const updateExtraService = asyncHandler(async(req , res)=>{
 
 export const deleteExtraService = asyncHandler(async(req , res)=>{
     const isArabic = isArabicRequest(req);
-
-    const service = await ExtraService.findById(req.params.id)
-
-      if (!service) {
-    throw new AppError(
-      "SERVICE_NOT_FOUND",
-      404,
-      "extraService",
-    );
-  }
-    await deleteImagesFromDisk(service.images);
-    //   await service.deleleOne()
-
-  service.isDeleted = true
-  service.deletedAt = new Date()
-  service.deletedBy = req.user?._id
-
-  await service.save()
+  await retireExtraServiceService({
+    extraServiceId: req.params.id,
+    actorId: req.user?._id,
+    req,
+  });
   res.status(200).json({
     success: true,
     message: isArabic
@@ -184,18 +116,12 @@ export const deleteExtraService = asyncHandler(async(req , res)=>{
 })
 
 export const toggleExtraServiceStatus = asyncHandler(async(req , res)=>{
-    const service = ExtraService.findById(req.params.id)
-      if (!service) {
-    throw new AppError(
-      "SERVICE_NOT_FOUND",
-      404,
-      "extraService",
-    );
-      }
-
-    service.isActive = !service.isActive
-
-    await service.save()
+    const isArabic = isArabicRequest(req);
+    const service = await toggleExtraServiceStatusService({
+      extraServiceId: req.params.id,
+      actorId: req.user?._id,
+      req,
+    });
     res.status(200).json({
         success : true ,
         data : service ,

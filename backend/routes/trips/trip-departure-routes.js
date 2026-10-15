@@ -6,6 +6,8 @@ import {
   createTripDeparture,
   deleteTripDeparture,
   getAllTripDepartures,
+  getPublicTripDepartureById,
+  getPublicTripDepartures,
   getTripDepartureById,
   restoreTripDeparture,
   scheduleTripDeparture,
@@ -20,12 +22,26 @@ import {
 } from "../../validations/trips/trip-departure-validation.js";
 
 const tripDepartureRoutes = express.Router();
+export const adminTripDepartureRoutes = express.Router();
 const adminOnly = authorize("admin", "superAdmin");
 
-tripDepartureRoutes.get("/", getAllTripDepartures);
-tripDepartureRoutes.get("/:id", getTripDepartureById);
+tripDepartureRoutes.get("/", getPublicTripDepartures);
+tripDepartureRoutes.get("/:id", getPublicTripDepartureById);
 
-tripDepartureRoutes.post(
+adminTripDepartureRoutes.get(
+  "/",
+  protect,
+  adminOnly,
+  getAllTripDepartures,
+);
+adminTripDepartureRoutes.get(
+  "/:id",
+  protect,
+  adminOnly,
+  getTripDepartureById,
+);
+
+adminTripDepartureRoutes.post(
   "/",
   protect,
   adminOnly,
@@ -33,7 +49,7 @@ tripDepartureRoutes.post(
   createTripDeparture,
 );
 
-tripDepartureRoutes.patch(
+adminTripDepartureRoutes.patch(
   "/:id",
   protect,
   adminOnly,
@@ -41,25 +57,25 @@ tripDepartureRoutes.patch(
   updateTripDeparture,
 );
 
-tripDepartureRoutes.post("/:id/schedule", protect, adminOnly, scheduleTripDeparture);
-tripDepartureRoutes.post("/:id/cancel", protect, adminOnly, cancelTripDeparture);
-tripDepartureRoutes.post("/:id/complete", protect, adminOnly, completeTripDeparture);
+adminTripDepartureRoutes.post("/:id/schedule", protect, adminOnly, scheduleTripDeparture);
+adminTripDepartureRoutes.post("/:id/cancel", protect, adminOnly, cancelTripDeparture);
+adminTripDepartureRoutes.post("/:id/complete", protect, adminOnly, completeTripDeparture);
 
-tripDepartureRoutes.patch(
+adminTripDepartureRoutes.patch(
   "/:id/toggle-active",
   protect,
   adminOnly,
   toggleTripDepartureActive,
 );
 
-tripDepartureRoutes.patch(
+adminTripDepartureRoutes.patch(
   "/:id/restore",
   protect,
   adminOnly,
   restoreTripDeparture,
 );
 
-tripDepartureRoutes.delete(
+adminTripDepartureRoutes.delete(
   "/:id",
   protect,
   adminOnly,

@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { PRICING_DISCOUNT_TYPE_VALUES } from "../../constants/pricing/pricing-constants.js";
+import { SUPPORTED_CURRENCIES } from "../../constants/currencies.js";
 
 const usageRecordSchema = new mongoose.Schema(
   {
@@ -13,6 +14,27 @@ const usageRecordSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Booking",
       default: null,
+    },
+    draftBooking: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "DraftBooking",
+      default: null,
+    },
+    state: {
+      type: String,
+      enum: ["CLAIMED", "COMMITTED", "RELEASED"],
+      default: "COMMITTED",
+    },
+    claimedAt: { type: Date, default: null },
+    committedAt: { type: Date, default: null },
+    releasedAt: { type: Date, default: null },
+    pricingSnapshot: {
+      code: { type: String, default: "" },
+      discountType: { type: String, default: "" },
+      value: { type: Number, default: 0 },
+      currency: { type: String, default: "" },
+      discountAmount: { type: Number, default: 0 },
+      payableTotal: { type: Number, default: 0 },
     },
     consumedAt: { type: Date, default: Date.now },
   },
@@ -34,6 +56,15 @@ const couponSchema = new mongoose.Schema(
       required: true,
     },
     value: { type: Number, required: true, min: 0 },
+    currency: {
+      type: String,
+      uppercase: true,
+      enum: [...SUPPORTED_CURRENCIES, null],
+      default: null,
+      required() {
+        return this.discountType === "FIXED";
+      },
+    },
     isActive: { type: Boolean, default: true, index: true },
     startsAt: { type: Date, default: null },
     expiresAt: { type: Date, default: null },

@@ -10,9 +10,9 @@ import {
   getInventoryPeriods,
   createInventory,
   upsertInventoryPeriod,
+  deleteInventoryPeriod,
   updateInventory,
   deleteInventory,
-  createRoomTypeInventory,
 } from "../../controllers/inventory/inventory-controller.js";
 
 const InventoryRoute = express.Router();
@@ -35,11 +35,11 @@ InventoryRoute.post(
   upsertInventoryPeriod,
 );
 
-InventoryRoute.post(
-  "/inventory/room-types",
+InventoryRoute.delete(
+  "/inventory/period",
   protect,
   authorize("admin", "superAdmin"),
-  createRoomTypeInventory,
+  deleteInventoryPeriod,
 );
 
 InventoryRoute.route("/inventory/:id")

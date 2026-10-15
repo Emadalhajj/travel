@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import AuditLog from "../../models/audit/audit-log-model.js";
+import Inventory from "../../models/inventory-model.js";
 import Trip from "../../models/transportition/trip-model.js";
 import TripDeparture from "../../models/transportition/trip-departure-model.js";
 import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
@@ -78,7 +79,11 @@ const matches = (row, filter) => {
   return true;
 };
 
-const installStore = ({ trip = { _id: tripId }, departures = [] } = {}) => {
+const installStore = ({
+  trip = { _id: tripId },
+  departures = [],
+  hasInventory = false,
+} = {}) => {
   const rows = departures;
   const audits = [];
   const populateCalls = [];
@@ -90,6 +95,7 @@ const installStore = ({ trip = { _id: tripId }, departures = [] } = {}) => {
     findById: TripDeparture.findById,
     countDocuments: TripDeparture.countDocuments,
     auditCreate: AuditLog.create,
+    inventoryExists: Inventory.exists,
   };
 
   Trip.findOne = async (filter) => {
@@ -134,6 +140,7 @@ const installStore = ({ trip = { _id: tripId }, departures = [] } = {}) => {
     audits.push(entry);
     return entry;
   };
+  Inventory.exists = async () => (hasInventory ? { _id: "inventory-1" } : null);
 
   return {
     rows,
@@ -147,11 +154,12 @@ const installStore = ({ trip = { _id: tripId }, departures = [] } = {}) => {
       TripDeparture.findById = originals.findById;
       TripDeparture.countDocuments = originals.countDocuments;
       AuditLog.create = originals.auditCreate;
+      Inventory.exists = originals.inventoryExists;
     },
   };
 };
 
-test("TripDeparture completes create, read, list, update, toggle, delete and restore", async () => {
+test("TripDeparture completes create, read, list, update, delete and restore", async () => {
   const store = installStore();
   try {
     const created = await createTripDepartureService({
@@ -210,14 +218,14 @@ test("TripDeparture completes create, read, list, update, toggle, delete and res
         code === "TRIP_ARRIVAL_BEFORE_DEPARTURE" && field === "arrivalAt",
     );
 
-    const toggled = await toggleTripDepartureActiveService({
-      departureId,
-      userId,
-      req: request,
-    });
-    assert.equal(toggled.isActive, false);
-    assert.equal(toggled.status, "DRAFT");
-    assert.equal(store.audits.at(-1).action, AUDIT_ACTIONS.STATUS_CHANGE);
+    await assert.rejects(
+      toggleTripDepartureActiveService({
+        departureId,
+        userId,
+        req: request,
+      }),
+      ({ code }) => code === "TRIP_DEPARTURE_TOGGLE_FORBIDDEN",
+    );
 
     const deleted = await deleteTripDepartureService({
       departureId,
@@ -240,9 +248,57 @@ test("TripDeparture completes create, read, list, update, toggle, delete and res
     assert.equal(restored.isDeleted, false);
     assert.equal(restored.deletedAt, null);
     assert.equal(restored.deletedBy, null);
-    assert.equal(restored.isActive, false);
+    assert.equal(restored.isActive, true);
     assert.equal(restored.updatedBy, userId);
     assert.equal(store.audits.at(-1).action, AUDIT_ACTIONS.RESTORE);
+  } finally {
+    store.restore();
+  }
+});
+
+test("only a draft departure can be deleted or restored", async () => {
+  for (const status of ["SCHEDULED", "CANCELLED", "COMPLETED"]) {
+    const document = makeDocument({
+      _id: departureId,
+      tripId,
+      status,
+      isDeleted: false,
+    });
+    const store = installStore({ departures: [document] });
+    try {
+      await assert.rejects(
+        deleteTripDepartureService({ departureId, userId, req: request }),
+        (error) => error.code === "TRIP_DEPARTURE_DELETE_FORBIDDEN",
+      );
+      document.isDeleted = true;
+      await assert.rejects(
+        restoreTripDepartureService({ departureId, userId, req: request }),
+        (error) => error.code === "TRIP_DEPARTURE_RESTORE_FORBIDDEN",
+      );
+    } finally {
+      store.restore();
+    }
+  }
+});
+
+test("draft delete and restore reject unexpected operational inventory", async () => {
+  const document = makeDocument({
+    _id: departureId,
+    tripId,
+    status: "DRAFT",
+    isDeleted: false,
+  });
+  const store = installStore({ departures: [document], hasInventory: true });
+  try {
+    await assert.rejects(
+      deleteTripDepartureService({ departureId, userId, req: request }),
+      (error) => error.code === "TRIP_DEPARTURE_INVENTORY_INCONSISTENT",
+    );
+    document.isDeleted = true;
+    await assert.rejects(
+      restoreTripDepartureService({ departureId, userId, req: request }),
+      (error) => error.code === "TRIP_DEPARTURE_INVENTORY_INCONSISTENT",
+    );
   } finally {
     store.restore();
   }

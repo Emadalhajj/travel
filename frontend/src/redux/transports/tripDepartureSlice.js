@@ -36,7 +36,15 @@ const slice = createSlice({
     items: [], listLoading: false, mutationLoading: false, error: null, mutationError: null,
     pagination: { total: 0, page: 1, limit: 10, totalPages: 0 },
   },
-  reducers: {},
+  reducers: {
+    setPage: (state, action) => {
+      state.pagination.page = action.payload;
+    },
+    setLimit: (state, action) => {
+      state.pagination.limit = action.payload;
+      state.pagination.page = 1;
+    },
+  },
   extraReducers: (builder) => {
     builder
       .addCase(fetchTripDepartures.pending, (state) => { state.listLoading = true; state.error = null; })
@@ -59,6 +67,7 @@ const slice = createSlice({
   },
 });
 
+export const { setPage, setLimit } = slice.actions;
 export const selectTripDepartures = (state) => state.tripDepartures.items;
 export const selectTripDeparturePagination = (state) => state.tripDepartures.pagination;
 export const selectTripDepartureListLoading = (state) => state.tripDepartures.listLoading;

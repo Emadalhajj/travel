@@ -85,9 +85,9 @@ export const BOOKING_REQUIREMENTS = Object.freeze({
         systemManaged: true,
       }),
       responsibleAdultTravelerId: field({
-        visible: false,
+        visible: true,
         required: false,
-        editable: false,
+        editable: true,
         systemManaged: true,
       }),
     },

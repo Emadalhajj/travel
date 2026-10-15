@@ -25,7 +25,19 @@ export default function PublicMyDraftBookingsPage() {
   const navigate = useNavigate();
 
   const { t, i18n } = useTranslation();
-  const isArabic = i18n.language === "ar";
+  const isArabic = i18n.language?.startsWith("ar");
+  const englishCopy = {
+    browsePrograms: "Browse programs",
+    noDraftBookingsFound: "No draft bookings found",
+    noDraftBookingsFoundDesc: "You do not have any saved drafts yet.",
+    draftBooking: "Draft booking",
+    createdAt: "Created",
+    currentStep: "Current step",
+    travelersCount: "Travelers",
+    viewDraft: "View draft",
+  };
+  const pageT = (key, fallback) =>
+    isArabic ? t(key, fallback) : englishCopy[key] || t(key, fallback);
 
   const myDraftBookings = useSelector(selectPublicMyDraftBookings);
   const draftPagination = useSelector(selectPublicDraftsPagination);
@@ -52,8 +64,8 @@ export default function PublicMyDraftBookingsPage() {
       }),
     );
   };
- return (
-  <PublicPageLayout containerClassName="max-w-6xl">
+  return (
+    <PublicPageLayout containerClassName="max-w-6xl">
       <PageHeader
         eyebrowAr="مسودات الحجز"
         eyebrowEn="Draft Bookings"
@@ -63,7 +75,7 @@ export default function PublicMyDraftBookingsPage() {
         subtitleEn="View draft bookings that have not been converted to final bookings."
         actions={
           <PublicButton onClick={() => navigate("/programs")}>
-            {t("browsePrograms", "تصفح البرامج")}
+            {pageT("browsePrograms", "تصفح البرامج")}
           </PublicButton>
         }
       />
@@ -75,12 +87,12 @@ export default function PublicMyDraftBookingsPage() {
       {!loading && !error && myDraftBookings.length === 0 && (
         <EmptyState
           icon="📝"
-          title={t("noDraftBookingsFound", "لا توجد مسودات حجز")}
-          description={t(
+          title={pageT("noDraftBookingsFound", "لا توجد مسودات حجز")}
+          description={pageT(
             "noDraftBookingsFoundDesc",
-            "لا توجد لديك مسودات حجز محفوظة حاليًا."
+            "لا توجد لديك مسودات حجز محفوظة حاليًا.",
           )}
-          actionLabel={t("browsePrograms", "تصفح البرامج")}
+          actionLabel={pageT("browsePrograms", "تصفح البرامج")}
           onAction={() => navigate("/programs")}
         />
       )}
@@ -93,7 +105,7 @@ export default function PublicMyDraftBookingsPage() {
                 key={draft._id}
                 draft={draft}
                 isArabic={isArabic}
-                t={t}
+                t={pageT}
                 onView={() => navigate(`/draft-booking/${draft._id}`)}
               />
             ))}
@@ -111,7 +123,6 @@ export default function PublicMyDraftBookingsPage() {
           </div>
         </>
       )}
-  </PublicPageLayout>
-);
+    </PublicPageLayout>
+  );
 }
-

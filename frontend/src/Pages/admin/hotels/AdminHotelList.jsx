@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import {
   fetchHotels,
@@ -31,31 +31,58 @@ import { hotelFormConfig } from "../../../Components/common/ModalForms/hotel/hot
 import UniversalCardsContainer from "../../../Components/common/cards/UniversalCardsContainer";
 import { normalizeForForm } from "../../../Utils/formData/normalize";
 import { createHandleSave } from "../../../Utils/formData/createHandleSave";
+import { createHandleDelete } from "../../../Utils/formData/createHandleDelete";
 import PaginationComponent from "../../../Components/common/Pagination";
 import { buildQuery } from "../../../Utils/buildQuery";
-import { handleApiError } from "../../../Utils/handleApiError";
 import useAdminEntityCrudState from "../../../hooks/admin/useAdminEntityCrudState";
 import AdminPageActions from "../../../Components/layout/AdminPageActions";
+
+const INITIAL_FILTERS = {
+  hotelType: "",
+  country: "",
+  city: "",
+  search: "",
+  isActive: "",
+};
+
+const HOTEL_TYPE_OPTIONS = [
+  { value: "hotel", labelAr: "فندق", labelEn: "Hotel" },
+  { value: "resort", labelAr: "منتجع", labelEn: "Resort" },
+  { value: "apartment", labelAr: "شقق", labelEn: "Apartment" },
+  { value: "hostel", labelAr: "هوستل", labelEn: "Hostel" },
+  { value: "villa", labelAr: "فيلا", labelEn: "Villa" },
+];
+
+const ACTIVE_STATUS_OPTIONS = [
+  { value: "true", labelAr: "نشط", labelEn: "Active" },
+  { value: "false", labelAr: "غير نشط", labelEn: "Inactive" },
+];
+
+const prepareHotelClone = (hotel, normalized) => ({
+  ...normalized,
+  _id: null,
+  nameAr: `${hotel.nameAr} (نسخة)`,
+  nameEn: `${hotel.nameEn} (Copy)`,
+});
 
 export default function AdminHotelList() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { i18n } = useTranslation();
-  const lang = i18n.language || "ar"; // ar أو en
+  const lang = i18n.language || "ar";
 
   const hotels = useSelector(selectHotelItems);
   const pagination = useSelector(selectHotelPagination);
   const loading = useSelector(selectHotelListLoading);
   const error = useSelector(selectHotelError);
 
-  const [filters, setFilters] = useState({
-    hotelType: "",
-    country: "",
-    city: "",
-    stars: "",
-    search: "",
-     isActive: "",
-  });
+  const [filters, setFilters] = useState(INITIAL_FILTERS);
+
+  const formConfig = useMemo(() => hotelFormConfig(), []);
+  const prepareForForm = useCallback(
+    (hotel) => normalizeForForm(hotel, formConfig),
+    [formConfig],
+  );
 
   const {
     showModal,
@@ -77,35 +104,17 @@ export default function AdminHotelList() {
     setFormErrors,
     setLoadingSave,
   } = useAdminEntityCrudState({
-    prepareForForm: (hotel) => normalizeForForm(hotel, memoizedConfig),
-    prepareClone: (hotel, normalized) => ({
-      ...normalized,
-      _id: null,
-      nameAr: `${hotel.nameAr} (نسخة)`,
-      nameEn: `${hotel.nameEn} (Copy)`,
-    }),
+    prepareForForm,
+    prepareClone: prepareHotelClone,
   });
-  const cancellationPolicy = (() => {
-    const days = currentHotel?.policies?.cancellationDays;
-    if (days === 0) return lang === "ar" ? "إلغاء مجاني" : "Free Cancellation";
-    if (typeof days === "number")
-      return `${days} ${
-        lang === "ar" ? "أيام قبل الوصول" : "days before arrival"
-      }`;
-    return lang === "ar" ? "غير محددة" : "Not specified";
-  })();
 
-  // إنشاء تكوين النموذج مرة واحدة فقط عند تحميل المكون
-
-  const memoizedConfig = useMemo(() => hotelFormConfig(), []);
   const listQuery = useMemo(
     () =>
       buildQuery(filters, { page: pagination.page, limit: pagination.limit }),
     [filters, pagination.page, pagination.limit],
   );
-  // بناءً على الفلاتر الحالية، يتم إنشاء استعلام جديد لجلب البيانات من الخادم.
   const filterConfig = useMemo(() => {
-    const countriesMap = new Map(); // new Map عبارة عن هيكل بيانات لتخزين أزواج المفتاح والقيمة، حيث المفتاح هو اسم الدولة باللغة الإنجليزية والقيمة هي اسم الدولة باللغة العربية. هذا يسمح بالوصول السريع إلى أسماء الدول باللغتين عند إنشاء خيارات الفلترة.
+    const countriesMap = new Map();
     const citiesMap = new Map();
 
     hotels.forEach((hotel) => {
@@ -137,33 +146,7 @@ export default function AdminHotelList() {
         col: 2,
         placeholder: lang === "ar" ? "اختر النوع" : "Select Type",
 
-        options: [
-          {
-            value: "hotel",
-            labelAr: "فندق",
-            labelEn: "Hotel",
-          },
-          {
-            value: "resort",
-            labelAr: "منتجع",
-            labelEn: "Resort",
-          },
-          {
-            value: "apartment",
-            labelAr: "شقق",
-            labelEn: "Apartment",
-          },
-          {
-            value: "hostel",
-            labelAr: "هوستل",
-            labelEn: "Hostel",
-          },
-          {
-            value: "villa",
-            labelAr: "فيلا",
-            labelEn: "Villa",
-          },
-        ],
+        options: HOTEL_TYPE_OPTIONS,
       },
 
       country: {
@@ -171,13 +154,11 @@ export default function AdminHotelList() {
         col: 2,
         placeholder: lang === "ar" ? "اختر الدولة" : "Select Country",
 
-        options: [
-          ...Array.from(countriesMap).map(([en, ar]) => ({
-            value: en,
-            labelAr: ar,
-            labelEn: en,
-          })),
-        ],
+        options: Array.from(countriesMap).map(([en, ar]) => ({
+          value: en,
+          labelAr: ar,
+          labelEn: en,
+        })),
       },
 
       city: {
@@ -185,13 +166,11 @@ export default function AdminHotelList() {
         col: 2,
         placeholder: lang === "ar" ? "اختر المدينة" : "Select City",
 
-        options: [
-          ...Array.from(citiesMap).map(([en, ar]) => ({
-            value: en,
-            labelAr: ar,
-            labelEn: en,
-          })),
-        ],
+        options: Array.from(citiesMap).map(([en, ar]) => ({
+          value: en,
+          labelAr: ar,
+          labelEn: en,
+        })),
       },
 
       isActive: {
@@ -199,29 +178,30 @@ export default function AdminHotelList() {
         col: 2,
         placeholder: lang === "ar" ? "الحالة" : "Status",
 
-        options: [
-          {
-            value: "true",
-            labelAr: "نشط",
-            labelEn: "Active",
-          },
-          {
-            value: "false",
-            labelAr: "غير نشط",
-            labelEn: "Inactive",
-          },
-        ],
+        options: ACTIVE_STATUS_OPTIONS,
       },
     };
   }, [hotels, lang]);
 
-  // عرض تفاصيل الفندق في نافذة منبثقة
   const detailsFields = useMemo(() => {
     if (!currentHotel) {
       return [];
     }
 
     const isArabic = lang === "ar";
+    const cancellationDays = currentHotel.policies?.cancellationDays;
+    const cancellationPolicy =
+      cancellationDays === 0
+        ? isArabic
+          ? "إلغاء مجاني"
+          : "Free Cancellation"
+        : typeof cancellationDays === "number"
+          ? `${cancellationDays} ${
+              isArabic ? "أيام قبل الوصول" : "days before arrival"
+            }`
+          : isArabic
+            ? "غير محددة"
+            : "Not specified";
 
     return [
       {
@@ -236,15 +216,17 @@ export default function AdminHotelList() {
       },
       {
         label: isArabic ? "العنوان" : "Address",
-        value: isArabic ? currentHotel.addressAr : currentHotel.addressEn,
+        value: isArabic
+          ? currentHotel.location?.address?.ar
+          : currentHotel.location?.address?.en,
       },
       {
         label: isArabic ? "البريد الإلكتروني" : "Email",
-        value: currentHotel.email || "",
+        value: currentHotel.contact?.email || "",
       },
       {
         label: isArabic ? "رقم الهاتف" : "Phone Number",
-        value: currentHotel.phone || "",
+        value: currentHotel.contact?.phone || "",
       },
       {
         label: isArabic ? "سياسة الإلغاء" : "Cancellation Policy",
@@ -292,22 +274,13 @@ export default function AdminHotelList() {
           : "",
       },
       {
-        label: isArabic ? "تم الإنشاء بواسطة" : "Created By",
-
-        value: currentHotel.createdBy
-          ? isArabic
-            ? currentHotel.createdBy.nameAr
-            : currentHotel.createdBy.nameEn
-          : "",
-      },
-      {
         label: isArabic ? "المرفقات" : "Attachments",
         value: currentHotel.attachments,
         type: "attachments",
         col: "col-md-12",
       },
     ];
-  }, [currentHotel, lang, cancellationPolicy]);
+  }, [currentHotel, lang]);
 
   useEffect(() => {
     dispatch(fetchHotels(listQuery));
@@ -319,7 +292,7 @@ export default function AdminHotelList() {
     updateAction: updateHotel,
     fetchAction: () => fetchHotels(listQuery),
     getId: (item) => item._id,
-    formConfig: memoizedConfig,
+    formConfig,
 
     toast,
     lang,
@@ -330,18 +303,16 @@ export default function AdminHotelList() {
     setFormErrors,
   });
 
-  const confirmDelete = async () => {
-    try {
-      await dispatch(deleteHotel(deleteModal.id)).unwrap();
-      toast.success(lang === "ar" ? "تم الحذف بنجاح" : "Deleted successfully");
-
-      dispatch(fetchHotels(listQuery));
-    } catch (err) {
-      toast.error(handleApiError(err, (message) => message, lang));
-    } finally {
-      closeDelete();
-    }
-  };
+  const handleDelete = createHandleDelete({
+    dispatch,
+    deleteAction: deleteHotel,
+    refreshAction: () => fetchHotels(listQuery),
+    toast,
+    lang,
+    closeDelete,
+    successMessageAr: "تم الحذف بنجاح",
+    successMessageEn: "Deleted successfully",
+  });
 
   return (
     <div className="container-fluid">
@@ -383,31 +354,12 @@ export default function AdminHotelList() {
         show={showModal}
         onHide={closeForm}
         onSave={(data) =>
-          handleSave(data, {
-            formMode: formMode, // ← مهم جداً
-            currentItem: currentHotel, // ← مهم جداً
-          })
+          handleSave(data, { formMode, currentItem: currentHotel })
         }
-        config={memoizedConfig}
+        config={formConfig}
         initialData={currentHotel}
-        titleAr={
-          formMode === "edit"
-            ? lang === "ar"
-              ? "تعديل الفندق"
-              : "Edit Hotel"
-            : lang === "ar"
-              ? "إضافة فندق جديد"
-              : "Add New Hotel"
-        }
-        titleEn={
-          formMode === "edit"
-            ? lang === "ar"
-              ? "Edit Hotel"
-              : "Edit Hotel"
-            : lang === "ar"
-              ? "Add New Hotel"
-              : "Add New Hotel"
-        }
+        titleAr={formMode === "edit" ? "تعديل الفندق" : "إضافة فندق جديد"}
+        titleEn={formMode === "edit" ? "Edit Hotel" : "Add New Hotel"}
         errors={formErrors}
         loading={loadingSave}
       />
@@ -494,7 +446,7 @@ export default function AdminHotelList() {
       <ConfirmDialog
         show={deleteModal.show}
         onHide={closeDelete}
-        onConfirm={confirmDelete}
+        onConfirm={() => handleDelete(deleteModal.id)}
         title={lang === "ar" ? "حذف الفندق؟" : "Delete Hotel?"}
         message={
           <span>

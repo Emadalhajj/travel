@@ -221,9 +221,7 @@ export default function Profile() {
         show={showChangePasswordModal}
         onHide={() => setShowChangePasswordModal(false)}
         onSuccess={() => {
-          toast.info(lang === "ar" ? "تم التحديث" : "Updated");
-          // اختياري: إعادة جلب القائمة إذا أردت
-          // dispatch(fetchUsers());
+          navigate("/authpage", { replace: true });
         }}
         requireCurrentPassword={true}
       />

@@ -1,6 +1,6 @@
-import { configureStore } from "@reduxjs/toolkit";
+import { combineReducers, configureStore } from "@reduxjs/toolkit";
 
-import authReducer from "./auth/authSlice";
+import authReducer, { logoutUser } from "./auth/authSlice";
 import visaReducer from "./visas/visaSlice";
 import visaTypeReducer from "./visas/visaTypeSlice";
 import roomTypeReducer from "./hotels/roomtypeSlice";
@@ -23,36 +23,42 @@ import paymentConfigurationReducer from "./payments/paymentConfigurationSlice";
 import publicPaymentConfigurationReducer from "./public/publicPaymentConfigurationSlice";
 import paymentTransactionReducer from "./payments/paymentTransactionSlice";
 import couponReducer from "./pricing/couponSlice";
+import notificationReducer from "./notifications/notificationSlice";
+import officialLetterReducer from "./officialLetters/officialLetterSlice";
+
+const appReducer = combineReducers({
+  auth: authReducer,
+  visas: visaReducer,
+  visaTypes: visaTypeReducer,
+  roomTypes: roomTypeReducer,
+  hotels: hotelReducer,
+  transport: transportReducer,
+  trip: tripReducer,
+  tripDepartures: tripDepartureReducer,
+  users: usersReducer,
+  umrahPrograms: umrahProgramReducer,
+  extraServices: extraServiceReducer,
+  vehicleRentals: vehicleRentalReducer,
+  inventory: inventoryReducer,
+  publicPrograms: publicProgramReducer,
+  publicBooking: publicBookingReducer,
+  publicPayment: publicPaymentReducer,
+  bankAccounts: bankAccountsReducer,
+  paymentMethods: paymentMethodsReducer,
+  paymentProviders: paymentProvidersReducer,
+  paymentConfigurations: paymentConfigurationReducer,
+  publicPaymentConfigurations: publicPaymentConfigurationReducer,
+  paymentTransactions: paymentTransactionReducer,
+  coupons: couponReducer,
+  notifications: notificationReducer,
+  officialLetters: officialLetterReducer,
+});
+
+export const rootReducer = (state, action) =>
+  appReducer(action.type === logoutUser.type ? undefined : state, action);
 
 const store = configureStore({
-  reducer: {
-    auth: authReducer,
-    visas: visaReducer,
-    visaTypes: visaTypeReducer,
-    roomTypes: roomTypeReducer,
-    hotels: hotelReducer,
-    transport: transportReducer,
-    trip: tripReducer,
-    tripDepartures: tripDepartureReducer,
-    users: usersReducer,
-    umrahPrograms: umrahProgramReducer,
-    extraServices: extraServiceReducer,
-    vehicleRentals: vehicleRentalReducer,
-    inventory: inventoryReducer,
-    publicPrograms: publicProgramReducer,
-
-    publicBooking: publicBookingReducer,
-    publicPayment: publicPaymentReducer,
-    bankAccounts: bankAccountsReducer,
-    paymentMethods: paymentMethodsReducer,
-    paymentProviders: paymentProvidersReducer,
-    paymentConfigurations: paymentConfigurationReducer,
-    publicPaymentConfigurations:
-  publicPaymentConfigurationReducer,
-    paymentTransactions: paymentTransactionReducer,
-    coupons: couponReducer,
-
-  }, // أضف الـ reducers الخاصة بك هنا
+  reducer: rootReducer,
 });
 
 export default store;

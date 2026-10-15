@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { toast } from "react-toastify";
 import { useTranslation } from "react-i18next";
@@ -17,12 +17,10 @@ import {
   selectTransportItems,
 } from "../../../redux/transports/transportSlice";
 
-// import { vehicleRentalFormConfig } from "../../../Components/common/ModalForms/transports/vehicleRentalFormConfig";
-
 import { buildQuery } from "../../../Utils/buildQuery";
 import { normalizeForForm } from "../../../Utils/formData/normalize";
 import { createHandleSave } from "../../../Utils/formData/createHandleSave";
-import { handleApiError } from "../../../Utils/handleApiError";
+import { createHandleDelete } from "../../../Utils/formData/createHandleDelete";
 import { formatPrice } from "../../../Utils/roundPrice";
 import { PRODUCT_SORT_OPTIONS } from "../../../constants/filters/productSortOptions";
 
@@ -38,9 +36,31 @@ import ConfirmDialog from "../../../Components/common/ConfirmModal";
 import EntityDetailsModal from "../../../Components/common/cards/EntityDetailsModal";
 import ErrorOverlay from "../../../Components/common/feedback/ErrorOverlay";
 import StatusBadge from "../../../Components/shared/common/StatusBadge";
-import { vehicleRentalFormConfig } from "../../../Components/common/ModalForms/transport/vehicleRentalFormConfig";
+import {
+  RENTAL_TYPE_OPTIONS,
+  vehicleRentalFormConfig,
+} from "../../../Components/common/ModalForms/transport/vehicleRentalFormConfig";
 import useAdminEntityCrudState from "../../../hooks/admin/useAdminEntityCrudState";
 import AdminPageActions from "../../../Components/layout/AdminPageActions";
+
+const INITIAL_FILTERS = {
+  search: "",
+  rentalType: "",
+  isActive: "",
+  sort: "createdAt_desc",
+};
+
+const ACTIVE_STATUS_OPTIONS = [
+  { value: "true", labelAr: "نشط", labelEn: "Active" },
+  { value: "false", labelAr: "غير نشط", labelEn: "Inactive" },
+];
+
+const prepareVehicleRentalClone = (rental, normalized) => ({
+  ...normalized,
+  _id: null,
+  nameAr: `${rental.nameAr} (نسخة)`,
+  nameEn: `${rental.nameEn} (Copy)`,
+});
 
 export default function AdminVehicleRentalList() {
   const dispatch = useDispatch();
@@ -56,28 +76,22 @@ export default function AdminVehicleRentalList() {
 
   const transportList = useSelector(selectTransportItems);
 
-  const [filters, setFilters] = useState({
-    search: "",
-    rentalType: "",
-    isActive: "",
-    sort: "createdAt_desc",
-  });
+  const [filters, setFilters] = useState(INITIAL_FILTERS);
 
-  const memoizedConfig = useMemo(
+  const formConfig = useMemo(
     () => vehicleRentalFormConfig(transportList),
     [transportList],
   );
-  const listQuery = useMemo(
-    () => buildQuery(filters, { page: pagination.page, limit: pagination.limit }),
-    [filters, pagination.page, pagination.limit],
+  const prepareRental = useCallback(
+    (rental) => ({
+      ...normalizeForForm(rental, formConfig),
+      transport:
+        typeof rental.transport === "object"
+          ? rental.transport?._id
+          : rental.transport,
+    }),
+    [formConfig],
   );
-  const prepareRental = (rental) => ({
-    ...normalizeForForm(rental, memoizedConfig),
-    transport:
-      typeof rental.transport === "object"
-        ? rental.transport?._id
-        : rental.transport,
-  });
   const {
     showModal,
     showDetails,
@@ -99,13 +113,48 @@ export default function AdminVehicleRentalList() {
     setLoadingSave,
   } = useAdminEntityCrudState({
     prepareForForm: prepareRental,
-    prepareClone: (rental, normalized) => ({
-      ...normalized,
-      _id: null,
-      nameAr: `${rental.nameAr} (نسخة)`,
-      nameEn: `${rental.nameEn} (Copy)`,
-    }),
+    prepareClone: prepareVehicleRentalClone,
   });
+
+  const filterConfig = useMemo(
+    () => ({
+      search: {
+        type: "text",
+        col: 3,
+        placeholder:
+          lang === "ar" ? "ابحث باسم العرض" : "Search rental name",
+      },
+      rentalType: {
+        type: "select",
+        col: 2,
+        placeholder: lang === "ar" ? "نوع التأجير" : "Rental Type",
+        options: RENTAL_TYPE_OPTIONS,
+      },
+      isActive: {
+        type: "select",
+        col: 2,
+        placeholder: lang === "ar" ? "الحالة" : "Status",
+        options: ACTIVE_STATUS_OPTIONS,
+      },
+      sort: {
+        type: "select",
+        col: 3,
+        placeholder: lang === "ar" ? "الترتيب" : "Sort",
+        showAllOption: false,
+        options: PRODUCT_SORT_OPTIONS,
+      },
+    }),
+    [lang],
+  );
+
+  const listQuery = useMemo(
+    () =>
+      buildQuery(filters, {
+        page: pagination.page,
+        limit: pagination.limit,
+      }),
+    [filters, pagination.page, pagination.limit],
+  );
 
   useEffect(() => {
     dispatch(fetchVehicleRentals(listQuery));
@@ -116,15 +165,9 @@ export default function AdminVehicleRentalList() {
   }, [dispatch]);
 
   const rentalTypeLabel = (value) => {
-    const labels = {
-      hourly: lang === "ar" ? "بالساعة" : "Hourly",
-      daily: lang === "ar" ? "باليوم" : "Daily",
-      monthly: lang === "ar" ? "بالشهر" : "Monthly",
-      yearly: lang === "ar" ? "بالسنة" : "Yearly",
-      trip: lang === "ar" ? "بالرحلة" : "Per Trip",
-    };
+    const option = RENTAL_TYPE_OPTIONS.find((item) => item.value === value);
 
-    return labels[value] || value || "-";
+    return (lang === "ar" ? option?.labelAr : option?.labelEn) || value || "-";
   };
 
   const handleSave = createHandleSave({
@@ -133,7 +176,7 @@ export default function AdminVehicleRentalList() {
     updateAction: updateVehicleRental,
     fetchAction: () => fetchVehicleRentals(listQuery),
     getId: (item) => item._id,
-    formConfig: memoizedConfig,
+    formConfig,
     toast,
     lang,
     closeModal: closeForm,
@@ -143,28 +186,27 @@ export default function AdminVehicleRentalList() {
     useFormData: false,
   });
 
-  const confirmDelete = async () => {
-    try {
-      await dispatch(deleteVehicleRental(deleteModal.id)).unwrap();
-      toast.success(
-        lang === "ar"
-          ? "تم حذف عرض التأجير بنجاح"
-          : "Vehicle rental deleted successfully",
-      );
-      dispatch(fetchVehicleRentals(listQuery));
-    } catch (err) {
-      toast.error(handleApiError(err, (message) => message, lang));
-    } finally {
-      closeDelete();
-    }
-  };
+  const handleDelete = createHandleDelete({
+    dispatch,
+    deleteAction: deleteVehicleRental,
+    refreshAction: () => fetchVehicleRentals(listQuery),
+    toast,
+    lang,
+    closeDelete,
+    successMessageAr: "تم حذف عرض التأجير بنجاح",
+    successMessageEn: "Vehicle rental deleted successfully",
+  });
 
   const columns = [
     {
       header: lang === "ar" ? "الرقم" : "No",
       align: "center",
       width: "60px",
-      render: (_, index) => <span className="fw-bold">{index + 1}</span>,
+      render: (_, index) => (
+        <span className="fw-bold">
+          {(pagination.page - 1) * pagination.limit + index + 1}
+        </span>
+      ),
     },
     {
       header: lang === "ar" ? "اسم العرض" : "Rental Name",
@@ -198,7 +240,7 @@ export default function AdminVehicleRentalList() {
       header: lang === "ar" ? "السعر" : "Price",
       render: (row) =>
         formatPrice(row.pricing?.basePrice, row.pricing?.currency || "SAR"),
-      excelValue: (row) => row.pricing?.basePrice || 0,
+      excelValue: (row) => row.pricing?.basePrice ?? 0,
       excelType: "number",
     },
     {
@@ -252,6 +294,58 @@ export default function AdminVehicleRentalList() {
     },
   ];
 
+  const unavailable = lang === "ar" ? "غير متوفر" : "Not available";
+
+  const detailsFields = [
+    {
+      label: lang === "ar" ? "اسم العرض بالعربية" : "Arabic Name",
+      value: currentRental?.nameAr || unavailable,
+    },
+    {
+      label: lang === "ar" ? "اسم العرض بالإنجليزية" : "English Name",
+      value: currentRental?.nameEn || unavailable,
+    },
+    {
+      label: lang === "ar" ? "وسيلة النقل" : "Vehicle",
+      value:
+        (lang === "ar"
+          ? currentRental?.transport?.nameAr
+          : currentRental?.transport?.nameEn) || unavailable,
+    },
+    {
+      label: lang === "ar" ? "نوع المركبة" : "Vehicle Type",
+      value: currentRental?.transport?.vehicleType || unavailable,
+    },
+    {
+      label: lang === "ar" ? "السعة" : "Capacity",
+      value: currentRental?.transport?.capacity ?? unavailable,
+    },
+    {
+      label: lang === "ar" ? "نوع التأجير" : "Rental Type",
+      value: rentalTypeLabel(currentRental?.rentalType),
+    },
+    {
+      label: lang === "ar" ? "السعر الأساسي" : "Base Price",
+      value:
+        currentRental?.pricing?.basePrice != null
+          ? formatPrice(
+              currentRental.pricing.basePrice,
+              currentRental.pricing.currency || "SAR",
+            )
+          : unavailable,
+    },
+    {
+      label: lang === "ar" ? "التوفر" : "Availability",
+      value: currentRental?.isAlwaysAvailable
+        ? lang === "ar"
+          ? "دائم التوفر"
+          : "Always Available"
+        : lang === "ar"
+          ? "حسب المخزون"
+          : "By Inventory",
+    },
+  ];
+
   return (
     <div className="container-fluid py-2">
       <PageHeader
@@ -282,44 +376,7 @@ export default function AdminVehicleRentalList() {
       <EntityFilter
         filters={filters}
         setFilters={setFilters}
-        config={{
-          search: {
-            type: "text",
-            col: 3,
-            placeholder:
-              lang === "ar"
-                ? "ابحث باسم العرض"
-                : "Search rental name",
-          },
-          rentalType: {
-            type: "select",
-            col: 2,
-            placeholder: lang === "ar" ? "نوع التأجير" : "Rental Type",
-            options: [
-              { value: "hourly", labelAr: "بالساعة", labelEn: "Hourly" },
-              { value: "daily", labelAr: "باليوم", labelEn: "Daily" },
-              { value: "monthly", labelAr: "بالشهر", labelEn: "Monthly" },
-              { value: "yearly", labelAr: "بالسنة", labelEn: "Yearly" },
-              { value: "trip", labelAr: "بالرحلة", labelEn: "Per Trip" },
-            ],
-          },
-          isActive: {
-            type: "select",
-            col: 2,
-            placeholder: lang === "ar" ? "الحالة" : "Status",
-            options: [
-              { value: "true", labelAr: "نشط", labelEn: "Active" },
-              { value: "false", labelAr: "غير نشط", labelEn: "Inactive" },
-            ],
-          },
-          sort: {
-            type: "select",
-            col: 3,
-            placeholder: lang === "ar" ? "الترتيب" : "Sort",
-            showAllOption: false,
-            options: PRODUCT_SORT_OPTIONS,
-          },
-        }}
+        config={filterConfig}
       />
 
       <UniversalFormModal
@@ -331,7 +388,7 @@ export default function AdminVehicleRentalList() {
             currentItem: currentRental,
           })
         }
-        config={memoizedConfig}
+        config={formConfig}
         initialData={currentRental}
         titleAr={
           formMode === "edit"
@@ -356,52 +413,7 @@ export default function AdminVehicleRentalList() {
             : "Vehicle Rental Details"
         }
         images={currentRental?.images || currentRental?.transport?.images || []}
-        fields={[
-          {
-            label: lang === "ar" ? "اسم العرض بالعربية" : "Arabic Name",
-            value: currentRental?.nameAr || "غير متوفر",
-          },
-          {
-            label: lang === "ar" ? "اسم العرض بالإنجليزية" : "English Name",
-            value: currentRental?.nameEn || "غير متوفر",
-          },
-          {
-            label: lang === "ar" ? "وسيلة النقل" : "Vehicle",
-            value:
-              lang === "ar"
-                ? currentRental?.transport?.nameAr || "غير متوفر"
-                : currentRental?.transport?.nameEn || "N/A",
-          },
-          {
-            label: lang === "ar" ? "نوع المركبة" : "Vehicle Type",
-            value: currentRental?.transport?.vehicleType || "غير متوفر",
-          },
-          {
-            label: lang === "ar" ? "السعة" : "Capacity",
-            value: currentRental?.transport?.capacity ?? "غير متوفر",
-          },
-          {
-            label: lang === "ar" ? "نوع التأجير" : "Rental Type",
-            value: rentalTypeLabel(currentRental?.rentalType),
-          },
-          {
-            label: lang === "ar" ? "السعر الأساسي" : "Base Price",
-            value: formatPrice(
-              currentRental?.pricing?.basePrice,
-              currentRental?.pricing?.currency || "SAR",
-            ),
-          },
-          {
-            label: lang === "ar" ? "التوفر" : "Availability",
-            value: currentRental?.isAlwaysAvailable
-              ? lang === "ar"
-                ? "دائم التوفر"
-                : "Always Available"
-              : lang === "ar"
-                ? "حسب المخزون"
-                : "By Inventory",
-          },
-        ]}
+        fields={detailsFields}
       />
 
       <UniversalTable
@@ -427,7 +439,7 @@ export default function AdminVehicleRentalList() {
       <ConfirmDialog
         show={deleteModal.show}
         onHide={closeDelete}
-        onConfirm={confirmDelete}
+        onConfirm={() => handleDelete(deleteModal.id)}
         title={
           lang === "ar"
             ? "حذف عرض التأجير؟"

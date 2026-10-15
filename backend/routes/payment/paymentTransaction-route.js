@@ -17,7 +17,6 @@ import {
 } from "../../middleware/authMiddleware.js";
 
 import {
-  createPaymentTransaction,
   getBookingPayments,
 } from "../../controllers/payment/paymentTransaction-controller.js";
 
@@ -36,19 +35,6 @@ import {
 
 const PaymentTransactionRoute =
   express.Router();
-
-/*
-=====================================================
-Create Administrative Transaction
-=====================================================
-*/
-
-PaymentTransactionRoute.post(
-  "/payment-transactions",
-  protect,
-  authorize("admin", "superAdmin"),
-  createPaymentTransaction,
-);
 
 /*
 =====================================================

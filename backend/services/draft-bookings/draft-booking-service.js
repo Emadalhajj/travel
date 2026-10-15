@@ -31,16 +31,24 @@ Models
 */
 
 import DraftBooking from "../../models/draft-bookings/draft-booking-model.js";
+import mongoose from "mongoose";
 import Booking from "../../models/booking/booking-model.js";
 import BookingLog from "../../models/bookingLog-model.js";
 import PaymentTransaction from "../../models/payments/paymentTransaction-model.js";
+import PrivateDocument from "../../models/private-document-model.js";
+import { createAuditLog } from "../audit/audit-log-service.js";
+import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
+import { AUDIT_ENTITIES } from "../../constants/audit/audit-entities.js";
 import TripDeparture from "../../models/transportition/trip-departure-model.js";
 import Trip from "../../models/transportition/trip-model.js";
 import RoomType from "../../models/hotels/roomType-model.js";
+import VehicleRental from "../../models/transportition/vehicle-rental-model.js";
+import Transport from "../../models/transportition/transport-model.js";
+import Visa from "../../models/visa-model.js";
+import ExtraService from "../../models/extra-services/extra-service-model.js";
 import Inventory from "../../models/inventory-model.js";
 import { Counter } from "../../models/counterModel.js";
 import AppError from "../../utils/AppError.js";
-import { deleteLocalUpload } from "../../utils/deleteLocalUpload.js";
 import { buildPagination } from "../../utils/Builders/buildPagination.js";
 import { INVENTORY_TYPES } from "../../constants/inventory/inventory-types.js";
 import { normalizeInventoryDate } from "../booking/inventory-service.js";
@@ -51,6 +59,18 @@ import {
 import { calculateStayNights } from "../../utils/dates/calculateStayNights.js";
 import { assertAccommodationSelectionAvailable } from "../availability/accommodation-availability-service.js";
 import { buildAuthoritativeDraftQuote } from "../pricing/draft-pricing-service.js";
+import { calculateRequiredVehicles } from "../vehicle-rentals/vehicle-rental-contract.js";
+import { assertDraftVisaInventoryContract } from "../visas/visa-inventory-contract-service.js";
+import { resolveReadyPackageDraftContract } from "../umrah-programs/ready-package-composition-service.js";
+import {
+  applyDraftPolicySnapshots,
+  buildAcceptanceEvidenceHash,
+  buildBookingPolicyFieldsFromDraft,
+  buildPublicPolicyContract,
+  getApplicablePolicyVersions,
+} from "../policies/cancellation-policy-service.js";
+import { LEGAL_DOCUMENTS } from "../../constants/cancellation/cancellation-policy-registry.js";
+import { buildInitialComponentFulfillmentStates } from "../booking/component-cancellation-foundation-service.js";
 import {
   applyCouponToDraft,
   removeCouponFromDraft,
@@ -131,6 +151,9 @@ Notification Services
 import {
   sendInitialBookingNotification,
 } from "../notifications/booking-notification-service.js";
+import {
+  cleanupDraftTerminalResources,
+} from "./draft-terminal-cleanup-service.js";
 
 /*
 =====================================================
@@ -304,20 +327,104 @@ const resolveDraftTripSnapshot = async (requestedTrip, requestedSeats = 1) => {
 };
 
 const normalizeDraftData = (data = {}) => {
+  const explicitPackageType = String(data.data?.packageType || "").toUpperCase();
   return {
-    bookingContext: data.bookingContext || "CUSTOM_PACKAGE",
+    bookingContext: data.bookingContext ||
+      (explicitPackageType === "READY_PACKAGE" ? "READY_PACKAGE" : "CUSTOM_PACKAGE"),
     serviceType: normalizeServiceType(data.serviceType || ""),
     customer: data.customer || {},
-    travelers: Array.isArray(data.travelers) ? data.travelers : [],
+    travelers: Array.isArray(data.travelers)
+      ? data.travelers.map((traveler) => ({
+          ...traveler,
+          travelerId: String(traveler.travelerId || traveler._id || new mongoose.Types.ObjectId()),
+        }))
+      : [],
     hosts: Array.isArray(data.hosts) ? data.hosts : [],
     program: data.program || null,
     hotel: data.hotel || null,
     trip: getRequestedDraftTrip(data),
     transport: data.transport || null,
+    vehicleRental: null,
     // Client monetary fields are never authoritative. The server builds V2 once a selection exists.
     pricing: {},
     currentStep: data.currentStep || "customer_info",
     data: data.data || {},
+  };
+};
+
+const readyPackageExtrasOf = (data = {}) => {
+  const products = data.selectedProducts || data.selectedProductsList || [];
+  if (!Array.isArray(products)) return [];
+  return products.filter((item) =>
+    item?.isExtra === true || item?.extra === true || item?.includedInPackage === false,
+  );
+};
+
+export const applyAuthoritativeReadyPackageContract = async (
+  source,
+  dependencies = {},
+) => {
+  const contract = await resolveReadyPackageDraftContract({ source, dependencies });
+  if (!contract) return source;
+
+  const extras = readyPackageExtrasOf(source.data || {});
+  source.bookingContext = "READY_PACKAGE";
+  source.program = contract.program;
+  source.readyPackageComposition = contract.composition;
+  source.data = {
+    ...(source.data || {}),
+    packageType: "READY_PACKAGE",
+    selectedProducts: [...contract.composition, ...extras],
+  };
+  delete source.data.selectedProductsList;
+  return source;
+};
+
+const vehicleRentalSelectionOf = (source = {}) => {
+  const products = source.data?.selectedProducts || source.data?.selectedProductsList || [];
+  return Array.isArray(products)
+    ? products.find((item) => ["vehicle", "vehicles", "vehiclerental", "vehiclerentals"].includes(
+      String(item.category || item.type || item.productType || "")
+        .replace(/[^a-z]/gi, "")
+        .toLowerCase(),
+    ))
+    : null;
+};
+
+export const resolveVehicleRentalSnapshot = async (source = {}) => {
+  const selection = vehicleRentalSelectionOf(source);
+  if (!selection) return null;
+  const rentalId = selection.vehicleRentalId || selection.productId || selection.refId || selection._id;
+  if (!mongoose.Types.ObjectId.isValid(rentalId)) {
+    throw new AppError("INVALID_LOOKUP_ID", 400, "vehicleRental.vehicleRentalId");
+  }
+  const rental = await VehicleRental.findOne({
+    _id: rentalId,
+    isActive: true,
+    isDeleted: { $ne: true },
+  }).lean();
+  if (!rental) throw new AppError("PRICING_PRODUCT_UNAVAILABLE", 409, "vehicleRental.vehicleRentalId");
+  const transport = await Transport.findOne({
+    _id: rental.transport,
+    isActive: true,
+    isDeleted: { $ne: true },
+    capacity: { $gte: 1 },
+  }).lean();
+  if (!transport) throw new AppError("VEHICLE_RENTAL_TRANSPORT_UNAVAILABLE", 409, "vehicleRental.transportId");
+  const pilgrimsCount = Math.max(
+    1,
+    Number(source.travelers?.length || source.data?.searchCriteria?.travelersCount || 1),
+  );
+  return {
+    vehicleRentalId: rental._id,
+    transportId: transport._id,
+    nameAr: rental.nameAr || "",
+    nameEn: rental.nameEn || "",
+    rentalType: rental.rentalType,
+    startDate: source.program?.startDate || source.data?.searchCriteria?.startDate || null,
+    endDate: source.program?.endDate || source.data?.searchCriteria?.endDate || null,
+    requiredVehicles: calculateRequiredVehicles({ pilgrimsCount, capacity: transport.capacity }),
+    passengerCapacityPerUnit: transport.capacity,
   };
 };
 
@@ -455,6 +562,37 @@ const validateHostAssignments = ({ hosts = [], travelers = [] }) => {
   }
 };
 
+const normalizeAndValidateResponsibleAdults = (travelers = []) => {
+  const normalizedTravelers = Array.isArray(travelers) ? travelers : [];
+  const travelerByLegacyId = new Map();
+  const adultIds = new Set();
+
+  for (const traveler of normalizedTravelers) {
+    const stableId = String(traveler?.travelerId || traveler?._id || "").trim();
+    if (!stableId) continue;
+    traveler.travelerId = stableId;
+    if (traveler?._id) travelerByLegacyId.set(String(traveler._id), stableId);
+    if (traveler?.id) travelerByLegacyId.set(String(traveler.id), stableId);
+    if ((traveler.passengerCategory || "adult") === "adult") adultIds.add(stableId);
+  }
+
+  for (const [index, traveler] of normalizedTravelers.entries()) {
+    if (traveler.passengerCategory !== "infant_without_seat") continue;
+    const submittedId = String(traveler.responsibleAdultTravelerId || "").trim();
+    const stableAdultId = travelerByLegacyId.get(submittedId) || submittedId;
+    if (!stableAdultId || !adultIds.has(stableAdultId)) {
+      throw new AppError(
+        "DRAFT_RESPONSIBLE_ADULT_INVALID",
+        400,
+        `travelers.${index}.responsibleAdultTravelerId`,
+      );
+    }
+    traveler.responsibleAdultTravelerId = stableAdultId;
+  }
+
+  return normalizedTravelers;
+};
+
 const validateRequiredDraftDocuments = ({ travelers = [], hosts = [] }) => {
   for (const [index, traveler] of (Array.isArray(travelers) ? travelers : []).entries()) {
     if (!String(traveler?.passportImage || "").trim()) {
@@ -516,31 +654,10 @@ const getRemovedDraftDocumentPaths = ({ previousPaths, currentPaths }) =>
   [...previousPaths].filter((filePath) => !currentPaths.has(filePath));
 
 const cleanupRemovedDraftDocuments = async (filePaths = []) => {
-  if (!filePaths.length) return;
-
-  const results = await Promise.allSettled(
-    filePaths.map((filePath) => {
-      const isPrivateDocument = String(filePath).startsWith("/api/private-files/drafts/");
-      const storedPath = isPrivateDocument
-        ? `private-uploads/draft-bookings/${String(filePath).split("/").pop()}`
-        : filePath;
-      return deleteLocalUpload({
-        filePath: storedPath,
-        allowedFolder: isPrivateDocument
-          ? "private-uploads/draft-bookings"
-          : "uploads/draft-bookings",
-      });
-    }),
-  );
-
-  results.forEach((result, index) => {
-    if (result.status === "rejected") {
-      console.error("Draft document cleanup failed:", {
-        filePath: filePaths[index],
-        message: result.reason?.message || result.reason,
-      });
-    }
-  });
+  // Physical and ownership-record deletion is deliberately deferred. Immediate
+  // cleanup (including legacy references) can race with Draft -> Booking handoff.
+  // The migration plus reference-aware orphan sweep owns eventual deletion.
+  return filePaths.length;
 };
 
 const mapDraftTravelersToBookingPilgrims = (travelers = [], customer = {}) => {
@@ -554,6 +671,7 @@ const mapDraftTravelersToBookingPilgrims = (travelers = [], customer = {}) => {
     );
 
     return {
+      travelerId: String(traveler.travelerId || traveler._id),
       title: traveler.title || "",
       firstName,
       middleName: traveler.middleName || "",
@@ -563,6 +681,7 @@ const mapDraftTravelersToBookingPilgrims = (travelers = [], customer = {}) => {
       documentIssuingCountry:
         traveler.documentIssuingCountry || traveler.passportIssuingCountryCode || "",
       passengerCategory: traveler.passengerCategory || "adult",
+      responsibleAdultTravelerId: traveler.responsibleAdultTravelerId || "",
       passportNumber:
         traveler.documentNumber ||
         traveler.passportNumber ||
@@ -825,6 +944,8 @@ buildBookingItemsFromDraft
 export const buildBookingItemsFromDraft = (
   draft,
   externalFlightOrderSnapshot = null,
+  authoritativeVisaSnapshot = null,
+  authoritativeExtraServiceSnapshots = [],
 ) => {
   const selectedProductsSource =
     draft.data?.selectedProducts ||
@@ -866,6 +987,14 @@ export const buildBookingItemsFromDraft = (
       ),
     );
 
+  const visaPricingLine = (draft.pricing?.lines || []).find(
+    (line) =>
+      line.sourceType === "VISA" &&
+      String(line.sourceId || "") === String(
+        visaProduct?.visaId || visaProduct?.refId || visaProduct?.productId || visaProduct?._id || "",
+      ),
+  );
+
   const draftTrip = draft.trip || null;
   const departureId =
     draftTrip?.departureId ||
@@ -890,6 +1019,13 @@ export const buildBookingItemsFromDraft = (
         String(item.type || "").toLowerCase(),
       ),
     );
+
+  const vehicleRentalProduct = vehicleRentalSelectionOf(draft);
+  const vehicleRentalSnapshot = draft.vehicleRental || null;
+  const vehicleRentalPricingLine = (draft.pricing?.lines || []).find(
+    (line) => line.sourceType === "VEHICLE_RENTAL" &&
+      String(line.sourceId || "") === String(vehicleRentalSnapshot?.vehicleRentalId || ""),
+  );
 
   const roomQuantity =
     getPositiveInteger(
@@ -977,7 +1113,7 @@ export const buildBookingItemsFromDraft = (
         ),
     },
 
-    visa: {
+    visa: authoritativeVisaSnapshot || {
       visaId:
         visaProduct?.visaId ||
         visaProduct?.refId ||
@@ -993,22 +1129,21 @@ export const buildBookingItemsFromDraft = (
         "",
       quantity:
         getPositiveInteger(
-          visaProduct?.quantity || 1,
+          visaPricingLine?.quantity ||
+            (String(visaPricingLine?.chargeType || "PER_TRAVELER") === "PER_TRAVELER"
+              ? draft.travelers?.length || draft.data?.searchCriteria?.travelersCount || 1
+              : visaProduct?.quantity || 1),
           1,
         ),
       chargeType:
         String(
-          visaProduct?.chargeType ||
+          visaPricingLine?.chargeType ||
           "PER_TRAVELER",
         ).toUpperCase(),
       unitPrice:
-        getProductUnitPrice(
-          visaProduct || {},
-        ),
+        Number(visaPricingLine?.unitPrice || 0),
       price:
-        getProductUnitPrice(
-          visaProduct || {},
-        ),
+        Number(visaPricingLine?.subtotal || 0),
     },
 
     trip: {
@@ -1070,7 +1205,7 @@ export const buildBookingItemsFromDraft = (
       external: externalFlightOrderSnapshot || null,
     },
 
-    transport: {
+    transport: (transportProduct || draft.transport) ? {
       transportId:
         draft.transport?.transportId ||
         transportProduct?.transportId ||
@@ -1114,8 +1249,163 @@ export const buildBookingItemsFromDraft = (
             transportProduct || {},
           ) * transportQuantity,
         ),
-    },
+    } : null,
+
+    vehicleRental: vehicleRentalSnapshot ? {
+      itemId: vehicleRentalSnapshot.vehicleRentalId,
+      vehicleRentalId: vehicleRentalSnapshot.vehicleRentalId,
+      transportId: vehicleRentalSnapshot.transportId,
+      nameAr: vehicleRentalSnapshot.nameAr || vehicleRentalProduct?.nameAr || "",
+      nameEn: vehicleRentalSnapshot.nameEn || vehicleRentalProduct?.nameEn || "",
+      rentalType: vehicleRentalSnapshot.rentalType,
+      startDate: vehicleRentalSnapshot.startDate,
+      endDate: vehicleRentalSnapshot.endDate,
+      quantity: vehicleRentalSnapshot.requiredVehicles,
+      passengerCapacityPerUnit: vehicleRentalSnapshot.passengerCapacityPerUnit,
+      chargeType: "PER_UNIT",
+      unitPrice: Number(vehicleRentalPricingLine?.unitPrice || 0),
+      price: Number(vehicleRentalPricingLine?.subtotal || 0),
+    } : null,
+    extraServices: authoritativeExtraServiceSnapshots.length
+      ? authoritativeExtraServiceSnapshots
+      : undefined,
   };
+};
+
+export const resolveAuthoritativeBookingExtraServiceSnapshots = async ({
+  draft,
+  dependencies = {},
+}) => {
+  const pricingLines = (draft.pricing?.lines || []).filter(
+    (line) => String(line?.sourceType || "").toUpperCase() === "EXTRA_SERVICE",
+  );
+  const findExtraService = dependencies.findExtraService ||
+    ((filter) => ExtraService.findOne(filter).lean());
+  const snapshots = (Array.isArray(draft.readyPackageComposition)
+    ? draft.readyPackageComposition
+    : [])
+    .filter((item) => item?.componentType === "EXTRA_SERVICE")
+    .map((item) => ({
+      extraServiceId: item.extraServiceId,
+      nameAr: item.nameAr || "",
+      nameEn: item.nameEn || "",
+      quantity: Number(item.quantity || 1),
+      chargeType: "PER_TRAVELER",
+      unitPrice: 0,
+      price: 0,
+    }));
+  for (const line of pricingLines) {
+    const service = await findExtraService({
+      _id: line.sourceId,
+      isActive: true,
+      isDeleted: { $ne: true },
+    });
+    if (!service) {
+      throw new AppError(
+        "PRICING_PRODUCT_UNAVAILABLE",
+        409,
+        "extraServices.extraServiceId",
+      );
+    }
+    if (String(line.chargeType || "").toUpperCase() !== "PER_TRAVELER") {
+      throw new AppError("PRICING_CHARGE_TYPE_INVALID", 400, "pricing.lines.chargeType");
+    }
+    const resolved = {
+      extraServiceId: service._id,
+      nameAr: service.nameAr || "",
+      nameEn: service.nameEn || "",
+      quantity: Number(line.quantity),
+      chargeType: "PER_TRAVELER",
+      unitPrice: Number(line.unitPrice || 0),
+      price: Number(line.subtotal || 0),
+    };
+    const existingIndex = snapshots.findIndex(
+      (item) => String(item.extraServiceId) === String(service._id),
+    );
+    if (existingIndex >= 0) snapshots[existingIndex] = resolved;
+    else snapshots.push(resolved);
+  }
+  return snapshots;
+};
+
+export const resolveAuthoritativeBookingVisaSnapshot = async ({
+  draft,
+  dependencies = {},
+}) => {
+  const selectedProducts = draft.data?.selectedProducts || draft.data?.selectedProductsList || [];
+  const selection = Array.isArray(selectedProducts)
+    ? selectedProducts.find((item) =>
+        ["visa", "visas"].includes(
+          String(item.type || item.category || item.productType || "")
+            .replace(/[^a-z]/gi, "")
+            .toLowerCase(),
+        ),
+      )
+    : null;
+  if (!selection) return null;
+
+  const selectedId = selection.visaId || selection.refId || selection.productId || selection._id;
+  const pricingLine = (draft.pricing?.lines || []).find(
+    (line) => line.sourceType === "VISA" && String(line.sourceId) === String(selectedId),
+  );
+  const visaId = pricingLine?.sourceId || selectedId;
+  const findVisa = dependencies.findVisa || ((filter) => Visa.findOne(filter).lean());
+  const visa = await findVisa({
+    _id: visaId,
+    isActive: true,
+    isDeleted: { $ne: true },
+  });
+  if (!visa) throw new AppError("PRICING_PRODUCT_UNAVAILABLE", 409, "visa.visaId");
+
+  const defaultChargeType = String(visa.pricingPolicy?.chargeType || "PER_TRAVELER").toUpperCase();
+  const chargeType = pricingLine?.chargeType || defaultChargeType;
+  const travelersCount = Math.max(1, Number(draft.travelers?.length || draft.data?.searchCriteria?.travelersCount || 1));
+  const quantity = pricingLine?.quantity ?? (chargeType === "PER_TRAVELER" ? travelersCount : 1);
+
+  return {
+    visaId: visa._id,
+    visaNameAr: visa.name?.ar || "",
+    visaNameEn: visa.name?.en || "",
+    quantity: Number(quantity),
+    chargeType,
+    unitPrice: Number(pricingLine?.unitPrice || 0),
+    price: Number(pricingLine?.subtotal || 0),
+  };
+};
+
+const handoffDraftDocumentsToBooking = async ({ draft, booking }) => {
+  const documents = await PrivateDocument.find({
+    ownerType: "DRAFT_BOOKING",
+    ownerId: draft._id,
+  }).lean();
+  if (!documents.length) return booking;
+  await PrivateDocument.bulkWrite(documents.map((document) => ({
+    updateOne: {
+      filter: { ownerType: "BOOKING", ownerId: booking._id, storageName: document.storageName },
+      update: { $setOnInsert: {
+        ownerType: "BOOKING", ownerId: booking._id, storageName: document.storageName,
+        originalName: document.originalName, documentType: document.documentType,
+        mimeType: document.mimeType, size: document.size, uploadedBy: document.uploadedBy,
+      } },
+      upsert: true,
+    },
+  })));
+  const bookingDocuments = await PrivateDocument.find({ ownerType: "BOOKING", ownerId: booking._id }).lean();
+  const byStorage = new Map(bookingDocuments.map((item) => [item.storageName, item]));
+  const byDraftId = new Map(documents.map((item) => [String(item._id), byStorage.get(item.storageName)]));
+  const replaceReference = (value) => {
+    const id = String(value || "").match(/\/private-files\/draft-documents\/([a-f\d]{24})$/i)?.[1];
+    const target = id ? byDraftId.get(id) : null;
+    return target ? `/api/private-files/draft-documents/${target._id}` : value;
+  };
+  const fields = ["passportImage", "personalPhoto", "vaccinationCertificate", "visaAttachment"];
+  for (const pilgrim of booking.pilgrims || []) for (const field of fields) pilgrim[field] = replaceReference(pilgrim[field]);
+  for (const host of booking.hosts || []) {
+    host.idImage = replaceReference(host.idImage);
+    host.nationalAddressImage = replaceReference(host.nationalAddressImage);
+  }
+  await booking.save();
+  return booking;
 };
 
 /*
@@ -1135,7 +1425,10 @@ export const buildBookingProductReferences = (bookingItems = {}) => ({
   visa: bookingItems.visa?.visaId || undefined,
   trip: bookingItems.trip?.tripId || undefined,
   tripDeparture: bookingItems.trip?.departureId || undefined,
-  transport: bookingItems.transport?.transportId || undefined,
+  transport:
+    bookingItems.vehicleRental?.transportId ||
+    bookingItems.transport?.transportId ||
+    undefined,
 });
 
 /*
@@ -1498,6 +1791,8 @@ export const buildBookingPaymentFromDraft = (
 
 export const createDraftBooking = async ({ data = {}, userId }) => {
   const normalized = normalizeDraftData(data);
+  normalized.travelers = normalizeAndValidateResponsibleAdults(normalized.travelers);
+  await applyAuthoritativeReadyPackageContract(normalized);
   normalized.hotel = await resolveAccommodationSnapshot(normalized);
   if (
     normalized.bookingContext === "SERVICE" &&
@@ -1509,11 +1804,15 @@ export const createDraftBooking = async ({ data = {}, userId }) => {
     };
   }
   normalized.trip = await resolveDraftTripSnapshot(
-    normalized.trip,
+    getRequestedDraftTrip(normalized),
     normalized.travelers.length || normalized.data?.searchCriteria?.travelersCount || 1,
   );
+  normalized.vehicleRental = await resolveVehicleRentalSnapshot(normalized);
+  if (normalized.vehicleRental) normalized.transport = null;
+  await assertDraftVisaInventoryContract({ draft: normalized });
   validateCustomerPhone(normalized.customer?.phone);
   validateHostAssignments({ hosts: normalized.hosts, travelers: normalized.travelers });
+  const initialPolicyFields = applyDraftPolicySnapshots(normalized);
 
   const draft = await DraftBooking.create({
     bookingContext: normalized.bookingContext,
@@ -1527,7 +1826,11 @@ export const createDraftBooking = async ({ data = {}, userId }) => {
     hotel: normalized.hotel,
     trip: normalized.trip,
     transport: normalized.transport,
+    vehicleRental: normalized.vehicleRental,
+    readyPackageComposition: normalized.readyPackageComposition || [],
     pricing: normalized.pricing,
+    cancellationPolicySnapshot: initialPolicyFields.cancellationPolicySnapshot,
+    componentCancellationPolicies: initialPolicyFields.componentCancellationPolicies,
     data: normalized.data,
 
     currentStep: normalized.currentStep,
@@ -1550,12 +1853,13 @@ export const createDraftBooking = async ({ data = {}, userId }) => {
         accommodationPricingPending: false,
       };
     }
+    applyDraftPolicySnapshots(draft);
     await draft.save();
   }
 
   return draft;
 };
-export const updateDraftBooking = async ({ draftId, data, userId }) => {
+export const updateDraftBooking = async ({ draftId, data, userId, req = null }) => {
   const draft = await DraftBooking.findOne({
     _id: draftId,
     isDeleted: false,
@@ -1576,6 +1880,12 @@ export const updateDraftBooking = async ({ draftId, data, userId }) => {
   const previousDocumentPaths = collectDraftDocumentPaths(draft);
 
   if (data.bookingContext !== undefined) {
+    if (
+      String(draft.bookingContext || "").toUpperCase() === "READY_PACKAGE" &&
+      String(data.bookingContext || "").toUpperCase() !== "READY_PACKAGE"
+    ) {
+      throw new AppError("DRAFT_BOOKING_CONTEXT_IMMUTABLE", 409, "bookingContext");
+    }
     draft.bookingContext = data.bookingContext;
   }
 
@@ -1592,7 +1902,12 @@ export const updateDraftBooking = async ({ draftId, data, userId }) => {
     };
   }
 
-  const nextTravelers = Array.isArray(data.travelers) ? data.travelers : draft.travelers;
+  const nextTravelers = normalizeAndValidateResponsibleAdults(Array.isArray(data.travelers)
+    ? data.travelers.map((traveler) => ({
+        ...traveler,
+        travelerId: String(traveler.travelerId || traveler._id || new mongoose.Types.ObjectId()),
+      }))
+    : draft.travelers);
   const nextHosts = Array.isArray(data.hosts) ? data.hosts : draft.hosts;
   validateHostAssignments({ hosts: nextHosts, travelers: nextTravelers });
 
@@ -1608,10 +1923,29 @@ export const updateDraftBooking = async ({ draftId, data, userId }) => {
   }
 
   if (Array.isArray(data.travelers)) {
-    draft.travelers = data.travelers;
+    const identities = new Set();
+    for (const traveler of nextTravelers) {
+      const type = String(traveler.documentType || "PASSPORT").trim().toUpperCase();
+      const number = String(traveler.documentNumber || traveler.passportNumber || "").trim().toUpperCase();
+      if (!number) continue;
+      const identity = `${type}:${number}`;
+      if (identities.has(identity)) throw new AppError("DUPLICATE_TRAVELER_DOCUMENT", 400, "travelers");
+      identities.add(identity);
+    }
+    draft.travelers = nextTravelers;
   }
 
-  if (Array.isArray(data.hosts)) draft.hosts = data.hosts;
+  const urls = [...collectDraftDocumentPaths({ travelers: nextTravelers, hosts: nextHosts })];
+  if (urls.length) {
+    const documentIds = urls.map((url) => String(url).match(/\/private-files\/draft-documents\/([a-f\d]{24})$/i)?.[1]);
+    if (documentIds.some((id) => !id)) throw new AppError("INVALID_DRAFT_DOCUMENT_REFERENCE", 400, "documents");
+    const ownedCount = await PrivateDocument.countDocuments({
+      _id: { $in: documentIds }, ownerType: "DRAFT_BOOKING", ownerId: draft._id,
+    });
+    if (ownedCount !== new Set(documentIds).size) throw new AppError("INVALID_DRAFT_DOCUMENT_REFERENCE", 400, "documents");
+  }
+
+  if (Array.isArray(data.hosts)) draft.hosts = nextHosts;
 
   if (data.program !== undefined) {
     draft.program = data.program;
@@ -1626,7 +1960,10 @@ export const updateDraftBooking = async ({ draftId, data, userId }) => {
     (Object.hasOwn(data.data, "selectedProducts") ||
       Object.hasOwn(data.data, "selectedProductsList")),
   );
-  if (data.trip !== undefined || hasSelectedTripUpdate) {
+  if (
+    draft.bookingContext !== "READY_PACKAGE" &&
+    (data.trip !== undefined || hasSelectedTripUpdate)
+  ) {
     draft.trip = await resolveDraftTripSnapshot(
       getRequestedDraftTrip(data),
       data.travelers?.length ||
@@ -1651,6 +1988,19 @@ export const updateDraftBooking = async ({ draftId, data, userId }) => {
     };
   }
 
+  await applyAuthoritativeReadyPackageContract(draft);
+  if (draft.bookingContext === "READY_PACKAGE") {
+    draft.trip = await resolveDraftTripSnapshot(
+      getRequestedDraftTrip(draft),
+      draft.travelers?.length || draft.data?.searchCriteria?.travelersCount || 1,
+    );
+  }
+
+  if (data.data !== undefined || data.program !== undefined || data.travelers !== undefined) {
+    draft.vehicleRental = await resolveVehicleRentalSnapshot(draft);
+    if (draft.vehicleRental) draft.transport = null;
+  }
+
   if (
     draft.bookingContext === "SERVICE" &&
     isAccommodationServiceType(draft.serviceType) &&
@@ -1667,6 +2017,8 @@ export const updateDraftBooking = async ({ draftId, data, userId }) => {
       accommodationPricingPending: true,
     };
   }
+
+  await assertDraftVisaInventoryContract({ draft });
 
   const hasSelection = Boolean(
     draft.trip?.external ||
@@ -1696,11 +2048,84 @@ export const updateDraftBooking = async ({ draftId, data, userId }) => {
     currentPaths: currentDocumentPaths,
   });
 
+  applyDraftPolicySnapshots(draft);
   await draft.save();
 
   await cleanupRemovedDraftDocuments(removedDocumentPaths);
+  await Promise.allSettled(removedDocumentPaths.map((reference) => createAuditLog({
+    req,
+    action: AUDIT_ACTIONS.TRAVELER_DOCUMENT_DELETED,
+    entity: AUDIT_ENTITIES.DRAFT_BOOKING,
+    entityId: draft._id,
+    metadata: {
+      documentId: String(reference).match(/\/private-files\/draft-documents\/([a-f\d]{24})$/i)?.[1] || "legacy",
+    },
+  })));
 
   return draft;
+};
+
+export const acceptDraftTermsService = async ({
+  draftId,
+  userId,
+  locale = "ar",
+  accepted = false,
+  termsVersion = "",
+  privacyVersion = "",
+  cancellationPolicyVersions = [],
+  req = null,
+}) => {
+  if (accepted !== true) throw new AppError("TERMS_ACCEPTANCE_REQUIRED", 400, "accepted");
+  const draft = await DraftBooking.findOne({
+    _id: draftId,
+    user: userId,
+    status: DRAFT_BOOKING_STATUS.DRAFT,
+    isDeleted: false,
+  });
+  if (!draft) throw new AppError("DRAFT_BOOKING_UNAVAILABLE", 404, "draftId");
+
+  applyDraftPolicySnapshots(draft);
+  const policyVersions = getApplicablePolicyVersions(draft);
+  const displayedPolicyVersions = [...cancellationPolicyVersions].sort();
+  if (
+    termsVersion !== LEGAL_DOCUMENTS.terms.version ||
+    privacyVersion !== LEGAL_DOCUMENTS.privacy.version ||
+    JSON.stringify(displayedPolicyVersions) !== JSON.stringify(policyVersions)
+  ) {
+    throw new AppError("TERMS_ACCEPTANCE_STALE", 409, "termsAcceptance");
+  }
+  const normalizedLocale = locale === "en" ? "en" : "ar";
+  const wasAccepted = Boolean(draft.termsAcceptance?.acceptedAt);
+  draft.termsAcceptance = {
+    accepted: true,
+    acceptedAt: new Date(),
+    termsVersion: LEGAL_DOCUMENTS.terms.version,
+    privacyVersion: LEGAL_DOCUMENTS.privacy.version,
+    cancellationPolicyVersions: policyVersions,
+    locale: normalizedLocale,
+    evidenceHash: buildAcceptanceEvidenceHash({
+      draftId: draft._id,
+      userId: draft.user,
+      locale: normalizedLocale,
+      policyVersions,
+    }),
+    ipAddress: String(req?.ip || "").slice(0, 128),
+    userAgent: String(req?.get?.("user-agent") || "").slice(0, 512),
+  };
+  await draft.save();
+  await createAuditLog({
+    req,
+    action: wasAccepted ? AUDIT_ACTIONS.TERMS_REACCEPTED : AUDIT_ACTIONS.TERMS_ACCEPTED,
+    entity: AUDIT_ENTITIES.DRAFT_BOOKING,
+    entityId: draft._id,
+    metadata: {
+      termsVersion: draft.termsAcceptance.termsVersion,
+      privacyVersion: draft.termsAcceptance.privacyVersion,
+      cancellationPolicyVersions: policyVersions,
+      evidenceHash: draft.termsAcceptance.evidenceHash,
+    },
+  });
+  return { draft, policyContract: buildPublicPolicyContract(draft) };
 };
 
 export const applyDraftCouponService = async ({ draftId, code, userId }) => {
@@ -1952,6 +2377,7 @@ export const getAllDraftBookings = async ({ page = 1, limit = 10, status }) => {
 
   const [items, total] = await Promise.all([
     DraftBooking.find(filter)
+      .select("_id user status currentStep bookingContext serviceType customer.name program.nameAr program.nameEn pricing.total pricing.currency finalBooking expiresAt createdAt updatedAt")
       .populate("user", "name email role")
       .populate("finalBooking")
       .sort({ createdAt: -1 })
@@ -1970,8 +2396,11 @@ export const getAllDraftBookings = async ({ page = 1, limit = 10, status }) => {
   };
 };
 
-export const cancelDraftBooking = async ({ draftId, userId }) => {
-  const draft = await DraftBooking.findOne({
+export const createCancelDraftBookingService = ({
+  findDraft = (filter) => DraftBooking.findOne(filter),
+  cleanup = cleanupDraftTerminalResources,
+} = {}) => async ({ draftId, userId, req = null }) => {
+  const draft = await findDraft({
     _id: draftId,
     user: userId,
     isDeleted: false,
@@ -1981,16 +2410,26 @@ export const cancelDraftBooking = async ({ draftId, userId }) => {
     throw new Error("Draft booking not found");
   }
 
-  if (draft.status !== DRAFT_BOOKING_STATUS.DRAFT) {
+  if (![DRAFT_BOOKING_STATUS.DRAFT, DRAFT_BOOKING_STATUS.CANCELLED].includes(draft.status)) {
     throw new Error("Only draft bookings can be cancelled");
   }
 
-  draft.status = DRAFT_BOOKING_STATUS.CANCELLED;
+  await cleanup({
+    draftId: draft._id,
+    reason: "draft_cancelled",
+    req,
+  });
 
-  await draft.save();
+  if (draft.status === DRAFT_BOOKING_STATUS.DRAFT) {
+    draft.status = DRAFT_BOOKING_STATUS.CANCELLED;
+    draft.currentStep = "cancelled";
+    await draft.save();
+  }
 
   return draft;
 };
+
+export const cancelDraftBooking = createCancelDraftBookingService();
 
 // ============
 const createPaymentTransactionFromDraft = async ({
@@ -2197,6 +2636,17 @@ export const convertDraftToBooking = async ({
     );
   }
 
+  const interruptedBooking = await Booking.findOne({ sourceDraft: draft._id, isDeleted: false });
+  if (interruptedBooking && !draft.finalBooking) {
+    await handoffDraftDocumentsToBooking({ draft, booking: interruptedBooking });
+    draft.status = DRAFT_BOOKING_STATUS.COMPLETED;
+    draft.finalBooking = interruptedBooking._id;
+    draft.currentStep = "success";
+    await draft.save();
+    return { draft, booking: interruptedBooking, paymentTransaction: null, inventoryReservations: [], voucher: null, reused: true };
+  }
+
+  draft.travelers = normalizeAndValidateResponsibleAdults(draft.travelers);
   validateHostAssignments({ hosts: draft.hosts, travelers: draft.travelers });
   const requiresUmrahDocuments =
     draft.bookingContext !== "SERVICE" ||
@@ -2239,10 +2689,21 @@ export const convertDraftToBooking = async ({
 
   const pricing = buildBookingPricingFromDraft(draft);
   const payment = buildBookingPaymentFromDraft(draft, pricing, paymentData);
+  const authoritativeVisaSnapshot = await resolveAuthoritativeBookingVisaSnapshot({ draft });
+  const authoritativeExtraServiceSnapshots =
+    await resolveAuthoritativeBookingExtraServiceSnapshots({ draft });
   const bookingItems = buildBookingItemsFromDraft(
     draft,
     externalFlightOrderSnapshot,
+    authoritativeVisaSnapshot,
+    authoritativeExtraServiceSnapshots,
   );
+  const bookingPolicyFields = buildBookingPolicyFieldsFromDraft(draft);
+  const componentFulfillmentStates = buildInitialComponentFulfillmentStates({
+    bookingContext: draft.bookingContext,
+    componentPricingSnapshots: bookingPolicyFields.componentPricingSnapshots,
+    componentCancellationPolicies: bookingPolicyFields.componentCancellationPolicies,
+  });
 
   let inventoryReservations = inventoryHold?.inventoryReservations || [];
   let booking = null;
@@ -2285,6 +2746,7 @@ export const convertDraftToBooking = async ({
     });
 
     booking = await Booking.create({
+      sourceDraft: draft._id,
       bookingNumber,
 
       user: draft.user || userId,
@@ -2314,6 +2776,8 @@ export const convertDraftToBooking = async ({
       bookingItems,
 
       pricing,
+      ...bookingPolicyFields,
+      componentFulfillmentStates,
 
       paymentStatus: payment.paymentStatus,
       paymentMethod: payment.paymentMethod,
@@ -2336,6 +2800,8 @@ export const convertDraftToBooking = async ({
 
       createdBy: userId || draft.user || null,
     });
+
+    await handoffDraftDocumentsToBooking({ draft, booking });
 
     /*
     =====================================================
@@ -2633,8 +3099,19 @@ expireOldDraftBookings
 =====================================================
 */
 
-export const expireOldDraftBookings =
-  async ({ now = new Date(), excludedDraftIds = [] } = {}) => {
+export const createExpireOldDraftBookingsService = ({
+  findDrafts = (filter) => DraftBooking.find(filter).select("_id status"),
+  markExpired = (draftId, now) => DraftBooking.findOneAndUpdate(
+    {
+      _id: draftId,
+      status: DRAFT_BOOKING_STATUS.DRAFT,
+      expiresAt: { $ne: null, $lte: now },
+    },
+    { $set: { status: DRAFT_BOOKING_STATUS.EXPIRED, currentStep: "expired" } },
+    { new: true },
+  ),
+  cleanup = cleanupDraftTerminalResources,
+} = {}) => async ({ now = new Date(), excludedDraftIds = [], req = null } = {}) => {
     const filter = {
       status: DRAFT_BOOKING_STATUS.DRAFT,
       isDeleted: false,
@@ -2648,17 +3125,31 @@ export const expireOldDraftBookings =
       filter._id = { $nin: excludedDraftIds };
     }
 
-    return DraftBooking.updateMany(
-      filter,
-      {
-        $set: {
-          status:
-            DRAFT_BOOKING_STATUS.EXPIRED,
-          currentStep: "expired",
-        },
-      },
-    );
+    const candidates = await findDrafts(filter);
+    let modifiedCount = 0;
+    let cleanedCount = 0;
+    let deferredCount = 0;
+
+    for (const candidate of candidates) {
+      try {
+        await cleanup({ draftId: candidate._id, reason: "draft_expired", req });
+      } catch (error) {
+        if (error?.message === "PAYMENT_OPERATION_IN_PROGRESS") {
+          deferredCount += 1;
+          continue;
+        }
+        throw error;
+      }
+      const expired = await markExpired(candidate._id, now);
+      if (!expired) continue;
+      modifiedCount += 1;
+      cleanedCount += 1;
+    }
+
+    return { modifiedCount, cleanedCount, deferredCount };
   };
+
+export const expireOldDraftBookings = createExpireOldDraftBookingsService();
 
 /*
 =====================================================
@@ -2692,4 +3183,10 @@ export const softDeleteDraftBooking = async ({
   await draft.save();
 
   return draft;
+};
+
+export const convertOwnedDraftToBooking = async ({ draftId, userId, ...options }) => {
+  const owned = await DraftBooking.exists({ _id: draftId, user: userId, isDeleted: false });
+  if (!owned) throw new AppError("DRAFT_BOOKING_NOT_FOUND", 404, "draftId");
+  return convertDraftToBooking({ draftId, userId, ...options });
 };

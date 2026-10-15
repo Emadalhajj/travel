@@ -38,7 +38,6 @@ import {
   confirmBooking,
   completeBooking,
   changeBookingStatus,
-  changePaymentStatus,
   submitFulfillmentAction,
 } from "../../controllers/booking/booking-controller.js";
 import { uploadBookingActionDocuments } from "../../middleware/upload/index.js";
@@ -102,7 +101,6 @@ Admin Routes
 - عرض كل الحجوزات
 - حذف حجز
 - تغيير حالة الحجز
-- تغيير حالة الدفع
 - تأكيد الحجز
 - إكمال الحجز
 =====================================================
@@ -130,14 +128,6 @@ BookingRoute.patch(
   protect,
   authorize("admin", "superAdmin"),
   changeBookingStatus,
-);
-
-// تغيير حالة الدفع
-BookingRoute.patch(
-  "/bookings/:id/payment-status",
-  protect,
-  authorize("admin", "superAdmin"),
-  changePaymentStatus,
 );
 
 // تأكيد الحجز

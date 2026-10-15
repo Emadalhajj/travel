@@ -44,8 +44,10 @@ import {
   expireDrafts,
   deleteDraft,
   uploadDraftDocument,
+  authorizeDraftDocumentUpload,
   applyDraftCoupon,
   removeDraftCoupon,
+  acceptDraftTerms,
 } from "../../controllers/draft-bookings/draft-booking-controller.js";
 import {
   uploadDraftDocument as uploadDraftDocumentMiddleware,
@@ -92,6 +94,7 @@ DraftBookingRoute.post(
   "/draft-bookings/:id/documents",
   protect,
   uploadRateLimiter,
+  authorizeDraftDocumentUpload,
   uploadDraftDocumentMiddleware.single("document"),
   uploadDraftDocument,
 );
@@ -160,6 +163,7 @@ DraftBookingRoute.patch(
 
 DraftBookingRoute.post("/draft-bookings/:id/coupon", protect, applyDraftCoupon);
 DraftBookingRoute.delete("/draft-bookings/:id/coupon", protect, removeDraftCoupon);
+DraftBookingRoute.post("/draft-bookings/:id/terms-acceptance", protect, acceptDraftTerms);
 
 /*
 =====================================================

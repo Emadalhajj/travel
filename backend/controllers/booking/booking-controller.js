@@ -9,8 +9,6 @@ cancelBooking يلغي الحجز بطريقة آمنة.
 
 changeBookingStatus يغير حالة الحجز حسب القواعد الموجودة في booking-status.js.
 
-changePaymentStatus يحدث الدفع ويغير حالة الحجز بناءً عليه.
-
 */
 
 // controllers/booking/booking-controller.js
@@ -32,13 +30,9 @@ import { deleteLocalUpload } from "../../utils/deleteLocalUpload.js";
 import { submitCustomerFulfillmentActionService } from "../../services/operations/booking-fulfillment-service.js";
 
 
-import {
-  applyPaymentStatusToBooking,
-  getCancelBookingData,
-  getConfirmBookingData,
-  getCompleteBookingData,
-  validateBookingStatusChange,
-} from "../../services/booking/booking-status.js";
+import { transitionBookingStatusService } from "../../services/booking/booking-lifecycle-service.js";
+import { BOOKING_STATUS } from "../../constants/booking/booking-status.js";
+import { executeCancellationSettlementService } from "../../services/booking/cancellation-settlement-service.js";
 
 export const submitFulfillmentAction = asyncHandler(async (req, res) => {
   try {
@@ -59,17 +53,9 @@ export const submitFulfillmentAction = asyncHandler(async (req, res) => {
   }
 });
 
-import BookingLog from "../../models/bookingLog-model.js";
-
-import {
-  logBookingStatusChanged,
-  logPaymentStatusChanged,
-  logBookingCancelled,
-} from "../../services/booking/booking-log-service.js";
 
 import {
   sendBookingConfirmedNotification,
-  sendBookingCancelledNotification,
 } from "../../services/notifications/booking-notification-service.js";
 import { softDeleteBooking } from "../../services/booking/bookingService.js";
 
@@ -339,42 +325,30 @@ CANCEL BOOKING
 
 export const cancelBooking = asyncHandler(async (req, res) => {
   const isArabic = isArabicRequest(req);
-
-  const booking = await Booking.findOne(buildNotDeletedFilter({
+  const ownedBooking = await Booking.findOne(buildNotDeletedFilter({
     _id: req.params.id,
     user: req.user._id,
-  }));
-
-  if (!booking) {
-    throw new AppError(
-      "BOOKING_NOT_FOUND",
-      404,
-      "booking",
-    );
+  })).select("_id");
+  if (!ownedBooking) throw new AppError("BOOKING_NOT_FOUND", 404, "booking");
+  const result = await executeCancellationSettlementService({
+    bookingId: ownedBooking._id,
+    origin: "CUSTOMER",
+    reason: req.body?.reason,
+    noShow: false,
+    userId: req.user?._id,
+    req,
+  });
+  if (result.blockedReason) {
+    if (result.blockedReason === "CANCELLATION_REFUND_PENDING") {
+      throw new AppError("CANCELLATION_REFUND_PENDING", 409, "cancellationDecision", {
+        blockedReason: result.blockedReason,
+      });
+    }
+    throw new AppError("CANCELLATION_NOT_ELIGIBLE", 409, "cancellationDecision", {
+      blockedReason: result.blockedReason,
+    });
   }
-
-  const cancelData = getCancelBookingData({
-    booking,
-    req,
-  });
-
-  Object.assign(booking, {
-    ...cancelData,
-    updatedBy: req.user?._id,
-  });
-
-  await booking.save();
-
-  await logBookingCancelled({
-    BookingLog,
-    booking,
-    req,
-  });
-
-await sendBookingCancelledNotification({
-  booking,
-  req,
-});
+  const booking = result.booking;
 
   res.status(200).json({
     success: true,
@@ -395,41 +369,10 @@ export const changeBookingStatus = asyncHandler(async (req, res) => {
   const isArabic = isArabicRequest(req);
   const { bookingStatus } = req.body;
 
-  const booking = await Booking.findById(req.params.id);
-
-  if (!booking) {
-    throw new AppError(
-      "BOOKING_NOT_FOUND",
-      404,
-      "booking",
-    );
-  }
-  const oldStatus = booking.bookingStatus;
-
-  validateBookingStatusChange({
-    currentStatus: booking.bookingStatus,
+  const booking = await transitionBookingStatusService({
+    bookingId: req.params.id,
     nextStatus: bookingStatus,
-    req,
-  });
-
-  booking.bookingStatus = bookingStatus;
-  booking.updatedBy = req.user?._id;
-
-  if (bookingStatus === "confirmed") {
-    booking.confirmedAt = new Date();
-  }
-
-  if (bookingStatus === "cancelled") {
-    booking.cancelledAt = new Date();
-  }
-
-  await booking.save();
-
-  await logBookingStatusChanged({
-    BookingLog,
-    booking,
-    oldStatus,
-    newStatus: booking.bookingStatus,
+    userId: req.user?._id,
     req,
   });
 
@@ -449,27 +392,12 @@ CONFIRM BOOKING
 export const confirmBooking = asyncHandler(async (req, res) => {
   const isArabic = isArabicRequest(req);
 
-  const booking = await Booking.findById(req.params.id);
-
-  if (!booking) {
-    throw new AppError(
-      "BOOKING_NOT_FOUND",
-      404,
-      "booking",
-    );
-  }
-
-  const confirmData = getConfirmBookingData({
-    booking,
+  const booking = await transitionBookingStatusService({
+    bookingId: req.params.id,
+    nextStatus: BOOKING_STATUS.CONFIRMED,
+    userId: req.user?._id,
     req,
   });
-
-  Object.assign(booking, {
-    ...confirmData,
-    updatedBy: req.user?._id,
-  });
-
-  await booking.save();
 
 await sendBookingConfirmedNotification({
   booking,
@@ -493,105 +421,18 @@ COMPLETE BOOKING
 export const completeBooking = asyncHandler(async (req, res) => {
   const isArabic = isArabicRequest(req);
 
-  const booking = await Booking.findById(req.params.id);
-
-  if (!booking) {
-    throw new AppError(
-      "BOOKING_NOT_FOUND",
-      404,
-      "booking",
-    );
-  }
-
-  const completeData = getCompleteBookingData({
-    booking,
+  const booking = await transitionBookingStatusService({
+    bookingId: req.params.id,
+    nextStatus: BOOKING_STATUS.COMPLETED,
+    userId: req.user?._id,
     req,
   });
-
-  Object.assign(booking, {
-    ...completeData,
-    updatedBy: req.user?._id,
-  });
-
-  await booking.save();
 
   res.status(200).json({
     success: true,
     message: isArabic
       ? "تم إكمال الحجز بنجاح"
       : "Booking completed successfully",
-    data: booking,
-  });
-});
-
-/*
-=====================================================
-CHANGE PAYMENT STATUS
-=====================================================
-*/
-
-export const changePaymentStatus = asyncHandler(async (req, res) => {
-  const isArabic = isArabicRequest(req);
-  const { paymentStatus, paidAmount = 0, paymentMethod = "" } = req.body;
-const booking = await Booking.findById(req.params.id);
-
-  if (!booking) {
-    throw new AppError(
-      "BOOKING_NOT_FOUND",
-      404,
-      "booking",
-    );
-  }
-
-  const oldPaymentStatus = booking.paymentStatus;
-  const oldPaidAmount = booking.paidAmount;
-
-  if (!booking) {
-    throw new AppError(
-      "BOOKING_NOT_FOUND",
-      404,
-      "booking",
-    );
-  }
-
-  const statusData = applyPaymentStatusToBooking({
-    booking,
-    paymentStatus,
-    req,
-  });
-
-  booking.paymentStatus = statusData.paymentStatus;
-  booking.bookingStatus = statusData.bookingStatus;
-  booking.paymentMethod = paymentMethod || booking.paymentMethod;
-
-  booking.paidAmount = Number(paidAmount) || booking.paidAmount || 0;
-
-  booking.remainingAmount = Math.max(
-    0,
-    (booking.pricing?.total ?? booking.pricing?.totalPrice ?? 0) - booking.paidAmount,
-  );
-
-  booking.updatedBy = req.user?._id;
-
-  if (booking.bookingStatus === "confirmed") {
-    booking.confirmedAt = new Date();
-  }
-
-  await booking.save();
-
-  await logPaymentStatusChanged({
-    BookingLog,
-    booking,
-    oldStatus: oldPaymentStatus,
-    newStatus: booking.paymentStatus,
-    oldPaidAmount,
-    newPaidAmount: booking.paidAmount,
-    req,
-  });
-
-  res.status(200).json({
-    success: true,
-    message: isArabic ? "تم تحديث حالة الدفع" : "Payment status updated",
     data: booking,
   });
 });

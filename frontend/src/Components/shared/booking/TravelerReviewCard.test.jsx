@@ -70,3 +70,24 @@ test("مراجعة الطيران تعرض نفس حقول Passenger payload", (
   expect(byLabel["اسم العائلة المرسل"]).toBe("Saleh");
   expect(byLabel["إرسال الوثيقة إلى المزود"]).toBe("نعم");
 });
+
+test("ربط الرضيع يستخدم travelerId المستقر", () => {
+  const items = buildTravelerReviewItems({
+    traveler: {
+      travelerId: "infant-b",
+      passengerCategory: "infant_without_seat",
+      responsibleAdultTravelerId: "adult-a",
+    },
+    allTravelers: [{
+      travelerId: "adult-a",
+      passengerCategory: "adult",
+      firstName: "Ali",
+    }],
+    t: translate,
+    isArabic: true,
+    isExternalFlight: true,
+  });
+
+  expect(items.find((item) => item.label === "البالغ المسؤول عن الرضيع")?.value)
+    .toBe("Ali");
+});

@@ -17,7 +17,7 @@ export default function ReportKpiCard({ label, value, hint, tone = "emerald", ic
         {Icon && <span className={`rounded-2xl p-2.5 ${styles.icon}`}><Icon size={20} aria-hidden="true" /></span>}
       </div>
       <p
-        className={`mt-auto whitespace-nowrap pt-6 text-xl font-black leading-tight tabular-nums sm:text-2xl ${styles.value}`}
+        className={`mt-auto pt-6 text-xl font-black leading-tight tabular-nums sm:text-2xl ${styles.value}`}
         dir="ltr"
       >
         {value}

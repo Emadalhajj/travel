@@ -1,6 +1,25 @@
 import { CURRENCY_OPTIONS, DEFAULT_CURRENCY } from "../../../../constants/currencies";
 import { createPricingPolicyFields } from "../shared/pricingPolicyFields";
 
+export const EXTRA_SERVICE_CATEGORY_OPTIONS = [
+  {
+    value: "airport_service",
+    labelAr: "خدمة مطار",
+    labelEn: "Airport Service",
+  },
+  { value: "insurance", labelAr: "تأمين", labelEn: "Insurance" },
+  { value: "meal", labelAr: "وجبات", labelEn: "Meals" },
+  {
+    value: "religious_guide",
+    labelAr: "إرشاد ديني",
+    labelEn: "Religious Guide",
+  },
+  { value: "vip_service", labelAr: "خدمة VIP", labelEn: "VIP Service" },
+  { value: "sim_card", labelAr: "شريحة اتصال", labelEn: "SIM Card" },
+  { value: "wheelchair", labelAr: "كرسي متحرك", labelEn: "Wheelchair" },
+  { value: "other", labelAr: "أخرى", labelEn: "Other" },
+];
+
 export const extraServiceFormConfig = () => ({
   commonFields: [
     {
@@ -52,16 +71,7 @@ export const extraServiceFormConfig = () => ({
       required: true,
       defaultValue: "other",
       order: 3,
-      options: [
-        { value: "airport_service", labelAr: "خدمة مطار", labelEn: "Airport Service" },
-        { value: "insurance", labelAr: "تأمين", labelEn: "Insurance" },
-        { value: "meal", labelAr: "وجبات", labelEn: "Meals" },
-        { value: "religious_guide", labelAr: "إرشاد ديني", labelEn: "Religious Guide" },
-        { value: "vip_service", labelAr: "خدمة VIP", labelEn: "VIP Service" },
-        { value: "sim_card", labelAr: "شريحة اتصال", labelEn: "SIM Card" },
-        { value: "wheelchair", labelAr: "كرسي متحرك", labelEn: "Wheelchair" },
-        { value: "other", labelAr: "أخرى", labelEn: "Other" },
-      ],
+      options: EXTRA_SERVICE_CATEGORY_OPTIONS,
     },
     {
       name: "pricing.basePrice",

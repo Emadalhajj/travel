@@ -51,6 +51,41 @@ const assertTransition = (fromStatus, toStatus) => {
   }
 };
 
+const IMMUTABLE_UPDATE_FIELDS = Object.freeze([
+  "tripId",
+  "source",
+  "isActive",
+  "providerId",
+  "externalId",
+  "providerSnapshot",
+]);
+
+const assertGenericUpdateFields = (data = {}) => {
+  const field = IMMUTABLE_UPDATE_FIELDS.find((name) =>
+    Object.hasOwn(data, name),
+  );
+
+  if (field) {
+    throw new AppError("TRIP_DEPARTURE_FIELD_IMMUTABLE", 400, field);
+  }
+};
+
+const assertDraftHasNoInventory = async (departure) => {
+  const inventoryExists = await Inventory.exists({
+    inventoryType: INVENTORY_TYPES.TRIP_DEPARTURE,
+    itemId: departure._id,
+    isDeleted: { $ne: true },
+  });
+
+  if (inventoryExists) {
+    throw new AppError(
+      "TRIP_DEPARTURE_INVENTORY_INCONSISTENT",
+      409,
+      "inventory",
+    );
+  }
+};
+
 const auditLifecycle = ({ req, departure, action, metadata }) =>
   createAuditLog({
     req,
@@ -605,6 +640,8 @@ export const updateTripDepartureService = async ({
   userId,
   req,
 }) => {
+  assertGenericUpdateFields(data);
+
   if (Object.hasOwn(data, "status")) {
     throw new AppError(
       "TRIP_DEPARTURE_STATUS_UPDATE_FORBIDDEN",
@@ -775,6 +812,107 @@ export const updateTripDepartureService = async ({
   return departure;
 };
 
+const PUBLIC_DEPARTURE_FIELDS = [
+  "tripId",
+  "departureAt",
+  "arrivalAt",
+  "source",
+  "serviceNumber",
+  "pricing",
+  "pricingPolicy",
+  "capacity.totalSeats",
+  "segments.sequence",
+  "segments.from",
+  "segments.to",
+  "segments.departureAt",
+  "segments.arrivalAt",
+  "segments.carrierCode",
+  "segments.carrierName",
+  "segments.serviceNumber",
+  "segments.departureTerminal",
+  "segments.arrivalTerminal",
+].join(" ");
+
+export const getPublicTripDepartureByIdService = async (departureId) => {
+  const departure = await TripDeparture.findOne({
+    _id: departureId,
+    status: TRIP_DEPARTURE_STATUS.SCHEDULED,
+    isActive: true,
+    isDeleted: false,
+    departureAt: { $gt: new Date() },
+  })
+    .select(PUBLIC_DEPARTURE_FIELDS)
+    .populate({
+      path: "tripId",
+      match: { isActive: true, isDeleted: { $ne: true } },
+      select: "nameAr nameEn type scope subtype images",
+    })
+    .populate("inventory", "available")
+    .lean();
+
+  if (!departure || !departure.tripId) {
+    throw new AppError("TRIP_DEPARTURE_NOT_FOUND", 404, "tripDeparture", {
+      id: departureId,
+    });
+  }
+
+  const { inventory, ...safeDeparture } = departure;
+  return {
+    ...safeDeparture,
+    available: departure.source === TRIP_SOURCES.API
+      ? null
+      : Number(inventory?.available || 0),
+  };
+};
+
+export const getPublicTripDeparturesService = async ({ query = {} }) => {
+  const { page, limit, skip } = buildPagination(query);
+  const now = new Date();
+  const activeTripIds = await Trip.find({
+    isActive: true,
+    isDeleted: { $ne: true },
+  }).distinct("_id");
+  const filter = {
+    tripId: query.tripId
+      ? { $eq: query.tripId, $in: activeTripIds }
+      : { $in: activeTripIds },
+    status: TRIP_DEPARTURE_STATUS.SCHEDULED,
+    isActive: true,
+    isDeleted: false,
+    departureAt: { $gt: now },
+  };
+
+  if (query.startDate) filter.departureAt.$gte = new Date(query.startDate);
+  if (query.endDate) filter.departureAt.$lt = new Date(query.endDate);
+
+  const [rows, total] = await Promise.all([
+    TripDeparture.find(filter)
+      .select(PUBLIC_DEPARTURE_FIELDS)
+      .populate("tripId", "nameAr nameEn type scope subtype images")
+      .populate("inventory", "available")
+      .sort({ departureAt: 1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    TripDeparture.countDocuments(filter),
+  ]);
+
+  const departures = rows.map(({ inventory, ...departure }) => ({
+      ...departure,
+      available: departure.source === TRIP_SOURCES.API
+        ? null
+        : Number(inventory?.available || 0),
+    }));
+
+  return {
+    departures,
+    total,
+    page,
+    limit,
+    totalPages: Math.ceil(total / limit),
+  };
+};
+
 export const scheduleTripDepartureService = async ({
   departureId,
   userId,
@@ -916,6 +1054,9 @@ export const completeTripDepartureService = async ({
     });
   }
   assertTransition(departure.status, TRIP_DEPARTURE_STATUS.COMPLETED);
+  if (new Date(departure.departureAt) > new Date()) {
+    throw new AppError("TRIP_DEPARTURE_COMPLETE_EARLY", 409, "departureAt");
+  }
   const fromStatus = departure.status;
 
   await runInTransaction(async (session) => {
@@ -972,23 +1113,17 @@ export const toggleTripDepartureActiveService = async ({
     });
   }
 
-  const nextActive = !departure.isActive;
-  if (
-    nextActive &&
-    [
-      TRIP_DEPARTURE_STATUS.CANCELLED,
-      TRIP_DEPARTURE_STATUS.COMPLETED,
-    ].includes(departure.status)
-  ) {
+  if (departure.status !== TRIP_DEPARTURE_STATUS.SCHEDULED) {
     throw new AppError(
-      "TRIP_DEPARTURE_REACTIVATE_FORBIDDEN",
+      "TRIP_DEPARTURE_TOGGLE_FORBIDDEN",
       409,
       "isActive",
     );
   }
 
+  const nextActive = !departure.isActive;
+
   if (
-    departure.status === TRIP_DEPARTURE_STATUS.SCHEDULED &&
     departure.source !== TRIP_SOURCES.API
   ) {
     await runInTransaction(async (session) => {
@@ -1059,6 +1194,12 @@ export const deleteTripDepartureService = async ({
     throw new AppError("TRIP_DEPARTURE_ALREADY_DELETED", 400, "tripDeparture");
   }
 
+  if (departure.status !== TRIP_DEPARTURE_STATUS.DRAFT) {
+    throw new AppError("TRIP_DEPARTURE_DELETE_FORBIDDEN", 409, "status");
+  }
+
+  await assertDraftHasNoInventory(departure);
+
   const before = departure.toObject();
 
   const deletedDeparture = await softDeleteDocument({
@@ -1112,6 +1253,12 @@ export const restoreTripDepartureService = async ({
   if (!departure.isDeleted) {
     throw new AppError("TRIP_DEPARTURE_NOT_DELETED", 400, "tripDeparture");
   }
+
+  if (departure.status !== TRIP_DEPARTURE_STATUS.DRAFT) {
+    throw new AppError("TRIP_DEPARTURE_RESTORE_FORBIDDEN", 409, "status");
+  }
+
+  await assertDraftHasNoInventory(departure);
 
   /*
     لا نسترجع Departure

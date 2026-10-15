@@ -36,9 +36,22 @@ const userModel = new mongoose.Schema(
       type: String,
     },
     // avatar: { type: String, default: "" },
-    resetPasswordToken: String, // رمز إعادة تعيين كلمة المرور
-    resetPasswordExpires: Date, // تاريخ انتهاء صلاحية رمز إعادة تعيين كلمة المرور
-    googleId: String, // التسجيل من خلال جوجل
+    resetPasswordToken: {
+      type: String,
+      select: false,
+    },
+    resetPasswordExpires: {
+      type: Date,
+      select: false,
+    },
+    googleId: {
+      type: String,
+      select: false,
+    },
+    passwordChangedAt: {
+      type: Date,
+      select: false,
+    },
     isActive: { type: Boolean, default: true }, // لتحديد ما إذا كان المستخدم نشطًا أم لا
 
     // إذا كان المستخدم نشطًا، يمكنه تسجيل الدخول واستخدام التطبيق
@@ -57,4 +70,17 @@ const userModel = new mongoose.Schema(
     collection: "User", // اسم المجموعه في قاعدة البيانات
   },
 );
+
+const removeSecurityMetadata = (_document, value) => {
+  delete value.password;
+  delete value.resetPasswordToken;
+  delete value.resetPasswordExpires;
+  delete value.googleId;
+  delete value.passwordChangedAt;
+  return value;
+};
+
+userModel.set("toJSON", { transform: removeSecurityMetadata });
+userModel.set("toObject", { transform: removeSecurityMetadata });
+
 export default mongoose.model("User", userModel);

@@ -29,7 +29,6 @@ export const tripDepartureFormConfig = (transports = []) => {
     { name: "pricing.currency", labelAr: "العملة", labelEn: "Currency", type: "select", options: CURRENCY_OPTIONS, defaultValue: DEFAULT_CURRENCY, col: 4, order: 3 },
     ...createPricingPolicyFields({ order: 4 }),
     { name: "capacity.totalSeats", labelAr: "السعة الكلية", labelEn: "Total Seats", type: "number", required: true, min: 0, validate: validateCapacity, col: 4, order: 3 },
-    { name: "isActive", labelAr: "نشط", labelEn: "Active", type: "checkbox", defaultValue: true, col: 4, order: 3 },
     { name: "segments", labelAr: "مقاطع مسار المغادرة", labelEn: "Departure Route Segments", type: "array", structureLocked: true, itemLabelAr: "مقطع", itemLabelEn: "Segment", col: 12, order: 4, fields: [
       { name: "from", labelAr: "من", labelEn: "From", type: "text", readOnly: true, col: 3 },
       { name: "to", labelAr: "إلى", labelEn: "To", type: "text", readOnly: true, col: 3 },

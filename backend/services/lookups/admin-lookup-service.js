@@ -9,13 +9,45 @@ import UmrahProgram from "../../models/umrah-programs/umrah-program-model.js";
 import PaymentMethod from "../../models/payments/payment-method-model.js";
 import PaymentProvider from "../../models/payments/payment-provider-model.js";
 import BankAccount from "../../models/payments/bank-account-model.js";
+import TripDeparture from "../../models/transportition/trip-departure-model.js";
+import { TRIP_DEPARTURE_STATUS } from "../../constants/trips/trip-departure.constants.js";
+import { TRIP_SOURCES } from "../../constants/trips/trip.constants.js";
 
 const MAX_LIMIT = 100;
 
-const definitions = Object.freeze({
+export const ADMIN_LOOKUP_DEFINITIONS = Object.freeze({
   hotels: { model: Hotel, fields: "nameAr nameEn" },
   "room-types": { model: RoomType, fields: "nameAr nameEn pricingPolicy.couponEligible" },
   trips: { model: Trip, fields: "nameAr nameEn" },
+  "trip-departures": {
+    model: TripDeparture,
+    fields: "tripId departureAt capacity.totalSeats serviceNumber",
+    populate: { path: "tripId", select: "nameAr nameEn" },
+    query: () => ({
+      status: TRIP_DEPARTURE_STATUS.SCHEDULED,
+      source: TRIP_SOURCES.MANUAL,
+      departureAt: { $gt: new Date() },
+      isActive: true,
+    }),
+    sort: { departureAt: 1 },
+    map: (row) => {
+      const departureAt = row.departureAt instanceof Date
+        ? row.departureAt.toISOString()
+        : row.departureAt;
+      const suffix = [row.serviceNumber, departureAt]
+        .filter(Boolean)
+        .join(" — ");
+      const label = (name) => [name, suffix].filter(Boolean).join(" — ");
+
+      return {
+        value: row._id,
+        labelAr: label(row.tripId?.nameAr || row.tripId?.nameEn || ""),
+        labelEn: label(row.tripId?.nameEn || row.tripId?.nameAr || ""),
+        date: departureAt,
+        total: Number(row.capacity?.totalSeats || 0),
+      };
+    },
+  },
   transports: { model: Transport, fields: "nameAr nameEn pricingPolicy.couponEligible" },
   "vehicle-rentals": { model: VehicleRental, fields: "nameAr nameEn pricingPolicy.couponEligible" },
   "extra-services": { model: ExtraService, fields: "nameAr nameEn pricingPolicy.couponEligible" },
@@ -40,8 +72,13 @@ const definitions = Object.freeze({
 
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-export async function getAdminLookupService({ type, search, limit = 100 }) {
-  const definition = definitions[type];
+export async function getAdminLookupService({
+  type,
+  search,
+  limit = 100,
+  definitionsMap = ADMIN_LOOKUP_DEFINITIONS,
+}) {
+  const definition = definitionsMap[type];
   if (!definition) {
     const error = new Error("Unsupported lookup type");
     error.statusCode = 400;
@@ -49,7 +86,11 @@ export async function getAdminLookupService({ type, search, limit = 100 }) {
   }
 
   const boundedLimit = Math.min(Math.max(Number(limit) || 100, 1), MAX_LIMIT);
-  const query = { isActive: { $ne: false }, isDeleted: { $ne: true } };
+  const query = {
+    isActive: { $ne: false },
+    isDeleted: { $ne: true },
+    ...(definition.query?.() || {}),
+  };
   if (search) {
     const pattern = new RegExp(escapeRegex(search), "i");
     query.$or = type === "visas"
@@ -57,12 +98,17 @@ export async function getAdminLookupService({ type, search, limit = 100 }) {
       : [{ nameAr: pattern }, { nameEn: pattern }];
   }
 
-  const rows = await definition.model
+  let rowsQuery = definition.model
     .find(query)
     .select(definition.fields)
-    .sort(type === "visas" ? { "name.en": 1 } : { nameEn: 1 })
-    .limit(boundedLimit)
-    .lean();
+    .sort(definition.sort || (type === "visas" ? { "name.en": 1 } : { nameEn: 1 }))
+    .limit(boundedLimit);
+
+  if (definition.populate) {
+    rowsQuery = rowsQuery.populate(definition.populate);
+  }
+
+  const rows = await rowsQuery.lean();
 
   return rows.map(definition.map || ((row) => ({
     _id: row._id,

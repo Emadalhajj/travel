@@ -35,6 +35,26 @@ test("uses a service-specific workflow", () => {
   ]);
 });
 
+test("rejects an explicit unknown fulfillment service type", () => {
+  assert.throws(
+    () => validateFulfillmentTransition({
+      booking: {
+        bookingStatus: "confirmed",
+        paymentStatus: "paid",
+        fulfillment: {
+          serviceType: "UNKNOWN_SERVICE",
+          status: "in_progress",
+          currentStep: "REQUEST_RECEIVED",
+        },
+      },
+      nextStep: "IN_PROGRESS",
+      status: "in_progress",
+    }),
+    ({ message, field }) =>
+      message === "INVALID_FULFILLMENT_SERVICE_TYPE" && field === "serviceType",
+  );
+});
+
 test("rejects skipped fulfillment steps", () => {
   assert.throws(
     () => validateFulfillmentTransition({
@@ -119,6 +139,39 @@ test("failed and cancelled are terminal and cannot skip a step while being set",
     }),
     ({ message }) => message === "FULFILLMENT_TERMINAL",
   );
+});
+
+test("failure requires a reason and records it in the fulfillment state", async () => {
+  const booking = baseBooking();
+  await assert.rejects(
+    updateBookingFulfillmentService({
+      bookingId: BOOKING_ID,
+      nextStep: "REQUEST_RECEIVED",
+      status: "failed",
+      dependencies: { findBooking: async () => booking },
+    }),
+    ({ message, field }) =>
+      message === "FULFILLMENT_ACTION_REASON_REQUIRED" && field === "actionRequiredReason",
+  );
+  let stored;
+  await updateBookingFulfillmentService({
+    bookingId: BOOKING_ID,
+    nextStep: "REQUEST_RECEIVED",
+    status: "failed",
+    actionRequiredReason: "Provider rejected the request",
+    dependencies: {
+      findBooking: async () => booking,
+      compareAndSetBooking: async (_filter, update) => {
+        stored = update.$set.fulfillment;
+        return { ...booking, fulfillment: stored };
+      },
+      createBookingLog: async () => {},
+      createAudit: async () => {},
+      notify: async () => {},
+    },
+  });
+  assert.equal(stored.status, "failed");
+  assert.equal(stored.actionRequiredReason, "Provider rejected the request");
 });
 
 test("identifies an exact repeated administrative request as idempotent", () => {

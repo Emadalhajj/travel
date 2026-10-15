@@ -2,12 +2,11 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   BedDouble,
-  Bus,
   CirclePlus,
   FileCheck2,
   Landmark,
   Plane,
-  AwardIcon
+  AwardIcon,
 } from "lucide-react";
 
 import PageHeader from "../../../Components/layout/PageHeader";
@@ -30,10 +29,10 @@ export default function PublicServicesPage() {
       path: "/services/flights",
       icon: Plane,
     },
-       {
+    {
       _id: "trips",
       titleAr: "الرحلات الاخرى",
-      titleEn: "Flights",
+      titleEn: "Trips",
       descriptionAr: "ابحث واحجز الرحلات المناسبة",
       descriptionEn: "Search and book the right trips",
       path: "/services/trips",
@@ -47,15 +46,6 @@ export default function PublicServicesPage() {
       descriptionEn: "Find the right accommodation",
       path: "/services/hotels",
       icon: BedDouble,
-    },
-    {
-      _id: "transports",
-      titleAr: "النقل",
-      titleEn: "Transport",
-      descriptionAr: "سيارات وحافلات وخدمات الانتقال",
-      descriptionEn: "Cars, buses and transfer services",
-      path: "/services/transports",
-      icon: Bus,
     },
     {
       _id: "visas",

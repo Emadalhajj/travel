@@ -1,9 +1,8 @@
 import { AlertTriangle, CheckCircle2, Circle, Clock3, XCircle } from "lucide-react";
-import { getFulfillmentStepLabel, getFulfillmentWorkflow } from "../../../config/bookingFulfillment";
+import { getFulfillmentStepLabel } from "../../../config/bookingFulfillment";
 
-export const buildFulfillmentTimeline = ({ fulfillment, serviceType, isArabic = true }) => {
-  const resolvedType = fulfillment?.serviceType || serviceType || "PACKAGE";
-  const steps = getFulfillmentWorkflow(resolvedType);
+export const buildFulfillmentTimeline = ({ fulfillment, isArabic = true }) => {
+  const steps = Array.isArray(fulfillment?.workflow) ? fulfillment.workflow : [];
   const currentIndex = Math.max(0, steps.indexOf(fulfillment?.currentStep));
   const terminal = ["failed", "cancelled"].includes(fulfillment?.status);
   return steps.map((step, index) => ({
@@ -17,8 +16,8 @@ export const buildFulfillmentTimeline = ({ fulfillment, serviceType, isArabic = 
   }));
 };
 
-export default function BookingFulfillmentTimeline({ fulfillment, serviceType, isArabic = true }) {
-  const steps = buildFulfillmentTimeline({ fulfillment, serviceType, isArabic });
+export default function BookingFulfillmentTimeline({ fulfillment, isArabic = true }) {
+  const steps = buildFulfillmentTimeline({ fulfillment, isArabic });
   return <div>
     {fulfillment?.status === "action_required" && (
       <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900">
@@ -28,6 +27,14 @@ export default function BookingFulfillmentTimeline({ fulfillment, serviceType, i
     {fulfillment?.customerAction?.status === "submitted" && (
       <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-900">
         {isArabic ? "تم استلام المطلوب، وتستمر معالجة الخدمة الآن." : "Your response was received and service processing has resumed."}
+      </div>
+    )}
+    {["failed", "cancelled"].includes(fulfillment?.status) && (
+      <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-900">
+        {fulfillment.status === "failed"
+          ? (isArabic ? "فشل تنفيذ الخدمة: " : "Service fulfillment failed: ")
+          : (isArabic ? "تم إلغاء تنفيذ الخدمة." : "Service fulfillment was cancelled.")}
+        {fulfillment.status === "failed" ? fulfillment.actionRequiredReason || "—" : ""}
       </div>
     )}
     <ol className="grid gap-3 md:grid-cols-3 xl:grid-cols-6" dir={isArabic ? "rtl" : "ltr"}>

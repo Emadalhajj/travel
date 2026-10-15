@@ -53,9 +53,18 @@ export const apiRemoveDraftCoupon = async (draftId) => {
   return response.data;
 };
 
-export const apiUploadDraftDocument = async ({ draftId, file }) => {
+export const apiAcceptDraftTerms = async ({ draftId, ...acceptance }) => {
+  const response = await api.post(
+    `${DRAFT_BOOKING_BASE_URL}/${draftId}/terms-acceptance`,
+    acceptance,
+  );
+  return response.data;
+};
+
+export const apiUploadDraftDocument = async ({ draftId, file, documentType }) => {
   const body = new FormData();
   body.append("document", file);
+  body.append("documentType", documentType);
 
   const response = await api.post(
     `${DRAFT_BOOKING_BASE_URL}/${draftId}/documents`,

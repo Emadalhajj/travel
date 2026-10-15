@@ -7,6 +7,8 @@ import { USER_ROLES } from "../../constants/auth/roles.js";
 import AppError from "../../utils/AppError.js";
 import { hashPassword } from "../../utils/passwordUtils.js";
 import { sendEmail } from "../notifications/email-service.js";
+import { createAccessToken } from "./auth-token-service.js";
+import { revokeAllRefreshSessions } from "./refresh-session-service.js";
 
 export const normalizeEmail = (email) =>
   String(email || "")
@@ -18,11 +20,19 @@ const emailLookup = (email) => ({
   email: { $regex: `^${escapeRegex(normalizeEmail(email))}$`, $options: "i" },
 });
 
-const sanitizeUser = (user) => {
+export const sanitizeUser = (user) => {
   const value =
     typeof user?.toObject === "function" ? user.toObject() : { ...user };
   delete value.password;
+  delete value.resetPasswordToken;
+  delete value.resetPasswordExpires;
+  delete value.googleId;
+  delete value.passwordChangedAt;
   return value;
+};
+
+const markPasswordChanged = (user) => {
+  user.passwordChangedAt = new Date();
 };
 
 export const createAuthServiceLayer = ({
@@ -32,14 +42,10 @@ export const createAuthServiceLayer = ({
   tokenSigner = jwt.sign,
   tokenVerifier = jwt.verify,
   emailSender = sendEmail,
+  revokeRefreshSessions = revokeAllRefreshSessions,
   environment = process.env,
 } = {}) => {
-  const createAuthToken = (user) =>
-    tokenSigner(
-      { userId: user._id, email: user.email, role: user.role },
-      process.env.JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRES_IN || "7d" },
-    );
+  const createAuthToken = (user) => createAccessToken(user, { signer: tokenSigner });
 
   const createGoogleHandoffToken = (user) =>
     tokenSigner(
@@ -67,7 +73,10 @@ export const createAuthServiceLayer = ({
     }
     if (decoded?.purpose !== "google_auth_handoff")
       throw new AppError("GOOGLE_AUTH_SESSION_INVALID", 401, "googleAuth");
-    const user = await UserModel.findById(decoded.userId);
+    const userQuery = UserModel.findById(decoded.userId);
+    const user = typeof userQuery?.select === "function"
+      ? await userQuery.select("+passwordChangedAt")
+      : await userQuery;
     if (!user || !user.isActive)
       throw new AppError("ACCOUNT_NOT_AVAILABLE", 401, "googleAuth");
     return { user: sanitizeUser(user), token: createAuthToken(user) };
@@ -94,7 +103,7 @@ export const createAuthServiceLayer = ({
     const query = UserModel.findOne(emailLookup(email));
     const user =
       typeof query?.select === "function"
-        ? await query.select("+password")
+        ? await query.select("+password +passwordChangedAt")
         : await query;
     if (!user) throw new AppError("INVALID_CREDENTIALS", 401);
     if (!user.isActive)
@@ -147,7 +156,9 @@ export const createAuthServiceLayer = ({
       );
     }
     user.password = await passwordHasher(newPassword);
+    markPasswordChanged(user);
     await user.save();
+    await revokeRefreshSessions({ userId: user._id, reason: "PASSWORD_CHANGED" });
   };
 
   const requestPasswordReset = async ({ email }) => {
@@ -193,18 +204,23 @@ export const createAuthServiceLayer = ({
       .createHash("sha256")
       .update(String(token || ""))
       .digest("hex");
-    const user = await UserModel.findOne({
+    const resetQuery = UserModel.findOne({
       resetPasswordToken: hashedToken,
       resetPasswordExpires: { $gt: new Date() },
       isActive: true,
     });
+    const user = typeof resetQuery?.select === "function"
+      ? await resetQuery.select("+resetPasswordToken +resetPasswordExpires")
+      : await resetQuery;
     if (!user) {
       throw new AppError("PASSWORD_RESET_TOKEN_INVALID", 400, "token");
     }
     user.password = await passwordHasher(password);
+    markPasswordChanged(user);
     user.resetPasswordToken = undefined;
     user.resetPasswordExpires = undefined;
     await user.save();
+    await revokeRefreshSessions({ userId: user._id, reason: "PASSWORD_RESET" });
   };
 
   return {

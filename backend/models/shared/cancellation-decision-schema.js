@@ -1,0 +1,52 @@
+import mongoose from "mongoose";
+import { SUPPORTED_CURRENCIES } from "../../constants/currencies.js";
+
+const cancellationBreakdownSchema = new mongoose.Schema({
+  sourceType: { type: String, required: true, trim: true, uppercase: true },
+  sourceId: { type: String, required: true, trim: true },
+  serviceType: { type: String, required: true, trim: true, uppercase: true },
+  policyVersion: { type: String, required: true, trim: true },
+  eligible: { type: Boolean, required: true },
+  blockedReason: { type: String, default: "" },
+  grossPaid: { type: Number, min: 0, required: true },
+  refundableBeforeDeductions: { type: Number, min: 0, required: true },
+  penalties: { type: Number, min: 0, required: true },
+  externalFees: { type: Number, min: 0, required: true },
+  supplierCosts: { type: Number, min: 0, required: true },
+  refundableAmount: { type: Number, min: 0, required: true },
+  retainedAmount: { type: Number, min: 0, required: true },
+  currency: { type: String, enum: SUPPORTED_CURRENCIES, required: true },
+}, { _id: false, strict: true });
+
+export const cancellationDecisionSchema = new mongoose.Schema({
+  requestedAt: { type: Date, required: true },
+  origin: { type: String, enum: ["CUSTOMER", "COMPANY", "SUPPLIER"], required: true },
+  reason: { type: String, trim: true, maxlength: 1000, default: "" },
+  noShow: { type: Boolean, default: false },
+  approvedResolution: { type: String, enum: ["", "FULL_REFUND", "FREE_RESCHEDULE", "FREE_REPLACEMENT"], default: "" },
+  eligible: { type: Boolean, required: true },
+  blockedReason: { type: String, default: "" },
+  grossPaid: { type: Number, min: 0, required: true },
+  refundableBeforeDeductions: { type: Number, min: 0, required: true },
+  penalties: { type: Number, min: 0, required: true },
+  externalFees: { type: Number, min: 0, required: true },
+  supplierCosts: { type: Number, min: 0, required: true },
+  alreadyRefunded: { type: Number, min: 0, required: true },
+  refundableAmount: { type: Number, min: 0, required: true },
+  refundNow: { type: Number, min: 0, required: true },
+  retainedAmount: { type: Number, min: 0, required: true },
+  currency: { type: String, enum: SUPPORTED_CURRENCIES, required: true },
+  breakdown: { type: [cancellationBreakdownSchema], default: [] },
+  policyVersions: { type: [String], default: [] },
+  calculatedAt: { type: Date, required: true },
+  requiredRefundAmount: { type: Number, min: 0, default: 0 },
+  confirmedRefundAmount: { type: Number, min: 0, default: 0 },
+  settlementStatus: {
+    type: String,
+    enum: ["NOT_STARTED", "BLOCKED", "REFUND_PENDING", "REFUND_FAILED", "SETTLED", "RESOLUTION_PRESERVED"],
+    default: "NOT_STARTED",
+  },
+  refundOperationReference: { type: String, trim: true, maxlength: 300, default: "" },
+  settledAt: { type: Date, default: null },
+  cancelledAt: { type: Date, default: null },
+}, { _id: false, strict: true });

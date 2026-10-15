@@ -1,12 +1,14 @@
-import React, { lazy, Suspense } from "react";
+import React, { lazy, Suspense, useEffect } from "react";
 import "./App.css";
 import { Navigate, Outlet, Route, Routes, useParams } from "react-router-dom";
 import { ToastContainer } from "react-toastify";
+import { useDispatch, useSelector } from "react-redux";
 
 import Loader from "../Components/common/Loader";
 import Header from "../Components/layout/Header";
 import ProtectedRoute from "../Components/auth/ProtectedRoute";
 import { ADMIN_ROLES } from "../constants/auth/roles";
+import { fetchCurrentUser } from "../redux/auth/authSlice";
 
 const Home = lazy(() => import("../Pages/client/Home"));
 const DashboardOverview = lazy(
@@ -37,6 +39,7 @@ const PasswordRecoveryPage = lazy(
 );
 const MyBookings = lazy(() => import("../Pages/client/MyBookings"));
 const Profile = lazy(() => import("../Pages/client/Profile"));
+const NotificationsPage = lazy(() => import("../Pages/client/NotificationsPage"));
 const AdminUsersPage = lazy(
   () => import("../Pages/admin/Users/AdminUsersPage"),
 );
@@ -160,6 +163,15 @@ const PublicServicesPage = lazy(
 const PublicServiceCatalogPage = lazy(
   () => import("../Pages/public/ourServices/PublicServiceCatalogPage"),
 );
+const AdminNotificationsPage = lazy(
+  () => import("../Pages/admin/notifications/AdminNotificationsPage"),
+);
+const AdminOfficialLettersPage = lazy(
+  () => import("../Pages/admin/officialLetters/AdminOfficialLettersPage"),
+);
+const OfficialLetterEditorPage = lazy(
+  () => import("../Pages/admin/officialLetters/OfficialLetterEditorPage"),
+);
 const NotFoundPage = lazy(() => import("../Pages/NotFoundPage"));
 
 function LegacyBookingWizardRedirect(): JSX.Element {
@@ -183,6 +195,15 @@ function LegacyAdminHotelRoomsRedirect(): JSX.Element {
 }
 
 function App() {
+  const dispatch = useDispatch();
+  const bootstrapStatus = useSelector((state: any) => state.auth.bootstrapStatus);
+
+  useEffect(() => {
+    if (bootstrapStatus === "idle") {
+      dispatch(fetchCurrentUser() as any);
+    }
+  }, [bootstrapStatus, dispatch]);
+
   return (
     <Suspense fallback={<Loader />}>
       <ToastContainer
@@ -228,7 +249,7 @@ function App() {
         />
         <Route
           path="/services/transports"
-          element={<PublicServiceCatalogPage serviceType="transports" />}
+          element={<Navigate to="/services" replace />}
         />
         <Route
           path="/services/visas"
@@ -252,6 +273,7 @@ function App() {
           element={<PublicBookingSuccessPage />}
         />
         <Route path="/my-bookings" element={<MyBookings />} />
+        <Route path="/notifications" element={<NotificationsPage />} />
         <Route
           path="/booking/:bookingId"
           element={<PublicBookingDetailsPage />}
@@ -409,6 +431,10 @@ function App() {
             element={<AdminBookingOperationsDetailsPage />}
           />
           <Route path="reports" element={<AdminReportsPage />} />
+          <Route path="notifications" element={<AdminNotificationsPage />} />
+          <Route path="official-letters" element={<AdminOfficialLettersPage />} />
+          <Route path="official-letters/new" element={<OfficialLetterEditorPage />} />
+          <Route path="official-letters/:id" element={<OfficialLetterEditorPage />} />
           <Route
             path="settings/document-branding"
             element={<AdminDocumentBrandingPage />}

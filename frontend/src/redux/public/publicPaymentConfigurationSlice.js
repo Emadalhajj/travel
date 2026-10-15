@@ -37,8 +37,6 @@ export const fetchPublicPaymentConfigurations =
 const initialState = {
   items: [],
 
-  selectedMethodCode: "",
-
   loading: false,
 
   error: null,
@@ -52,26 +50,6 @@ const publicPaymentConfigurationSlice =
     initialState,
 
     reducers: {
-      setSelectedPublicPaymentMethod:
-        (
-          state,
-          action,
-        ) => {
-          state.selectedMethodCode =
-            action.payload ||
-            "";
-        },
-
-      clearPublicPaymentConfigurations:
-        (state) => {
-          state.items = [];
-
-          state.selectedMethodCode =
-            "";
-
-          state.error =
-            null;
-        },
     },
 
     extraReducers:
@@ -100,17 +78,6 @@ const publicPaymentConfigurationSlice =
                 action.payload?.data ||
                 [];
 
-              const stillAvailable =
-                state.items.some(
-                  (item) =>
-                    item.paymentMethodCode ===
-                    state.selectedMethodCode,
-                );
-
-              if (!stillAvailable) {
-                state.selectedMethodCode =
-                  "";
-              }
             },
           )
           .addCase(
@@ -131,22 +98,10 @@ const publicPaymentConfigurationSlice =
       },
   });
 
-export const {
-  setSelectedPublicPaymentMethod,
-  clearPublicPaymentConfigurations,
-} =
-  publicPaymentConfigurationSlice.actions;
-
 export const selectPublicPaymentConfigurations =
   (state) =>
     state.publicPaymentConfigurations
       ?.items || [];
-
-export const selectSelectedPublicPaymentMethodCode =
-  (state) =>
-    state.publicPaymentConfigurations
-      ?.selectedMethodCode ||
-    "";
 
 export const selectPublicPaymentConfigurationsLoading =
   (state) =>

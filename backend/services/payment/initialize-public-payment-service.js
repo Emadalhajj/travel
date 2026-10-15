@@ -23,6 +23,7 @@ import AppError from "../../utils/AppError.js";
 
 import DraftBooking from "../../models/draft-bookings/draft-booking-model.js";
 import PaymentConfiguration from "../../models/payments/payment-configuration-model.js";
+import PaymentMethod from "../../models/payments/payment-method-model.js";
 
 import { createProviderCheckoutService } from "./payment-checkout-service.js";
 import {
@@ -36,17 +37,53 @@ import {
   buildAuthoritativeDraftQuote,
   pricingQuoteChanged,
 } from "../pricing/draft-pricing-service.js";
-import { resolveCouponForDraft } from "../pricing/coupon-service.js";
+import {
+  claimDraftCoupon,
+  releaseDraftCouponClaim,
+  resolveCouponForDraft,
+} from "../pricing/coupon-service.js";
 import { revalidateDraftExternalFlight } from "../trips/external-flight-revalidation-service.js";
 import { buildExternalFlightPassengers } from "../trips/providers/external-flight-passenger-mapper.js";
 import { assertDraftAccommodationAvailable } from "../availability/accommodation-availability-service.js";
 import { ensureDraftInventoryHoldService } from "../draft-bookings/draft-inventory-hold-service.js";
 import { releaseInventoryHoldService } from "../booking/inventory-hold-service.js";
-
+import { isPublicBankAccountOperational } from "./payment-operational-policy.js";
 import { PAYMENT_CONFIGURATION_TYPES } from "../../constants/payments/payment-configuration-types.js";
 import { PAYMENT_TRANSACTION_STATUSES } from "../../constants/payments/payment-transaction-statuses.js";
 import { PAYMENT_TRANSACTION_EVENT_SOURCES } from "../../constants/payments/payment-transaction-events.js";
 import { PAYMENT_SECTION_CODES } from "../../constants/payments/payment-section-codes.js";
+import { assertPaymentMethodAllowedForSection } from "./payment-section-policy.js";
+import {
+  applyDraftPolicySnapshots,
+  assertCurrentTermsAcceptance,
+} from "../policies/cancellation-policy-service.js";
+import { V1_SELLING_CURRENCIES } from "../../constants/currencies.js";
+
+export const assertV1SellingCurrency = (currency) => {
+  const normalized = String(currency || "").trim().toUpperCase();
+  if (!V1_SELLING_CURRENCIES.includes(normalized)) {
+    throw new AppError("SELLING_CURRENCY_NOT_AVAILABLE", 409, "pricing.currency", { currency: normalized });
+  }
+  return normalized;
+};
+
+export const assertPaymentMethodOperational = async (
+  paymentMethodCode,
+  paymentMethodModel = PaymentMethod,
+) => {
+  const operationalMethod = await paymentMethodModel.exists({
+    code: paymentMethodCode,
+    isActive: true,
+    isDeleted: { $ne: true },
+  });
+  if (!operationalMethod) {
+    throw new AppError(
+      "PAYMENT_METHOD_NOT_AVAILABLE_FOR_BOOKING",
+      404,
+      "paymentMethodCode",
+    );
+  }
+};
 
 export const resolveDraftPaymentSectionCode = (draft = {}) => {
   if (
@@ -151,7 +188,7 @@ const getActivePaymentConfiguration = async ({
     .populate({
       path: "bankAccountIds",
       select:
-        "bankNameAr bankNameEn accountNameAr accountNameEn beneficiaryName iban accountNumber swiftCode currency isActive isDeleted",
+        "bankNameAr bankNameEn accountNameAr accountNameEn beneficiaryName iban accountNumber swiftCode currency isActive isPublic isDeleted",
     });
 
   if (!configuration) {
@@ -161,6 +198,8 @@ const getActivePaymentConfiguration = async ({
       "configurationId",
     );
   }
+
+  await assertPaymentMethodOperational(configuration.paymentMethodCode);
 
   return configuration;
 };
@@ -204,10 +243,7 @@ const resolveSelectedBankAccount = ({
   selectedBankAccountId,
 }) => {
   const activeAccounts = (configuration.bankAccountIds || []).filter(
-    (account) =>
-      account &&
-      account.isActive !== false &&
-      account.isDeleted !== true,
+    isPublicBankAccountOperational,
   );
 
   if (activeAccounts.length === 0) {
@@ -285,6 +321,11 @@ const initializeNonProviderPaymentResources = async ({
   let hold = null;
 
   try {
+    await claimDraftCoupon({
+      draft,
+      userId: transaction.user || draft.user || userId,
+      paymentTransactionId: transaction._id,
+    });
     hold = await ensureDraftInventoryHoldService({
       draft,
       idempotencyKey: `payment:${transaction._id}`,
@@ -318,6 +359,11 @@ const initializeNonProviderPaymentResources = async ({
         console.error("Payment inventory hold release failed:", releaseError?.message || String(releaseError));
       }
     }
+
+    await releaseDraftCouponClaim({
+      couponId: draft.pricing?.coupon?.couponId,
+      paymentTransactionId: transaction._id,
+    });
 
     throw error;
   }
@@ -430,6 +476,9 @@ export const initializePublicPaymentService = async ({
   req,
 }) => {
   const draft = await getDraftBooking({ draftId, userId });
+  applyDraftPolicySnapshots(draft);
+  await draft.save();
+  assertCurrentTermsAcceptance(draft);
   const expectedSectionCode = resolveDraftPaymentSectionCode(draft);
 
   if (sectionCode !== expectedSectionCode) {
@@ -439,6 +488,8 @@ export const initializePublicPaymentService = async ({
       "sectionCode",
     );
   }
+
+  assertPaymentMethodAllowedForSection({ sectionCode, paymentMethodCode });
 
   const refreshedExternal = await revalidateDraftExternalFlight({ trip: draft.trip });
   if (refreshedExternal) {
@@ -474,6 +525,7 @@ export const initializePublicPaymentService = async ({
     }
   }
   const authoritativeQuote = await buildAuthoritativeDraftQuote({ draft, coupon });
+  assertV1SellingCurrency(authoritativeQuote.currency);
   const priceChanged = pricingQuoteChanged(previousPricing, authoritativeQuote);
   draft.pricing = authoritativeQuote;
   await draft.save();
@@ -508,6 +560,13 @@ export const initializePublicPaymentService = async ({
     sectionCode,
     paymentMethodCode,
     currency,
+  });
+
+  assertPaymentMethodAllowedForSection({
+    sectionCode: configuration.sectionCode,
+    paymentMethodCode: configuration.paymentMethodCode,
+    configurationType: configuration.configurationType,
+    requireConfigurationType: true,
   });
 
   validateAmountRules({

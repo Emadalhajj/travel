@@ -1,9 +1,9 @@
 import api from "../api";
 
 export const apiGetExtraServices = (params) =>
-  api.get("/extra-services", { params });
+  api.get("/extra-services/admin", { params });
 
-export const apiGetOneExtraService = (id) => api.get(`/extra-services/${id}`);
+export const apiGetOneExtraService = (id) => api.get(`/extra-services/admin/${id}`);
 
 export const apiCreateExtraService = (data) =>
   api.post("/extra-services", data);

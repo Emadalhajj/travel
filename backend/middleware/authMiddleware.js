@@ -4,6 +4,12 @@ import User from "../models/user-model.js";
 import { createSecurityEvent } from "../services/audit/security-event-service.js";
 import { SECURITY_EVENT_TYPES } from "../constants/audit/security-event-types.js";
 
+export const isTokenIssuedBeforePasswordChange = ({ issuedAt, passwordChangedAt }) => {
+  if (!passwordChangedAt) return false;
+  const changedAtSeconds = Math.floor(new Date(passwordChangedAt).getTime() / 1000);
+  return changedAtSeconds > 0 && (!issuedAt || issuedAt <= changedAtSeconds);
+};
+
 /*
 =====================================================
 Protect Middleware
@@ -41,7 +47,7 @@ export const protect = async (req, res, next) => {
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-    const user = await User.findById(decoded.userId).select("-password");
+    const user = await User.findById(decoded.userId).select("+passwordChangedAt");
 
     if (!user) {
       await createSecurityEvent({
@@ -70,6 +76,19 @@ export const protect = async (req, res, next) => {
       return res.status(403).json({
         message: "Account is inactive",
       });
+    }
+
+    if (isTokenIssuedBeforePasswordChange({
+      issuedAt: decoded.iat,
+      passwordChangedAt: user.passwordChangedAt,
+    })) {
+      await createSecurityEvent({
+        req,
+        type: SECURITY_EVENT_TYPES.INVALID_TOKEN,
+        message: "Token issued before the latest password change",
+        metadata: { userId: user._id },
+      });
+      return res.status(401).json({ message: "Token invalid or expired" });
     }
 
     req.user = user;

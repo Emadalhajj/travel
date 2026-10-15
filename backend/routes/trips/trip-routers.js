@@ -8,8 +8,10 @@ import {
 } from '../../services/validators/trips/trip-validation.js'
 
 import {
-    getAllTrips ,
-    getTripById ,
+    getAllTrips,
+    getTripById,
+    getPublicTrips,
+    getPublicTripById,
     createTrip ,
     updateTrip ,
     deleteTrip ,
@@ -30,13 +32,17 @@ const uploadAndParse = [
   }),
 ];
 const tripRoutes = express.Router()
+export const adminTripRoutes = express.Router()
 // public reoutes
 
-tripRoutes.get("/" , getAllTrips)
-tripRoutes.get("/:id" , getTripById)
+tripRoutes.get("/", getPublicTrips)
+tripRoutes.get("/:id", getPublicTripById)
+
+adminTripRoutes.get("/", protect, authorize("admin", "superAdmin"), getAllTrips)
+adminTripRoutes.get("/:id", protect, authorize("admin", "superAdmin"), getTripById)
 
 //proteced routes
-tripRoutes.post(
+adminTripRoutes.post(
     "/",
     protect,
     authorize("admin", "superAdmin") ,
@@ -45,7 +51,7 @@ tripRoutes.post(
     createTrip
 )
 
-tripRoutes.patch(
+adminTripRoutes.patch(
     "/:id",
     protect,
      authorize("admin", "superAdmin") ,
@@ -54,21 +60,21 @@ tripRoutes.patch(
     updateTrip
 )
 
-tripRoutes.delete(
+adminTripRoutes.delete(
     "/:id",
     protect,
     authorize("admin", "superAdmin"),
     deleteTrip
 )
 
-tripRoutes.patch(
+adminTripRoutes.patch(
     "/:id/restore",
     protect,
     authorize("admin", "superAdmin"),
     restoreTrip
 )
 
-tripRoutes.patch(
+adminTripRoutes.patch(
     "/toggle/:id" ,
     protect ,
     authorize("admin", "superAdmin"),

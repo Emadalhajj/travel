@@ -24,7 +24,11 @@ import PaymentProvider from "../../models/payments/payment-provider-model.js";
 
 import { buildBookingPricingFromDraft } from "../draft-bookings/draft-booking-service.js";
 import { buildAuthoritativeDraftQuote, pricingQuoteChanged } from "../pricing/draft-pricing-service.js";
-import { resolveCouponForDraft } from "../pricing/coupon-service.js";
+import {
+  claimDraftCoupon,
+  releaseDraftCouponClaim,
+  resolveCouponForDraft,
+} from "../pricing/coupon-service.js";
 import { ensureDraftInventoryHoldService } from "../draft-bookings/draft-inventory-hold-service.js";
 import {
   releaseInventoryHoldService,
@@ -41,6 +45,7 @@ import {
   findPaymentTransactionService,
   initializeExternalFulfillmentService,
   markPaymentTransactionFailedService,
+  markProviderHandoffStartedService,
   updatePaymentTransactionStatusService,
 } from "./paymentTransaction-service.js";
 
@@ -325,6 +330,22 @@ export const createPaymentCheckoutSessionService = async ({
     eventSource: PAYMENT_TRANSACTION_EVENT_SOURCES.PUBLIC_API,
   });
 
+  try {
+    await claimDraftCoupon({
+      draft,
+      userId: transaction.user || draft.user || actorId,
+      paymentTransactionId: transaction._id,
+    });
+  } catch (claimError) {
+    await markPaymentTransactionFailedService({
+      transactionId: transaction._id,
+      reason: claimError?.message || "Coupon claim failed",
+      source: PAYMENT_TRANSACTION_EVENT_SOURCES.SYSTEM,
+      updatedBy: actorId,
+    });
+    throw claimError;
+  }
+
   const existingCheckout = await getExistingCheckoutResult(transaction);
   if (draft?.trip?.external?.provider && draft.trip.external.offerId) {
     await initializeExternalFulfillmentService({
@@ -348,6 +369,7 @@ export const createPaymentCheckoutSessionService = async ({
     `transactionId=${encodeURIComponent(transaction._id)}`;
 
   let hold = null;
+  let providerRequestStarted = false;
 
   try {
     hold = await ensureDraftInventoryHoldService({
@@ -381,6 +403,8 @@ export const createPaymentCheckoutSessionService = async ({
       });
     }
 
+    providerRequestStarted = true;
+    await markProviderHandoffStartedService({ transactionId: transaction._id });
     const checkout = await createProviderCheckout({
       providerCode: provider.code,
       amount,
@@ -455,16 +479,18 @@ export const createPaymentCheckoutSessionService = async ({
     });
   } catch (checkoutError) {
     let failedTransaction = null;
-    try {
-      failedTransaction = await markPaymentTransactionFailedService({
+    if (!providerRequestStarted) {
+      try {
+        failedTransaction = await markPaymentTransactionFailedService({
         transactionId: transaction._id,
         reason:
           checkoutError?.message || "Provider checkout creation failed",
         source: PAYMENT_TRANSACTION_EVENT_SOURCES.PROVIDER,
         updatedBy: actorId,
-      });
-    } catch (transactionError) {
-      console.error("Payment transaction failure update failed:", transactionError?.message || String(transactionError));
+        });
+      } catch (transactionError) {
+        console.error("Payment transaction failure update failed:", transactionError?.message || String(transactionError));
+      }
     }
 
     if (failedTransaction) {
@@ -475,11 +501,17 @@ export const createPaymentCheckoutSessionService = async ({
       });
     }
 
-    await releaseCheckoutHoldBestEffort({
-      hold,
-      reason: "Provider checkout creation failed",
-      req,
-    });
+    if (!providerRequestStarted) {
+      await releaseCheckoutHoldBestEffort({
+        hold,
+        reason: "Provider checkout creation failed",
+        req,
+      });
+      await releaseDraftCouponClaim({
+        couponId: draft.pricing?.coupon?.couponId,
+        paymentTransactionId: transaction._id,
+      });
+    }
 
     throw checkoutError;
   }

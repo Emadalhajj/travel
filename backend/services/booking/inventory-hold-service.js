@@ -223,6 +223,63 @@ export const createInventoryHoldServiceLayer = ({
     }
   };
 
+  const releaseCommittedHold = async ({
+    draftBooking,
+    reason = "booking_cancelled",
+    req = null,
+  }) => {
+    if (!draftBooking) {
+      throw new AppError("INVENTORY_HOLD_OWNERSHIP_REQUIRED", 400, "draftBooking");
+    }
+
+    let hold = await HoldModel.findOneAndUpdate(
+      {
+        draftBooking,
+        status: {
+          $in: [
+            INVENTORY_HOLD_STATUSES.COMMITTED,
+            INVENTORY_HOLD_STATUSES.RELEASE_FAILED,
+          ],
+        },
+        isActive: false,
+      },
+      {
+        $set: {
+          status: INVENTORY_HOLD_STATUSES.RELEASING,
+          releaseReason: String(reason || "booking_cancelled").trim(),
+        },
+      },
+      { new: true },
+    );
+
+    if (!hold) {
+      hold = await HoldModel.findOne({ draftBooking });
+      if (!hold) return null;
+      if (hold.status === INVENTORY_HOLD_STATUSES.RELEASED) return hold;
+      if (hold.status === INVENTORY_HOLD_STATUSES.RELEASING) {
+        throw new AppError("INVENTORY_HOLD_PROCESSING", 409, "status");
+      }
+      throw new AppError("INVENTORY_HOLD_NOT_COMMITTED", 409, "status");
+    }
+
+    try {
+      return await releaseResources({ hold: asPlain(hold), req });
+    } catch (error) {
+      await HoldModel.updateOne(
+        { _id: hold._id, status: INVENTORY_HOLD_STATUSES.RELEASING },
+        {
+          $set: {
+            status: INVENTORY_HOLD_STATUSES.RELEASE_FAILED,
+            isActive: false,
+            failureReason:
+              error?.message || "Committed inventory release failed",
+          },
+        },
+      );
+      throw error;
+    }
+  };
+
   const createHold = async ({
     idempotencyKey,
     draftBooking = null,
@@ -447,6 +504,20 @@ export const createInventoryHoldServiceLayer = ({
   const findHoldByPaymentTransaction = async ({ paymentTransaction }) =>
     HoldModel.findOne({ paymentTransaction }).sort({ createdAt: -1 });
 
+  const findReleasableHoldsByDraft = async ({ draftBooking }) => {
+    if (!draftBooking) return [];
+    return HoldModel.find({
+      draftBooking,
+      isActive: true,
+      status: {
+        $in: [
+          INVENTORY_HOLD_STATUSES.HELD,
+          INVENTORY_HOLD_STATUSES.RELEASE_FAILED,
+        ],
+      },
+    }).sort({ createdAt: 1, _id: 1 });
+  };
+
   const findHoldsForRecovery = async ({ recoveryNow = now(), limit = 100 } = {}) =>
     HoldModel.find({
       isActive: true,
@@ -488,10 +559,12 @@ export const createInventoryHoldServiceLayer = ({
     createInventoryHoldService: createHold,
     commitInventoryHoldService: commitHold,
     releaseInventoryHoldService: releaseHold,
+    releaseCommittedInventoryHoldService: releaseCommittedHold,
     expireInventoryHoldsService: expireHolds,
     getInventoryHoldForCommitService: getHoldForCommit,
     findActiveInventoryHoldService: findActiveHold,
     findInventoryHoldByPaymentTransactionService: findHoldByPaymentTransaction,
+    findReleasableInventoryHoldsByDraftService: findReleasableHoldsByDraft,
     findInventoryHoldsForRecoveryService: findHoldsForRecovery,
     updateInventoryHoldExpiryService: updateHoldExpiry,
   };
@@ -502,9 +575,13 @@ const inventoryHoldServices = createInventoryHoldServiceLayer();
 export const createInventoryHoldService = inventoryHoldServices.createInventoryHoldService;
 export const commitInventoryHoldService = inventoryHoldServices.commitInventoryHoldService;
 export const releaseInventoryHoldService = inventoryHoldServices.releaseInventoryHoldService;
+export const releaseCommittedInventoryHoldService =
+  inventoryHoldServices.releaseCommittedInventoryHoldService;
 export const expireInventoryHoldsService = inventoryHoldServices.expireInventoryHoldsService;
 export const getInventoryHoldForCommitService = inventoryHoldServices.getInventoryHoldForCommitService;
 export const findActiveInventoryHoldService = inventoryHoldServices.findActiveInventoryHoldService;
 export const findInventoryHoldByPaymentTransactionService = inventoryHoldServices.findInventoryHoldByPaymentTransactionService;
+export const findReleasableInventoryHoldsByDraftService =
+  inventoryHoldServices.findReleasableInventoryHoldsByDraftService;
 export const findInventoryHoldsForRecoveryService = inventoryHoldServices.findInventoryHoldsForRecoveryService;
 export const updateInventoryHoldExpiryService = inventoryHoldServices.updateInventoryHoldExpiryService;

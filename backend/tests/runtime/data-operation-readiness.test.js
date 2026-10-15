@@ -30,10 +30,11 @@ test("payment method seed compares existing data and never overwrites it", async
   assert.equal(existing.nameEn, "Custom production label");
 });
 
-test("fresh database initialization uses timestamps and exposes the 132-index preflight", () => {
+test("fresh database initialization uses timestamps and a schema-derived index manifest", () => {
   const transport = fs.readFileSync(new URL("../../models/transportition/transport-model.js", import.meta.url), "utf8");
   const preflight = fs.readFileSync(new URL("../../scripts/operations/index-preflight.js", import.meta.url), "utf8");
   assert.match(transport, /\{ timestamps: true \}/);
   assert.doesNotMatch(transport, /timeseries:\s*true/);
-  assert.match(preflight, /expectedCount !== 132/);
+  assert.match(preflight, /buildExpectedIndexManifest\(models\)/);
+  assert.doesNotMatch(preflight, /expectedCount\s*!==\s*\d+/);
 });

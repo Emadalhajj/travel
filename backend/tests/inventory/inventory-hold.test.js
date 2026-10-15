@@ -164,6 +164,11 @@ const inventoryResource = (quantity = 2, itemId = "000000000000000000000001") =>
   defaultTotal: 10,
 });
 
+const vehicleRentalResource = (quantity = 2, itemId = "000000000000000000000007") => ({
+  ...inventoryResource(quantity, itemId),
+  inventoryType: INVENTORY_TYPES.VEHICLE_RENTAL,
+});
+
 const singleInventoryResource = (
   quantity = 2,
   itemId = "000000000000000000000009",
@@ -361,6 +366,75 @@ test("commit is idempotent and keeps the reserved capacity", async () => {
   assert.equal(first.status, INVENTORY_HOLD_STATUSES.COMMITTED);
   assert.equal(second.status, INVENTORY_HOLD_STATUSES.COMMITTED);
   assert.equal(fixture.counts().dailyReserved, 2);
+});
+
+test("committed booking inventory releases PERIOD and SINGLE resources once", async () => {
+  const fixture = setup();
+  const hold = await fixture.createInventoryHoldService({
+    idempotencyKey: "booking-cancel-release",
+    draftBooking: "draft-1",
+    inventoryReservations: [inventoryResource(2), singleInventoryResource(3)],
+  });
+  await fixture.commitInventoryHoldService({ holdId: hold._id });
+
+  const first = await fixture.releaseCommittedInventoryHoldService({
+    draftBooking: "draft-1",
+  });
+  const retry = await fixture.releaseCommittedInventoryHoldService({
+    draftBooking: "draft-1",
+  });
+
+  assert.equal(first.status, INVENTORY_HOLD_STATUSES.RELEASED);
+  assert.equal(retry.status, INVENTORY_HOLD_STATUSES.RELEASED);
+  assert.deepEqual(fixture.inventoryCounts(), { dailyReserved: 0, singleReserved: 0 });
+  assert.deepEqual(
+    fixture.operations().filter((operation) => operation.startsWith("release:")),
+    ["release:SINGLE", "release:PERIOD"],
+  );
+});
+
+test("committed release enforces Draft ownership and leaves unrelated holds untouched", async () => {
+  const fixture = setup();
+  const owned = await fixture.createInventoryHoldService({
+    idempotencyKey: "owned",
+    draftBooking: "draft-owned",
+    inventoryReservations: [inventoryResource(2)],
+  });
+  const unrelated = await fixture.createInventoryHoldService({
+    idempotencyKey: "unrelated",
+    draftBooking: "draft-unrelated",
+    inventoryReservations: [inventoryResource(1, "000000000000000000000002")],
+  });
+  await fixture.commitInventoryHoldService({ holdId: owned._id });
+  await fixture.commitInventoryHoldService({ holdId: unrelated._id });
+
+  await fixture.releaseCommittedInventoryHoldService({ draftBooking: "draft-owned" });
+
+  assert.equal(fixture.store.get(owned._id).status, INVENTORY_HOLD_STATUSES.RELEASED);
+  assert.equal(fixture.store.get(unrelated._id).status, INVENTORY_HOLD_STATUSES.COMMITTED);
+  assert.equal(fixture.inventoryCounts().dailyReserved, 1);
+});
+
+test("committed VehicleRental Hold releases the same commercial inventory once", async () => {
+  const fixture = setup();
+  const hold = await fixture.createInventoryHoldService({
+    idempotencyKey: "vehicle-rental-booking",
+    draftBooking: "vehicle-rental-draft",
+    inventoryReservations: [vehicleRentalResource(2)],
+  });
+  await fixture.commitInventoryHoldService({ holdId: hold._id });
+
+  const released = await fixture.releaseCommittedInventoryHoldService({
+    draftBooking: "vehicle-rental-draft",
+  });
+  const retried = await fixture.releaseCommittedInventoryHoldService({
+    draftBooking: "vehicle-rental-draft",
+  });
+
+  assert.equal(released.inventoryReservations[0].inventoryType, INVENTORY_TYPES.VEHICLE_RENTAL);
+  assert.equal(released.inventoryReservations[0].quantity, 2);
+  assert.equal(retried.status, INVENTORY_HOLD_STATUSES.RELEASED);
+  assert.equal(fixture.inventoryCounts().dailyReserved, 0);
 });
 
 test("expiration releases active holds and marks them expired", async () => {

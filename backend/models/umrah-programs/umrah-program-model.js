@@ -311,6 +311,13 @@ const umrahProgramSchema = new mongoose.Schema(
           min: 0,
         },
 
+        refundAllocationWeight: {
+          type: Number,
+          min: 0,
+          max: 100,
+          default: null,
+        },
+
         quantity: {
           type: Number,
           default: 1,

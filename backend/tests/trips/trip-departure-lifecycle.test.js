@@ -22,6 +22,7 @@ import { normalizeInventoryDate } from "../../services/booking/inventory-service
 
 const futureDate = "2036-10-10T08:00:00.000Z";
 const laterDate = "2036-10-11T08:00:00.000Z";
+const pastDate = "2020-10-10T08:00:00.000Z";
 
 const makeDeparture = (overrides = {}) => ({
   _id: "64b000000000000000000002",
@@ -143,8 +144,8 @@ test("creation cannot bypass the lifecycle by starting as SCHEDULED", async () =
   );
 });
 
-test("DRAFT may transition to CANCELLED", () => {
-  assert.equal(canTransitionTripDepartureStatus("DRAFT", "CANCELLED"), true);
+test("DRAFT cannot bypass safe delete by transitioning to CANCELLED", () => {
+  assert.equal(canTransitionTripDepartureStatus("DRAFT", "CANCELLED"), false);
 });
 
 test("SCHEDULED may transition to COMPLETED or CANCELLED", () => {
@@ -226,8 +227,11 @@ test("cancelled departure cannot be scheduled", async () => {
 test("draft cancellation does not create inventory", async () => {
   const fixture = installFixture();
   try {
-    await invoke(cancelTripDepartureService);
-    assert.equal(fixture.departure.status, "CANCELLED");
+    await rejectsCode(
+      invoke(cancelTripDepartureService),
+      "TRIP_DEPARTURE_TRANSITION_INVALID",
+    );
+    assert.equal(fixture.departure.status, "DRAFT");
     assert.equal(fixture.inventory, null);
   } finally { fixture.restore(); }
 });
@@ -255,8 +259,8 @@ test("consumed scheduled departure cannot be cancelled", async () => {
 
 test("completion disables inventory without releasing consumption", async () => {
   const fixture = installFixture({
-    departure: makeDeparture({ status: "SCHEDULED" }),
-    inventory: { date: futureDate, total: 10, reserved: 3, blocked: 2, available: 5, isActive: true },
+    departure: makeDeparture({ status: "SCHEDULED", departureAt: pastDate }),
+    inventory: { date: pastDate, total: 10, reserved: 3, blocked: 2, available: 5, isActive: true },
   });
   try {
     await invoke(completeTripDepartureService);
@@ -264,6 +268,43 @@ test("completion disables inventory without releasing consumption", async () => 
     assert.equal(fixture.inventory.reserved, 3);
     assert.equal(fixture.inventory.blocked, 2);
   } finally { fixture.restore(); }
+});
+
+test("future scheduled departure cannot be completed", async () => {
+  const fixture = installFixture({
+    departure: makeDeparture({ status: "SCHEDULED" }),
+    inventory: { date: futureDate, total: 10, reserved: 0, blocked: 0, available: 10, isActive: true },
+  });
+  try {
+    await rejectsCode(
+      invoke(completeTripDepartureService),
+      "TRIP_DEPARTURE_COMPLETE_EARLY",
+    );
+    assert.equal(fixture.departure.status, "SCHEDULED");
+    assert.equal(fixture.inventory.isActive, true);
+  } finally { fixture.restore(); }
+});
+
+test("generic update cannot change lifecycle-owned fields", async () => {
+  for (const field of [
+    "tripId",
+    "source",
+    "isActive",
+    "providerId",
+    "externalId",
+    "providerSnapshot",
+  ]) {
+    const fixture = installFixture();
+    try {
+      await rejectsCode(
+        updateTripDepartureService({
+          departureId: fixture.departure._id,
+          data: { [field]: field === "isActive" ? false : "changed" },
+        }),
+        "TRIP_DEPARTURE_FIELD_IMMUTABLE",
+      );
+    } finally { fixture.restore(); }
+  }
 });
 
 test("draft departure cannot be completed", async () => {
@@ -389,10 +430,10 @@ test("scheduled departure can be reactivated with its inventory", async () => {
   } finally { fixture.restore(); }
 });
 
-test("cancelled or completed departure cannot be reactivated", async () => {
-  for (const status of ["CANCELLED", "COMPLETED"]) {
+test("only scheduled departures support operational active toggling", async () => {
+  for (const status of ["DRAFT", "CANCELLED", "COMPLETED"]) {
     const fixture = installFixture({ departure: makeDeparture({ status, isActive: false }) });
-    try { await rejectsCode(invoke(toggleTripDepartureActiveService), "TRIP_DEPARTURE_REACTIVATE_FORBIDDEN"); }
+    try { await rejectsCode(invoke(toggleTripDepartureActiveService), "TRIP_DEPARTURE_TOGGLE_FORBIDDEN"); }
     finally { fixture.restore(); }
   }
 });

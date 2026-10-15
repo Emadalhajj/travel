@@ -1,5 +1,6 @@
 import express from "express";
 import { protect, authorize } from "../../middleware/authMiddleware.js";
+import { USER_ROLES } from "../../constants/auth/roles.js";
 import { validate } from "../../middleware/validate.js";
 import {
   createVisaTypeSchema,
@@ -8,6 +9,7 @@ import {
 
 import {
   getAllVisaTypes,
+  getAdminVisaTypes,
   createVisaType,
   updateVisaType,
   deleteVisaType,
@@ -15,11 +17,17 @@ import {
 const router = express.Router();
 
 router.get("/visa-types", getAllVisaTypes);
+router.get(
+  "/admin/visa-types",
+  protect,
+  authorize(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
+  getAdminVisaTypes,
+);
 
 router.post(
   "/visa-types",
   protect,
-  authorize("admin"),
+  authorize(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
   validate(createVisaTypeSchema),
   createVisaType,
 );
@@ -27,11 +35,16 @@ router.post(
 router.put(
   "/visa-types/:id",
   protect,
-  authorize("admin"),
+  authorize(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
   validate(updateVisaTypeSchema),
   updateVisaType,
 );
 
-router.delete("/visa-types/:id", protect, authorize("admin"), deleteVisaType);
+router.delete(
+  "/visa-types/:id",
+  protect,
+  authorize(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
+  deleteVisaType,
+);
 
 export default router;

@@ -1,17 +1,3 @@
-const ACCOMMODATION_WORKFLOW = Object.freeze(["REQUEST_RECEIVED", "AVAILABILITY_CHECK", "BOOKING_REQUESTED", "PROVIDER_CONFIRMED", "VOUCHER_READY", "DELIVERED"]);
-
-export const FULFILLMENT_WORKFLOWS = Object.freeze({
-  FLIGHT: ["BOOKING_CREATED", "PAYMENT_RECEIVED", "PROVIDER_CONFIRMED", "TICKET_ISSUED", "DOCUMENTS_READY", "DELIVERED"],
-  TRIP: ["REQUEST_RECEIVED", "BOOKING_REQUESTED", "PROVIDER_CONFIRMED", "DOCUMENTS_READY", "DELIVERED"],
-  ACCOMMODATION: ACCOMMODATION_WORKFLOW,
-  HOTEL: ACCOMMODATION_WORKFLOW,
-  VISA: ["REQUEST_RECEIVED", "DOCUMENTS_REVIEW", "APPLICATION_SUBMITTED", "UNDER_PROCESSING", "VISA_ISSUED", "DELIVERED"],
-  TRANSPORT: ["REQUEST_RECEIVED", "VEHICLE_ASSIGNED", "DRIVER_ASSIGNED", "SERVICE_READY", "DELIVERED"],
-  ZIYARAT: ["REQUEST_RECEIVED", "SCHEDULED", "SERVICE_READY", "DELIVERED"],
-  EXTRA_SERVICE: ["REQUEST_RECEIVED", "IN_PROGRESS", "SERVICE_READY", "DELIVERED"],
-  PACKAGE: ["REQUEST_RECEIVED", "IN_PROGRESS", "SERVICE_READY", "DELIVERED"],
-});
-
 const LABELS = {
   BOOKING_CREATED: ["تم إنشاء الحجز", "Booking created"],
   PAYMENT_RECEIVED: ["تم استلام الدفع", "Payment received"],
@@ -34,8 +20,8 @@ const LABELS = {
   DELIVERED: ["تم التسليم واكتمال الخدمة", "Delivered and completed"],
 };
 
-export const getFulfillmentWorkflow = (serviceType) =>
-  FULFILLMENT_WORKFLOWS[String(serviceType || "PACKAGE").toUpperCase()] || FULFILLMENT_WORKFLOWS.PACKAGE;
-
 export const getFulfillmentStepLabel = (step, isArabic = true) =>
   (LABELS[step] || [step, step])[isArabic ? 0 : 1];
+
+export const isTerminalFulfillmentStatus = (status) =>
+  ["completed", "cancelled", "failed"].includes(String(status || "").toLowerCase());

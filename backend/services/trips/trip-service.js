@@ -500,6 +500,95 @@ export const createTripService = async ({
   return trip;
 };
 
+const PUBLIC_TRIP_FIELDS = [
+  "nameAr",
+  "nameEn",
+  "descriptionAr",
+  "descriptionEn",
+  "images",
+  "type",
+  "scope",
+  "subtype",
+  "source",
+  "fromCity",
+  "toCity",
+  "features",
+  "airline",
+  "flightNumber",
+  "originAirport",
+  "destinationAirport",
+  "departureTerminal",
+  "arrivalTerminal",
+  "cabinClass",
+  "fareClass",
+  "baggage",
+  "aircraft",
+  "transportId",
+  "routeStops",
+  "vesselName",
+  "ports",
+  "cabinTypes",
+  "mealsIncluded",
+  "baggagePolicy",
+  "pricing",
+  "pricingPolicy",
+].join(" ");
+
+export const getPublicTripByIdService = async (tripId) => {
+  const trip = await Trip.findOne({
+    _id: tripId,
+    isActive: true,
+    isDeleted: false,
+  })
+    .select(PUBLIC_TRIP_FIELDS)
+    .populate("transportId", "nameEn nameAr");
+
+  if (!trip) {
+    throw new AppError("TRIP_NOT_FOUND", 404, "tripId", { id: tripId });
+  }
+
+  return trip;
+};
+
+export const getPublicTripsService = async ({ query = {} } = {}) => {
+  const page = Math.max(Number.parseInt(query.page, 10) || 1, 1);
+  const limit = Math.min(Math.max(Number.parseInt(query.limit, 10) || 10, 1), 100);
+  const skip = (page - 1) * limit;
+  const filter = { isActive: true, isDeleted: false };
+
+  if (query.type) filter.type = query.type;
+  if (query.scope) filter.scope = query.scope;
+  if (query.subtype) filter.subtype = query.subtype;
+  if (query.source) filter.source = query.source;
+
+  if (query.search) {
+    const search = String(query.search).trim();
+    if (search) {
+      filter.$or = ["nameAr", "nameEn", "fromCity", "toCity"].map(
+        (field) => ({ [field]: { $regex: search, $options: "i" } }),
+      );
+    }
+  }
+
+  const [trips, total] = await Promise.all([
+    Trip.find(filter)
+      .select(PUBLIC_TRIP_FIELDS)
+      .populate("transportId", "nameEn nameAr")
+      .sort(buildTripSort(query.sort))
+      .skip(skip)
+      .limit(limit),
+    Trip.countDocuments(filter),
+  ]);
+
+  return {
+    trips,
+    total,
+    page,
+    limit,
+    totalPages: Math.ceil(total / limit),
+  };
+};
+
 /*
 =====================================================
 updateTrip

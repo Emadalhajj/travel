@@ -9,6 +9,7 @@ import {
   FULFILLMENT_STATUS_VALUES,
   buildInitialFulfillment,
   getFulfillmentSteps,
+  isFulfillmentServiceTypeSupported,
 } from "../../constants/booking/booking-fulfillment.js";
 import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
 import { AUDIT_ENTITIES } from "../../constants/audit/audit-entities.js";
@@ -16,6 +17,7 @@ import { createAuditLog } from "../audit/audit-log-service.js";
 import { sendNotificationChannels } from "../notifications/notification-channel-service.js";
 import { NOTIFICATION_TYPES } from "../../constants/notifications/notification-constants.js";
 import { createVoucherForBooking } from "../voucher-service.js";
+import { transitionBookingStatusService } from "../booking/booking-lifecycle-service.js";
 
 const TERMINAL_STATUSES = new Set([
   FULFILLMENT_STATUS.COMPLETED,
@@ -62,12 +64,18 @@ const serializeFulfillment = (value = {}) => ({
 });
 
 export const validateFulfillmentTransition = ({ booking, nextStep, status }) => {
+  if ([BOOKING_STATUS.COMPLETED, BOOKING_STATUS.CANCELLED].includes(booking.bookingStatus)) {
+    throw new AppError("FULFILLMENT_BOOKING_TERMINAL", 409, "bookingStatus");
+  }
   if (!FULFILLMENT_STATUS_VALUES.includes(status)) {
     throw new AppError("INVALID_FULFILLMENT_STATUS", 400, "status");
   }
   const current = booking.fulfillment?.currentStep
     ? serializeFulfillment(booking.fulfillment)
     : buildInitialFulfillment(booking);
+  if (!isFulfillmentServiceTypeSupported(current.serviceType)) {
+    throw new AppError("INVALID_FULFILLMENT_SERVICE_TYPE", 400, "serviceType");
+  }
   const steps = getFulfillmentSteps(current.serviceType);
   const currentIndex = steps.indexOf(current.currentStep);
   const nextIndex = steps.indexOf(nextStep);
@@ -114,6 +122,7 @@ export const updateBookingFulfillmentService = async ({
     createBookingLog: (payload) => BookingLog.create(payload),
     createAudit: createAuditLog,
     notify: sendNotificationChannels,
+    transitionBookingStatus: transitionBookingStatusService,
     ...dependencies,
   };
   if (!mongoose.Types.ObjectId.isValid(bookingId)) {
@@ -125,22 +134,41 @@ export const updateBookingFulfillmentService = async ({
   const normalizedStep = String(nextStep || "").trim().toUpperCase();
   const normalizedStatus = String(status || "").trim().toLowerCase();
   const normalizedReason = String(actionRequiredReason || "").trim();
-  if (normalizedStatus === FULFILLMENT_STATUS.ACTION_REQUIRED && !normalizedReason) {
+  if (
+    [FULFILLMENT_STATUS.ACTION_REQUIRED, FULFILLMENT_STATUS.FAILED].includes(normalizedStatus) &&
+    !normalizedReason
+  ) {
     throw new AppError("FULFILLMENT_ACTION_REASON_REQUIRED", 400, "actionRequiredReason");
   }
   const existing = booking.fulfillment?.currentStep
     ? serializeFulfillment(booking.fulfillment)
     : buildInitialFulfillment(booking);
+  const existingSteps = getFulfillmentSteps(existing.serviceType);
+  const requestedStepIndex = existingSteps.indexOf(normalizedStep);
+  const requestedStatus =
+    requestedStepIndex === existingSteps.length - 1 &&
+    !TERMINAL_STATUSES.has(normalizedStatus) &&
+    normalizedStatus !== FULFILLMENT_STATUS.ACTION_REQUIRED
+      ? FULFILLMENT_STATUS.COMPLETED
+      : normalizedStatus;
   const requested = {
     ...existing,
-    status: normalizedStatus,
+    status: requestedStatus,
     currentStep: normalizedStep,
-    actionRequiredReason: normalizedStatus === FULFILLMENT_STATUS.ACTION_REQUIRED
+    actionRequiredReason: [FULFILLMENT_STATUS.ACTION_REQUIRED, FULFILLMENT_STATUS.FAILED].includes(requestedStatus)
       ? normalizedReason
       : "",
   };
   if (isSameFulfillment(existing, requested)) {
     await ensureAccommodationVoucher({ booking, userId, req });
+    if (existing.status === FULFILLMENT_STATUS.COMPLETED) {
+      await deps.transitionBookingStatus({
+        bookingId: booking._id,
+        nextStatus: BOOKING_STATUS.COMPLETED,
+        userId,
+        req,
+      });
+    }
     return existing;
   }
   const { current, steps, nextIndex } = validateFulfillmentTransition({
@@ -163,7 +191,7 @@ export const updateBookingFulfillmentService = async ({
     startedAt: before.startedAt || now,
     completedAt: finalStatus === FULFILLMENT_STATUS.COMPLETED ? now : null,
     lastUpdatedAt: now,
-    actionRequiredReason: finalStatus === FULFILLMENT_STATUS.ACTION_REQUIRED
+    actionRequiredReason: [FULFILLMENT_STATUS.ACTION_REQUIRED, FULFILLMENT_STATUS.FAILED].includes(finalStatus)
       ? normalizedReason
       : "",
     customerAction: finalStatus === FULFILLMENT_STATUS.ACTION_REQUIRED
@@ -180,9 +208,6 @@ export const updateBookingFulfillmentService = async ({
     $set: {
       fulfillment: booking.fulfillment,
       updatedBy: userId || null,
-      ...(finalStatus === FULFILLMENT_STATUS.COMPLETED
-        ? { bookingStatus: BOOKING_STATUS.COMPLETED }
-        : {}),
     },
     $inc: { __v: 1 },
   };
@@ -201,6 +226,14 @@ export const updateBookingFulfillmentService = async ({
 
   const after = serializeFulfillment(updatedBooking.fulfillment);
   await ensureAccommodationVoucher({ booking: updatedBooking, userId, req });
+  if (finalStatus === FULFILLMENT_STATUS.COMPLETED) {
+    await deps.transitionBookingStatus({
+      bookingId: updatedBooking._id,
+      nextStatus: BOOKING_STATUS.COMPLETED,
+      userId,
+      req,
+    });
+  }
   await Promise.all([
     deps.createBookingLog({
       booking: updatedBooking._id,

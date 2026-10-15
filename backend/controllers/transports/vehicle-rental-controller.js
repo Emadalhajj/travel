@@ -4,6 +4,12 @@ import AppError from "../../utils/AppError.js";
 import { buildPagination } from "../../utils/Builders/buildPagination.js";
 import { isArabicRequest } from "../../utils/getRequestLanguage.js";
 import { buildProductSort } from "../../utils/buildProductSort.js";
+import {
+  createVehicleRentalService,
+  updateVehicleRentalService,
+  retireVehicleRentalService,
+  ensureActiveRentalTransport,
+} from "../../services/vehicle-rentals/vehicle-rental-service.js";
 
 export const getAllVehicleRentals = asyncHandler(async (req, res) => {
   const filter = {
@@ -79,9 +85,10 @@ export const getOneVehicleRental = asyncHandler(async (req, res) => {
 export const createVehicleRental = asyncHandler(async (req, res) => {
   const isArabic = isArabicRequest(req);
 
-  const rental = await VehicleRental.create({
-    ...req.body,
-    createdBy: req.user?._id,
+  const rental = await createVehicleRentalService({
+    data: req.body,
+    actorId: req.user?._id,
+    isArabic,
   });
 
   res.status(201).json({
@@ -96,20 +103,12 @@ export const createVehicleRental = asyncHandler(async (req, res) => {
 export const updateVehicleRental = asyncHandler(async (req, res) => {
   const isArabic = isArabicRequest(req);
 
-  const rental = await VehicleRental.findById(req.params.id);
-
-  if (!rental) {
-    throw new AppError(
-      "VEHICLE_RENTAL_NOT_FOUND",
-      404,
-      "vehicleRental",
-    );
-  }
-
-  Object.assign(rental, req.body);
-  rental.updatedBy = req.user?._id;
-
-  await rental.save();
+  const rental = await updateVehicleRentalService({
+    rentalId: req.params.id,
+    data: req.body,
+    actorId: req.user?._id,
+    isArabic,
+  });
 
   res.status(200).json({
     success: true,
@@ -123,21 +122,10 @@ export const updateVehicleRental = asyncHandler(async (req, res) => {
 export const deleteVehicleRental = asyncHandler(async (req, res) => {
   const isArabic = isArabicRequest(req);
 
-  const rental = await VehicleRental.findById(req.params.id);
-
-  if (!rental) {
-    throw new AppError(
-      "VEHICLE_RENTAL_NOT_FOUND",
-      404,
-      "vehicleRental",
-    );
-  }
-
-  rental.isDeleted = true;
-  rental.deletedAt = new Date();
-  rental.deletedBy = req.user?._id;
-
-  await rental.save();
+  await retireVehicleRentalService({
+    rentalId: req.params.id,
+    actorId: req.user?._id,
+  });
 
   res.status(200).json({
     success: true,
@@ -148,7 +136,10 @@ export const deleteVehicleRental = asyncHandler(async (req, res) => {
 });
 export const toggleVehicleRentalActive = asyncHandler(async (req, res) => {
   const isArabic = isArabicRequest(req);
-  const rental = await VehicleRental.findById(req.params.id);
+  const rental = await VehicleRental.findOne({
+    _id: req.params.id,
+    isDeleted: { $ne: true },
+  });
 
   if (!rental) {
     throw new AppError(
@@ -156,6 +147,9 @@ export const toggleVehicleRentalActive = asyncHandler(async (req, res) => {
       404,
       "vehicleRental",
     );
+  }
+  if (!rental.isActive) {
+    await ensureActiveRentalTransport(rental.transport);
   }
   rental.isActive = !rental.isActive;
   rental.updatedBy = req.user?._id;

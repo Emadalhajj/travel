@@ -5,6 +5,8 @@ import {
   createTripDepartureService,
   deleteTripDepartureService,
   getAllTripDeparturesService,
+  getPublicTripDepartureByIdService,
+  getPublicTripDeparturesService,
   getTripDepartureByIdService,
   restoreTripDepartureService,
   scheduleTripDepartureService,
@@ -46,6 +48,12 @@ export const getAllTripDepartures = asyncHandler(async (req, res) => {
   });
 });
 
+export const getPublicTripDepartures = asyncHandler(async (req, res) => {
+  const result = await getPublicTripDeparturesService({ query: req.query });
+
+  res.status(200).json({ success: true, ...result });
+});
+
 export const getTripDepartureById = asyncHandler(async (req, res) => {
   const departure = await getTripDepartureByIdService(req.params.id);
 
@@ -53,6 +61,12 @@ export const getTripDepartureById = asyncHandler(async (req, res) => {
     success: true,
     departure,
   });
+});
+
+export const getPublicTripDepartureById = asyncHandler(async (req, res) => {
+  const departure = await getPublicTripDepartureByIdService(req.params.id);
+
+  res.status(200).json({ success: true, departure });
 });
 
 export const createTripDeparture = asyncHandler(async (req, res) => {

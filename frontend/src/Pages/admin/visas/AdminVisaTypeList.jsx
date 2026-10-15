@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useTranslation } from "react-i18next";
 import { toast } from "react-toastify";
@@ -29,6 +29,13 @@ import ConfirmDialog from "../../../Components/common/ConfirmModal";
 import StatusBadge from "../../../Components/shared/common/StatusBadge";
 import AdminPageActions from "../../../Components/layout/AdminPageActions";
 
+const prepareVisaTypeClone = (item, normalized) => ({
+  ...normalized,
+  _id: null,
+  nameAr: `${item.nameAr || ""} (نسخة)`,
+  nameEn: `${item.nameEn || ""} (Copy)`,
+});
+
 export default function AdminVisaTypeList() {
   const dispatch = useDispatch();
   const { i18n } = useTranslation();
@@ -38,6 +45,12 @@ export default function AdminVisaTypeList() {
   const error = useSelector(selectVisaTypeError);
 
   const formConfig = useMemo(() => visaTypeFormConfig(), []);
+
+  const prepareVisaTypeForForm = useCallback(
+    (item) => normalizeForForm(item, formConfig),
+    [formConfig],
+  );
+
   const {
     showModal,
     showDetails,
@@ -58,13 +71,8 @@ export default function AdminVisaTypeList() {
     setFormErrors,
     setLoadingSave,
   } = useAdminEntityCrudState({
-    prepareForForm: (item) => normalizeForForm(item, formConfig),
-    prepareClone: (item, normalized) => ({
-      ...normalized,
-      _id: null,
-      nameAr: `${item.nameAr} (نسخة)`,
-      nameEn: `${item.nameEn} (Copy)`,
-    }),
+    prepareForForm: prepareVisaTypeForForm,
+    prepareClone: prepareVisaTypeClone,
   });
 
   useEffect(() => {
@@ -145,6 +153,30 @@ export default function AdminVisaTypeList() {
     _rowNumber: index + 1,
   }));
 
+  const unavailable = lang === "ar" ? "غير متوفر" : "Not available";
+
+  const detailsFields = [
+    {
+      label: lang === "ar" ? "الاسم بالعربية" : "Arabic Name",
+      value: currentItem?.nameAr || unavailable,
+    },
+    {
+      label: lang === "ar" ? "الاسم بالإنجليزية" : "English Name",
+      value: currentItem?.nameEn || unavailable,
+    },
+    {
+      label: lang === "ar" ? "الحالة" : "Status",
+      value:
+        currentItem?.isActive === false
+          ? lang === "ar"
+            ? "غير نشط"
+            : "Inactive"
+          : lang === "ar"
+            ? "نشط"
+            : "Active",
+    },
+  ];
+
   return (
     <div className="container-fluid py-3">
       <PageHeader
@@ -193,11 +225,7 @@ export default function AdminVisaTypeList() {
         onHide={closeDetails}
         title={lang === "ar" ? "تفاصيل نوع التأشيرة" : "Visa Type Details"}
         entity={currentItem}
-        fields={[
-          { label: lang === "ar" ? "الاسم بالعربية" : "Arabic Name", value: currentItem?.nameAr || "-" },
-          { label: lang === "ar" ? "الاسم بالإنجليزية" : "English Name", value: currentItem?.nameEn || "-" },
-          { label: lang === "ar" ? "الحالة" : "Status", value: currentItem?.isActive === false ? (lang === "ar" ? "غير نشط" : "Inactive") : (lang === "ar" ? "نشط" : "Active") },
-        ]}
+        fields={detailsFields}
       />
 
       <ConfirmDialog

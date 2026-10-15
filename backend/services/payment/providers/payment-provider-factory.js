@@ -5,6 +5,7 @@ import {
   captureHyperPayPayment,
   createHyperPayCheckout,
   refundHyperPayPayment,
+  verifyHyperPayFinancialOperation,
   verifyHyperPayPayment,
 } from "../hyperpay-service.js";
 
@@ -14,6 +15,7 @@ import {
   createStripeCheckoutSession,
   getStripeEmbeddedCheckoutPresentation,
   refundStripePayment,
+  verifyStripeFinancialOperation,
   verifyStripePayment,
 } from "../stripe-service.js";
 
@@ -45,9 +47,80 @@ export const SUPPORTED_PAYMENT_PROVIDER_CODES = Object.freeze([
   "STRIPE",
 ]);
 
+export const PAYMENT_PROVIDER_CAPABILITIES = Object.freeze({
+  AUTHORIZE: "authorize",
+  CAPTURE: "capture",
+  CANCEL: "cancel",
+  REFUND: "refund",
+  PARTIAL_REFUND: "partialRefund",
+  WEBHOOK: "webhook",
+  IDEMPOTENCY: "idempotency",
+  RECONCILIATION: "reconciliation",
+});
+
+const PROVIDER_ADAPTERS = Object.freeze({
+  HYPERPAY: Object.freeze({
+    capabilities: Object.freeze({
+      authorize: false,
+      capture: true,
+      cancel: true,
+      refund: true,
+      partialRefund: false,
+      webhook: true,
+      idempotency: true,
+      reconciliation: true,
+    }),
+    operations: Object.freeze({
+      capture: captureHyperPayPayment,
+      cancel: cancelHyperPayPayment,
+      refund: refundHyperPayPayment,
+      reconciliation: verifyHyperPayFinancialOperation,
+    }),
+  }),
+  STRIPE: Object.freeze({
+    capabilities: Object.freeze({
+      authorize: false,
+      capture: true,
+      cancel: true,
+      refund: true,
+      partialRefund: false,
+      webhook: true,
+      idempotency: true,
+      reconciliation: true,
+    }),
+    operations: Object.freeze({
+      capture: captureStripePayment,
+      cancel: cancelStripePayment,
+      refund: refundStripePayment,
+      reconciliation: verifyStripeFinancialOperation,
+    }),
+  }),
+});
+
+const normalizeProviderCode = (providerCode) =>
+  String(providerCode || "").trim().toUpperCase();
+
+const getProviderAdapter = (providerCode) => {
+  const code = normalizeProviderCode(providerCode);
+  const adapter = PROVIDER_ADAPTERS[code];
+  if (!adapter) {
+    throw new AppError("PAYMENT_PROVIDER_UNSUPPORTED", 400, "providerCode", {
+      provider: code,
+    });
+  }
+  return { code, adapter };
+};
+
+export const getPaymentProviderCapabilities = (providerCode) => ({
+  ...getProviderAdapter(providerCode).adapter.capabilities,
+});
+
+export const supportsPaymentProviderCapability = (providerCode, capability) =>
+  getProviderAdapter(providerCode).adapter.capabilities[capability] === true;
+
 export const isPaymentProviderAdapterSupported = (providerCode) =>
   SUPPORTED_PAYMENT_PROVIDER_CODES.includes(
-    String(providerCode || "").trim().toUpperCase(),
+    normalizeProviderCode(providerCode),
   );
 
 export const createProviderCheckout = async ({
@@ -154,29 +227,17 @@ const executeProviderOperation = async ({
   ...payload
 }) => {
   const code = String(providerCode || "").toUpperCase();
-  if (!isPaymentProviderAdapterSupported(code)) {
+  const { adapter } = getProviderAdapter(code);
+  const operationHandler = adapter.operations[operation];
+  if (!adapter.capabilities[operation] || !operationHandler) {
     throw new AppError(
-      "PAYMENT_PROVIDER_UNSUPPORTED",
-      400,
-      "providerCode",
-      { provider: code },
+      "PAYMENT_PROVIDER_OPERATION_UNSUPPORTED",
+      409,
+      "providerOperation",
+      { provider: code, operation },
     );
   }
-
-  const operations = {
-    HYPERPAY: {
-      capture: captureHyperPayPayment,
-      refund: refundHyperPayPayment,
-      cancel: cancelHyperPayPayment,
-    },
-    STRIPE: {
-      capture: captureStripePayment,
-      refund: refundStripePayment,
-      cancel: cancelStripePayment,
-    },
-  };
-
-  return operations[code][operation](payload);
+  return operationHandler(payload);
 };
 
 export const captureProviderPayment = (payload) =>
@@ -187,3 +248,12 @@ export const refundProviderPayment = (payload) =>
 
 export const cancelProviderPayment = (payload) =>
   executeProviderOperation({ operation: "cancel", ...payload });
+
+export const verifyProviderFinancialOperation = ({
+  providerCode,
+  ...payload
+}) => executeProviderOperation({
+  operation: PAYMENT_PROVIDER_CAPABILITIES.RECONCILIATION,
+  providerCode,
+  ...payload,
+});

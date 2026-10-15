@@ -15,6 +15,9 @@ export const NOTIFICATION_TYPES = Object.freeze({
   BANK_TRANSFER_SUBMITTED: "bank_transfer_submitted",
   BANK_TRANSFER_APPROVED: "bank_transfer_approved",
   BANK_TRANSFER_REJECTED: "bank_transfer_rejected",
+  REFUND_PENDING: "refund_pending",
+  REFUND_COMPLETED: "refund_completed",
+  PARTIAL_REFUND_COMPLETED: "partial_refund_completed",
   DOCUMENTS_READY: "documents_ready",
   GENERAL: "general",
 });

@@ -57,6 +57,12 @@ export const logBookingCreated = async ({
       bookingNumber: booking.bookingNumber,
       bookingStatus: booking.bookingStatus,
       paymentStatus: booking.paymentStatus,
+      fulfillment: booking.fulfillment ? {
+        serviceType: booking.fulfillment.serviceType,
+        status: booking.fulfillment.status,
+        currentStep: booking.fulfillment.currentStep,
+        startedAt: booking.fulfillment.startedAt,
+      } : null,
       totalPrice: booking.pricing?.total ?? booking.pricing?.totalPrice,
     },
     req,

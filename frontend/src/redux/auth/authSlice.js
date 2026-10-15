@@ -6,6 +6,25 @@ import { handleApiError } from "../../Utils/handleApiError";
 import { updateUserProfile } from "../../services/api/admin/auth";
 import { changePasswordUser } from "../../services/api/admin/auth";
 import { exchangeGoogleAuth } from "../../services/api/admin/auth";
+import { getCurrentUser } from "../../services/api/admin/auth";
+import {
+  logoutAuthSession,
+  refreshAccessToken,
+} from "../../services/api/api";
+import { clearAuthMemory, setAuthMemory } from "../../services/api/authMemory";
+
+const clearStoredSession = () => {
+  clearAuthMemory();
+  localStorage.removeItem("currentUser");
+  localStorage.removeItem("token");
+};
+
+const persistSession = (state, { user, token, csrfToken }) => {
+  state.currentUser = user;
+  state.token = token;
+  state.bootstrapStatus = "resolved";
+  setAuthMemory({ token, csrfToken });
+};
 
 // 🟢 تسجيل المستخدم الجديد
 export const registerUser = createAsyncThunk(
@@ -49,6 +68,27 @@ export const completeGoogleLogin = createAsyncThunk(
     }
   },
 );
+
+export const fetchCurrentUser = createAsyncThunk(
+  "auth/fetchCurrentUser",
+  async (_, { rejectWithValue }) => {
+    try {
+      const session = await refreshAccessToken();
+      const response = await getCurrentUser();
+      return { user: response.data.data, token: session.token, csrfToken: session.csrfToken };
+    } catch (error) {
+      return rejectWithValue(error.response?.data || { message: error.message });
+    }
+  },
+  { condition: (_, { getState }) => getState().auth.bootstrapStatus !== "loading" },
+);
+
+export const logoutCurrentSession = createAsyncThunk(
+  "auth/logoutCurrentSession",
+  async (_, { dispatch }) => {
+    try { await logoutAuthSession(); } finally { dispatch(logoutUser()); }
+  },
+);
 //updateMyProfile
 export const updateMyProfile = createAsyncThunk(
   "auth/updateMyProfile",
@@ -82,34 +122,23 @@ export const changePassword = createAsyncThunk(
 const authSlice = createSlice({
   name: "auth",
   initialState: {
-    currentUser: JSON.parse(localStorage.getItem("currentUser")) || null,
+    currentUser: null,
+    token: null,
     loading: false,
     error: null,
     TypeAction: null,
+    bootstrapStatus: "idle",
   },
   reducers: {
-    // setRegisterUser: (state, action) => {
-    //   state.currentUser = action.payload;
-    //   localStorage.setItem("currentUser", JSON.stringify(action.payload));
-    // },
-    // setloginUser: (state, action) => {
-    //   state.currentUser = action.payload;
-    //   localStorage.setItem("currentUser", JSON.stringify(action.payload));
-    // },
     logoutUser: (state) => {
       state.currentUser = null;
-      localStorage.removeItem("currentUser");
-      localStorage.removeItem("token");
+      clearStoredSession();
       state.token = null;
       state.TypeAction = "logout";
+      state.bootstrapStatus = "resolved";
     },
     clearError: (state) => {
       state.error = null;
-    },
-    // 🔹 تعيين المستخدم الحالي (مثلاً بعد إعادة تحميل الصفحة)
-    setCurrentUser: (state, action) => {
-      state.currentUser = action.payload.user;
-      localStorage.setItem("currentUser", JSON.stringify(action.payload.user));
     },
   },
   extraReducers: (builder) => {
@@ -120,11 +149,7 @@ const authSlice = createSlice({
       })
       .addCase(registerUser.fulfilled, (state, action) => {
         state.loading = false;
-        state.currentUser = action.payload.user;
-        localStorage.setItem(
-          "currentUser",
-          JSON.stringify(action.payload.user),
-        );
+        persistSession(state, action.payload);
         state.TypeAction = "register";
         // toast.success("registration successful");
       })
@@ -141,14 +166,7 @@ const authSlice = createSlice({
       .addCase(loginUser.fulfilled, (state, action) => {
         state.loading = false;
 
-        state.currentUser = action.payload.user;
-        state.token = action.payload.token;
-        localStorage.setItem(
-          "currentUser",
-          JSON.stringify(action.payload.user),
-        );
-        localStorage.setItem("token", action.payload.token);
-
+        persistSession(state, action.payload);
         state.TypeAction = "login";
       })
       .addCase(loginUser.rejected, (state, action) => {
@@ -163,10 +181,7 @@ const authSlice = createSlice({
       })
       .addCase(completeGoogleLogin.fulfilled, (state, action) => {
         state.loading = false;
-        state.currentUser = action.payload.user;
-        state.token = action.payload.token;
-        localStorage.setItem("currentUser", JSON.stringify(action.payload.user));
-        localStorage.setItem("token", action.payload.token);
+        persistSession(state, action.payload);
         state.TypeAction = "login";
       })
       .addCase(completeGoogleLogin.rejected, (state, action) => {
@@ -183,7 +198,6 @@ const authSlice = createSlice({
 
         const updatedUser = action.payload;
         state.currentUser = updatedUser;
-        localStorage.setItem("currentUser", JSON.stringify(updatedUser));
         toast.success("Profile updated successfully");
       })
       .addCase(updateMyProfile.rejected, (state, action) => {
@@ -197,6 +211,11 @@ const authSlice = createSlice({
       })
       .addCase(changePassword.fulfilled, (state, action) => {
         state.loading = false;
+        state.currentUser = null;
+        state.token = null;
+        state.TypeAction = "logout";
+        state.bootstrapStatus = "resolved";
+        clearStoredSession();
         toast.success(
           action.payload.message || "Password changed successfully",
         );
@@ -205,9 +224,22 @@ const authSlice = createSlice({
         state.loading = false;
         state.error = action.payload;
         toast.error(action.payload);
+      })
+      .addCase(fetchCurrentUser.pending, (state) => {
+        state.bootstrapStatus = "loading";
+      })
+      .addCase(fetchCurrentUser.fulfilled, (state, action) => {
+        persistSession(state, action.payload);
+      })
+      .addCase(fetchCurrentUser.rejected, (state, action) => {
+        if (action.meta.condition) return;
+        state.currentUser = null;
+        state.token = null;
+        state.bootstrapStatus = "resolved";
+        clearStoredSession();
       });
   },
 });
 
-export const { logoutUser, clearError, setCurrentUser } = authSlice.actions;
+export const { logoutUser, clearError } = authSlice.actions;
 export default authSlice.reducer;

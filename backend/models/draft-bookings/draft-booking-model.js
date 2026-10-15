@@ -32,6 +32,12 @@ DraftBooking يمكن أن يتحول لاحقًا إلى Booking حقيقي.
 import mongoose from "mongoose";
 import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from "../../constants/currencies.js";
 import { pricingQuoteSchema } from "../shared/pricing-quote-schema.js";
+import { componentPricingSnapshotSchema } from "../shared/component-pricing-snapshot-schema.js";
+import {
+  cancellationPolicySnapshotSchema,
+  componentCancellationPolicySnapshotSchema,
+  termsAcceptanceSchema,
+} from "../shared/cancellation-policy-schemas.js";
 
 import {
   DRAFT_BOOKING_STATUS,
@@ -67,6 +73,25 @@ const draftTransportSchema = new mongoose.Schema(
     pickupLocation: String,
 
     dropoffLocation: String,
+  },
+  { _id: false },
+);
+
+const draftVehicleRentalSchema = new mongoose.Schema(
+  {
+    vehicleRentalId: { type: mongoose.Schema.Types.ObjectId, ref: "VehicleRental", required: true },
+    transportId: { type: mongoose.Schema.Types.ObjectId, ref: "Transport", required: true },
+    nameAr: { type: String, default: "" },
+    nameEn: { type: String, default: "" },
+    rentalType: {
+      type: String,
+      enum: ["hourly", "daily", "monthly", "yearly", "trip"],
+      required: true,
+    },
+    startDate: { type: Date, default: null },
+    endDate: { type: Date, default: null },
+    requiredVehicles: { type: Number, min: 1, required: true },
+    passengerCapacityPerUnit: { type: Number, min: 1, required: true },
   },
   { _id: false },
 );
@@ -245,6 +270,7 @@ const draftBookingSchema = new mongoose.Schema(
     */
     travelers: [
       {
+        travelerId: { type: String, required: true, trim: true },
         fullName: {
           type: String,
           trim: true,
@@ -384,11 +410,40 @@ const draftBookingSchema = new mongoose.Schema(
       default: null,
     },
 
+    vehicleRental: {
+      type: draftVehicleRentalSchema,
+      default: null,
+    },
+
+    // Server-owned snapshot resolved from UmrahProgram.items for READY_PACKAGE.
+    // Client selectedPackage/selectedProducts never own this field.
+    readyPackageComposition: {
+      type: [mongoose.Schema.Types.Mixed],
+      default: [],
+    },
+
     /*
     بيانات التسعير المؤقتة.
     هذه ليست فاتورة نهائية، بل تقدير أثناء المسودة.
     */
     pricing: { type: pricingQuoteSchema, default: () => ({}) },
+    componentPricingSnapshots: {
+      type: [componentPricingSnapshotSchema],
+      default: [],
+    },
+
+    cancellationPolicySnapshot: {
+      type: cancellationPolicySnapshotSchema,
+      default: null,
+    },
+    componentCancellationPolicies: {
+      type: [componentCancellationPolicySnapshotSchema],
+      default: [],
+    },
+    termsAcceptance: {
+      type: termsAcceptanceSchema,
+      default: () => ({ accepted: false }),
+    },
 
     /*
     الخطوة الحالية التي وصل إليها المستخدم.
@@ -470,6 +525,7 @@ data: {
   },
   {
     timestamps: true,
+    optimisticConcurrency: true,
   },
 );
 

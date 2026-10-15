@@ -192,3 +192,58 @@ test("package trip availability no longer reads legacy Trip dates or capacity", 
   assert.equal(source.includes("trip.capacity.availableSeats"), false);
   assert.equal(source.includes('inventoryType: "trip"'), false);
 });
+
+test("ziyarat availability reuses eligible LAND TOUR/ACTIVITY TripDepartures", async () => {
+  const originalDepartureFind = TripDeparture.find;
+  const originalInventoryFind = Inventory.find;
+  const startDate = new Date("2027-01-01T00:00:00.000Z");
+  const endDate = new Date("2027-02-01T00:00:00.000Z");
+  let populateOptions;
+
+  try {
+    TripDeparture.find = () => queryWith([
+      {
+        _id: "departure-ziyarat",
+        tripId: {
+          _id: "trip-ziyarat",
+          nameAr: "زيارة المشاعر",
+          nameEn: "Holy Sites Tour",
+          type: "LAND",
+          subtype: "TOUR",
+          routeStops: [{ location: "منى" }],
+        },
+        departureAt: new Date("2027-01-15T08:00:00.000Z"),
+        status: "SCHEDULED",
+        source: "MANUAL",
+        pricing: { basePrice: 120, currency: "SAR" },
+        isActive: true,
+      },
+    ], (options) => { populateOptions = options; });
+    Inventory.find = () => queryWith([
+      { itemId: "departure-ziyarat", total: 20, reserved: 2, blocked: 1, available: 17 },
+    ]);
+
+    const result = await getAvailablePackageProductsService({
+      startDate,
+      endDate,
+      pilgrimsCount: 3,
+      category: "ziyarats",
+    });
+
+    assert.deepEqual(populateOptions.match, {
+      isActive: true,
+      isDeleted: { $ne: true },
+      type: "LAND",
+      subtype: { $in: ["TOUR", "ACTIVITY"] },
+    });
+    assert.equal(result.ziyarats.length, 1);
+    assert.equal(result.ziyarats[0].category, "ziyarats");
+    assert.equal(result.ziyarats[0].type, "trip");
+    assert.equal(result.ziyarats[0].departureId, "departure-ziyarat");
+    assert.equal(result.ziyarats[0].tripId, "trip-ziyarat");
+    assert.equal(result.ziyarats[0].availableCount, 17);
+  } finally {
+    TripDeparture.find = originalDepartureFind;
+    Inventory.find = originalInventoryFind;
+  }
+});

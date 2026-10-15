@@ -6,7 +6,7 @@ import BookingLog from "../../models/bookingLog-model.js";
 import AppError from "../../utils/AppError.js";
 import { sendEmail } from "../notifications/email-service.js";
 import { sendWhatsApp } from "../notifications/whatsapp-service.js";
-import { createNotification } from "../notifications/notification-service.js";
+import { createNotificationBestEffort } from "../notifications/notification-service.js";
 import { createAuditLog } from "../audit/audit-log-service.js";
 import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
 import { AUDIT_ENTITIES } from "../../constants/audit/audit-entities.js";
@@ -167,7 +167,7 @@ const recordDelivery = async ({ booking, documents, channels, req, results }) =>
       },
       metadata: { module: "service_document_delivery" },
     }),
-    createNotification({
+    createNotificationBestEffort({
       user: booking.user,
       booking: booking._id,
       titleAr: "مستندات الحجز جاهزة",

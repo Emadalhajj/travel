@@ -41,10 +41,16 @@ import {
   PAYMENT_TRANSACTION_EVENT_CODES,
   PAYMENT_TRANSACTION_EVENT_SOURCES,
 } from "../../constants/payments/payment-transaction-events.js";
+import {
+  sendPartialRefundCompletedNotification,
+  sendRefundCompletedNotification,
+  sendRefundPendingNotification,
+} from "../notifications/payment-notification-service.js";
 import { PAYMENT_TRANSACTION_STATUS_TRANSITIONS } from "../../constants/payments/payment-transaction-transitions.js";
 import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
 import { recordPaymentTransactionAuditService } from "../audit/payment-transaction-audit-service.js";
 import { EXTERNAL_FULFILLMENT_STATUSES } from "../../constants/payments/external-fulfillment-statuses.js";
+import { operationalLogger, safeErrorContext } from "../../utils/operational-logger.js";
 
 const BLOCKING_PUBLIC_PAYMENT_STATUSES = Object.freeze([
   ...REUSABLE_PAYMENT_TRANSACTION_STATUSES,
@@ -63,6 +69,24 @@ const TERMINAL_STATUSES = new Set([
   PAYMENT_TRANSACTION_STATUSES.EXPIRED,
   PAYMENT_TRANSACTION_STATUSES.REFUNDED,
 ]);
+
+const notifyRefundTransitionBestEffort = async ({ transaction, req }) => {
+  const senders = {
+    [PAYMENT_TRANSACTION_STATUSES.REFUND_PENDING]: sendRefundPendingNotification,
+    [PAYMENT_TRANSACTION_STATUSES.REFUNDED]: sendRefundCompletedNotification,
+    [PAYMENT_TRANSACTION_STATUSES.PARTIALLY_REFUNDED]: sendPartialRefundCompletedNotification,
+  };
+  const sender = senders[transaction?.status];
+  if (!sender) return;
+  try {
+    await sender({ transaction, req });
+  } catch (error) {
+    operationalLogger.error("refund_notification_failed", safeErrorContext(error, {
+      operation: "refund_notification",
+      paymentTransactionId: transaction?._id,
+    }));
+  }
+};
 
 export const initializeExternalFulfillmentService = async ({
   transactionId,
@@ -481,29 +505,23 @@ export const createPaymentTransactionService = async ({
         bankAccountId;
 
       if (shouldRepairLegacyBankTransfer) {
-        const fromStatus = existing.status;
-
-        existing.status = PAYMENT_TRANSACTION_STATUSES.PENDING_PROOF;
-        existing.bankAccount = bankAccountId;
-        existing.bankAccountSnapshot =
-          bankAccountSnapshot && typeof bankAccountSnapshot === "object"
-            ? bankAccountSnapshot
-            : {};
-        existing.updatedBy = createdBy || existing.updatedBy || null;
-
-        await recordPaymentTransactionEventService({
-          transaction: existing,
-          fromStatus,
+        return updatePaymentTransactionStatusService({
+          transactionId: existing._id,
           toStatus: PAYMENT_TRANSACTION_STATUSES.PENDING_PROOF,
           source: eventSource,
           eventCode: PAYMENT_TRANSACTION_EVENT_CODES.STATUS_CHANGED,
           message:
             "Legacy bank transfer transaction prepared for proof submission",
-          createdBy,
-          save: false,
+          updatedBy: createdBy,
+          extraUpdates: {
+            bankAccount: bankAccountId,
+            bankAccountSnapshot:
+              bankAccountSnapshot && typeof bankAccountSnapshot === "object"
+                ? bankAccountSnapshot
+                : {},
+          },
+          req,
         });
-
-        await existing.save();
       }
 
       return existing;
@@ -731,6 +749,8 @@ export const updatePaymentTransactionStatusService = async ({
     "transferDate",
     "expiresAt",
     "notes",
+    "bankAccount",
+    "bankAccountSnapshot",
   ];
 
   allowedExtraFields.forEach((field) => {
@@ -824,8 +844,20 @@ export const updatePaymentTransactionStatusService = async ({
     });
   }
 
+  await notifyRefundTransitionBestEffort({
+    transaction: updatedTransaction,
+    req,
+  });
+
   return updatedTransaction;
 };
+
+export const markProviderHandoffStartedService = ({ transactionId, now = new Date() }) =>
+  PaymentTransaction.findOneAndUpdate(
+    { _id: transactionId, providerHandoffStartedAt: null },
+    { $set: { providerHandoffStartedAt: now } },
+    { new: true },
+  );
 
 /*
 =====================================================

@@ -104,6 +104,41 @@ const publicRoomSelect = [
   "availability.availablePeriods", "isActive",
 ].join(" ");
 
+const ACCOMMODATION_SCAN_MIN_BATCH = 100;
+const ACCOMMODATION_SCAN_MAX_BATCH = 500;
+
+const appendAnd = (filter, clause) => ({
+  ...filter,
+  $and: [...(filter.$and || []), clause],
+});
+
+export const buildAccommodationRoomFilter = ({ input, hotelIds, matchingHotelIds = [] }) => {
+  let filter = { hotel: { $in: hotelIds }, isActive: true, isDeleted: { $ne: true } };
+  if (input.bedType) filter.bedType = input.bedType;
+  if (input.mealPlan) filter.mealPlan = input.mealPlan;
+
+  const adultsPerRoom = Math.ceil(input.adults / input.roomsCount);
+  if (adultsPerRoom > 0) filter["capacity.maxAdults"] = { $gte: adultsPerRoom };
+  const childrenPerRoom = Math.ceil(input.children / input.roomsCount);
+  if (childrenPerRoom > 0) filter["capacity.maxChildren"] = { $gte: childrenPerRoom };
+
+  if (input.search) {
+    filter = appendAnd(filter, { $or: [
+      { nameAr: regex(input.search) },
+      { nameEn: regex(input.search) },
+      { hotel: { $in: matchingHotelIds } },
+    ] });
+  }
+  return filter;
+};
+
+export const buildAccommodationCandidateSort = (sortValue) => {
+  const value = String(sortValue || "name_asc");
+  const direction = value.endsWith("_desc") ? -1 : 1;
+  if (value.startsWith("price_")) return { "pricing.basePrice": direction, _id: 1 };
+  return { nameEn: direction, nameAr: direction, _id: 1 };
+};
+
 const publicHotel = (hotel = {}) => ({
   _id: hotel._id,
   nameAr: hotel.nameAr || "",
@@ -152,69 +187,89 @@ export const mapPublicAccommodationResult = ({ roomType, availability, input }) 
   };
 };
 
-export const searchPublicAccommodations = async (query = {}) => {
+export const searchPublicAccommodations = async (query = {}, dependencies = {}) => {
+  const HotelModel = dependencies.HotelModel || Hotel;
+  const RoomTypeModel = dependencies.RoomTypeModel || RoomType;
+  const InventoryModel = dependencies.InventoryModel || Inventory;
   const input = normalizeAccommodationSearchInput(query);
   const hotelFilter = buildHotelFilter(input);
-  const hotels = await Hotel.find(hotelFilter).select(publicHotelSelect).lean();
+  const hotels = await HotelModel.find(hotelFilter).select(publicHotelSelect).lean();
   const hotelIds = hotels.map(({ _id }) => _id);
   if (!hotelIds.length) {
     const { page, limit } = buildPagination(input);
     return { data: [], pagination: { page, limit, total: 0, totalPages: 0, pages: 0 } };
   }
 
-  const roomFilter = { hotel: { $in: hotelIds }, isActive: true, isDeleted: { $ne: true } };
-  if (input.bedType) roomFilter.bedType = input.bedType;
-  if (input.mealPlan) roomFilter.mealPlan = input.mealPlan;
+  let matchingHotelIds = [];
   if (input.search) {
-    const hotelMatches = hotels.filter((hotel) =>
-      [hotel.nameAr, hotel.nameEn].some((value) => regex(input.search).test(String(value || ""))),
-    ).map(({ _id }) => _id);
-    roomFilter.$or = [
+    const hotelNameFilter = appendAnd(hotelFilter, { $or: [
       { nameAr: regex(input.search) },
       { nameEn: regex(input.search) },
-      { hotel: { $in: hotelMatches } },
-    ];
+    ] });
+    matchingHotelIds = (await HotelModel.find(hotelNameFilter).select("_id").lean())
+      .map(({ _id }) => _id);
   }
 
-  const roomTypes = await RoomType.find(roomFilter)
-    .select(publicRoomSelect)
-    .lean();
+  const roomFilter = buildAccommodationRoomFilter({ input, hotelIds, matchingHotelIds });
   const hotelsById = new Map(hotels.map((hotel) => [String(hotel._id), hotel]));
-  const roomTypesWithHotels = roomTypes.map((roomType) => ({
-    ...roomType,
-    hotel: hotelsById.get(String(roomType.hotel)) || null,
-  }));
-  const capacityEligible = roomTypesWithHotels.filter((roomType) =>
-    roomType.hotel &&
-    evaluateRoomCapacity({ ...input, capacity: roomType.capacity }).fits &&
-    isRoomSellableInPeriod({
-      roomType,
-      startDate: input.checkIn,
-      endDate: input.checkOut,
-    }),
+  const { page, limit, skip } = buildPagination(input);
+  const batchSize = Math.min(
+    ACCOMMODATION_SCAN_MAX_BATCH,
+    Math.max(ACCOMMODATION_SCAN_MIN_BATCH, limit * 4),
   );
+  const candidateSort = buildAccommodationCandidateSort(input.sort);
+  const results = [];
+  let scanned = 0;
 
-  const availabilityById = input.checkIn
-    ? await getInventoryAvailabilityByProduct({
-        products: capacityEligible,
-        Inventory,
-        inventoryType: "roomType",
+  // Availability and seasonal pricing are post-query policies. Scan in bounded
+  // batches and refill until exhaustion so totals and pages remain exact.
+  while (true) {
+    const roomTypes = await RoomTypeModel.find(roomFilter)
+      .select(publicRoomSelect)
+      .sort(candidateSort)
+      .skip(scanned)
+      .limit(batchSize)
+      .lean();
+    if (!roomTypes.length) break;
+    scanned += roomTypes.length;
+
+    const eligible = roomTypes.map((roomType) => ({
+      ...roomType,
+      hotel: hotelsById.get(String(roomType.hotel)) || null,
+    })).filter((roomType) =>
+      roomType.hotel &&
+      evaluateRoomCapacity({ ...input, capacity: roomType.capacity }).fits &&
+      isRoomSellableInPeriod({
+        roomType,
         startDate: input.checkIn,
         endDate: input.checkOut,
-        requestedQuantity: input.roomsCount,
-      })
-    : new Map();
+      }),
+    );
 
-  let results = capacityEligible.filter((roomType) =>
-    !input.checkIn || availabilityById.get(String(roomType._id))?.isAvailable,
-  ).map((roomType) => mapPublicAccommodationResult({
-    roomType,
-    availability: availabilityById.get(String(roomType._id)),
-    input,
-  })).filter((item) =>
-    (!input.minPrice || item.price >= Number(input.minPrice)) &&
-    (!input.maxPrice || item.price <= Number(input.maxPrice)),
-  );
+    const availabilityById = input.checkIn
+      ? await getInventoryAvailabilityByProduct({
+          products: eligible,
+          Inventory: InventoryModel,
+          inventoryType: "roomType",
+          startDate: input.checkIn,
+          endDate: input.checkOut,
+          requestedQuantity: input.roomsCount,
+        })
+      : new Map();
+
+    results.push(...eligible.filter((roomType) =>
+      !input.checkIn || availabilityById.get(String(roomType._id))?.isAvailable,
+    ).map((roomType) => mapPublicAccommodationResult({
+      roomType,
+      availability: availabilityById.get(String(roomType._id)),
+      input,
+    })).filter((item) =>
+      (!input.minPrice || item.price >= Number(input.minPrice)) &&
+      (!input.maxPrice || item.price <= Number(input.maxPrice)),
+    ));
+
+    if (roomTypes.length < batchSize) break;
+  }
 
   const sort = String(input.sort || "name_asc");
   const direction = sort.endsWith("_desc") ? -1 : 1;
@@ -225,7 +280,6 @@ export const searchPublicAccommodations = async (query = {}) => {
     return String(a.nameEn || a.nameAr).localeCompare(String(b.nameEn || b.nameAr)) * direction;
   });
 
-  const { page, limit, skip } = buildPagination(input);
   const total = results.length;
   const totalPages = Math.ceil(total / limit);
   return {

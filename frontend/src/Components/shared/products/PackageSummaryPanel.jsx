@@ -16,7 +16,7 @@
 */
 import React from "react";
 import { Card, Badge } from "react-bootstrap";
-import { Save, ArrowLeft, CheckCircle } from "lucide-react";
+import { Save, ArrowLeft, ArrowRight, CheckCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import ActionButton from "../../common/buttons/ActionButton";
 import PublicButton from "../buttons/PublicButton";
@@ -34,6 +34,7 @@ export default function SelectedProductsSummary({
   loading = false,
   actionDisabled = false,
   onRemoveItem,
+  onAllocationWeightChange,
   onAction,
   mode = "admin", // admin | booking | custom
 }) {
@@ -74,42 +75,69 @@ export default function SelectedProductsSummary({
     "-";
 
   const getItemQuantity = (item) =>
-    isTravelCategory(item.category) ? maxCapacity : item.quantity || maxCapacity;
+    isTravelCategory(item.category)
+      ? maxCapacity
+      : item.quantity || maxCapacity;
 
   const actionLabel = () => {
     if (mode === "admin") {
       return loading
-        ? isArabic ? "جارٍ الحفظ..." : "Saving..."
-        : isArabic ? "حفظ البرنامج" : "Save Package";
+        ? isArabic
+          ? "جارٍ الحفظ..."
+          : "Saving..."
+        : isArabic
+          ? "حفظ البرنامج"
+          : "Save Package";
     }
 
     if (mode === "custom") {
       return loading
-        ? isArabic ? "جارٍ المتابعة..." : "Continuing..."
-        : isArabic ? "متابعة إلى المراجعة" : "Continue to Review";
+        ? isArabic
+          ? "جارٍ المتابعة..."
+          : "Continuing..."
+        : isArabic
+          ? "متابعة إلى المراجعة"
+          : "Continue to Review";
     }
 
     return loading
-      ? isArabic ? "جارٍ المتابعة..." : "Continuing..."
-      : isArabic ? "تأكيد الاختيارات" : "Confirm Selection";
+      ? isArabic
+        ? "جارٍ المتابعة..."
+        : "Continuing..."
+      : isArabic
+        ? "تأكيد الاختيارات"
+        : "Confirm Selection";
   };
 
-  const ActionIcon = mode === "admin" ? Save : mode === "custom" ? ArrowLeft : CheckCircle;
+  const ActionIcon =
+    mode === "admin"
+      ? Save
+      : mode === "custom"
+        ? isArabic
+          ? ArrowLeft
+          : ArrowRight
+        : CheckCircle;
 
   return (
     <Card className="shadow-sm border-0 rounded-4 sticky-top">
       <Card.Header className="bg-white border-bottom py-3">
         <h5 className="fw-bold mb-0">
           {mode === "admin"
-            ? isArabic ? "ملخص البرنامج" : "Package Summary"
-            : isArabic ? "ملخص اختياراتك" : "Your Selection Summary"}
+            ? isArabic
+              ? "ملخص البرنامج"
+              : "Package Summary"
+            : isArabic
+              ? "ملخص اختياراتك"
+              : "Your Selection Summary"}
         </h5>
       </Card.Header>
 
       <Card.Body>
         {selectedItems.length === 0 ? (
           <div className="text-center text-muted py-4">
-            {isArabic ? "لم يتم اختيار أي خدمات بعد" : "No services selected yet"}
+            {isArabic
+              ? "لم يتم اختيار أي خدمات بعد"
+              : "No services selected yet"}
           </div>
         ) : (
           <div className="d-flex flex-column gap-3">
@@ -120,7 +148,10 @@ export default function SelectedProductsSummary({
               >
                 <div className="d-flex justify-content-between align-items-start gap-2">
                   <div>
-                    <Badge bg={mode === "admin" ? "primary" : "success"} className="mb-2">
+                    <Badge
+                      bg={mode === "admin" ? "primary" : "success"}
+                      className="mb-2"
+                    >
                       {item.categoryLabel || item.category}
                     </Badge>
 
@@ -128,8 +159,18 @@ export default function SelectedProductsSummary({
 
                     {isTravelCategory(item.category) && (
                       <div className="small text-muted mb-1 d-flex flex-column">
-                        <span>{item.tripType || item.subtype || "-"} — {formatTravelRoute(item)}</span>
-                        {item.departureAt && <span>{isArabic ? "المغادرة" : "Departure"}: {new Date(item.departureAt).toLocaleString(isArabic ? "ar-SA" : "en-GB")}</span>}
+                        <span>
+                          {item.tripType || item.subtype || "-"} —{" "}
+                          {formatTravelRoute(item)}
+                        </span>
+                        {item.departureAt && (
+                          <span>
+                            {isArabic ? "المغادرة" : "Departure"}:{" "}
+                            {new Date(item.departureAt).toLocaleString(
+                              isArabic ? "ar-SA" : "en-GB",
+                            )}
+                          </span>
+                        )}
                       </div>
                     )}
 
@@ -137,6 +178,21 @@ export default function SelectedProductsSummary({
                       {isArabic ? "الكمية" : "Quantity"}:{" "}
                       <strong>{getItemQuantity(item)}</strong>
                     </div>
+
+                    {mode === "admin" && (
+                      <label className="small text-muted d-block mt-2">
+                        {isArabic ? "وزن توزيع الاسترداد (%)" : "Refund allocation weight (%)"}
+                        <input
+                          type="number"
+                          min="0.01"
+                          max="100"
+                          step="0.01"
+                          className="form-control form-control-sm mt-1"
+                          value={item.refundAllocationWeight ?? ""}
+                          onChange={(event) => onAllocationWeightChange?.(item, event.target.value)}
+                        />
+                      </label>
+                    )}
 
                     <div className="small text-muted">
                       {isArabic ? "السعر" : "Price"}:{" "}
@@ -147,7 +203,7 @@ export default function SelectedProductsSummary({
 
                     {isTravelCategory(item.category) && (
                       <div className="small text-muted">
-                        {isArabic ? "الإجمالي" : "Total"}: {" "}
+                        {isArabic ? "الإجمالي" : "Total"}:{" "}
                         <strong>
                           {formatPrice(
                             Number(item.priceAtTime || 0) *
@@ -173,12 +229,16 @@ export default function SelectedProductsSummary({
 
         <div className="d-flex justify-content-between mb-2">
           <span>{isArabic ? "الإجمالي قبل الخصم" : "Subtotal"}</span>
-          <strong>{formatPrice(totals.totalBeforeDiscount, totals.currency)}</strong>
+          <strong>
+            {formatPrice(totals.totalBeforeDiscount, totals.currency)}
+          </strong>
         </div>
 
         <div className="d-flex justify-content-between mb-2 text-danger">
           <span>{isArabic ? "قيمة الخصم" : "Discount"}</span>
-          <strong>- {formatPrice(totals.discountValue, totals.currency)}</strong>
+          <strong>
+            - {formatPrice(totals.discountValue, totals.currency)}
+          </strong>
         </div>
 
         <div className="d-flex justify-content-between fs-5 fw-bold text-success">

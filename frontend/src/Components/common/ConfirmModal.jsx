@@ -1,110 +1,150 @@
-// src/components/common/ConfirmDialog.jsx
+import { AlertTriangle, Archive, Ban, CheckCircle, Trash2 } from "lucide-react";
+import { Modal } from "react-bootstrap";
+import { useTranslation } from "react-i18next";
 
+import ActionButton from "./buttons/ActionButton";
 
+const VARIANT_CONFIG = {
+  delete: {
+    icon: Trash2,
+    action: "delete",
+    iconClass: "bg-rose-50 text-rose-700",
+  },
 
-import { Modal, Button } from 'react-bootstrap';
-import { AlertTriangle, Trash2, Archive, Ban, CheckCircle } from 'lucide-react';
-import { useTranslation } from 'react-i18next';
+  archive: {
+    icon: Archive,
+    action: "complete",
+    iconClass: "bg-amber-50 text-amber-700",
+  },
 
-const iconMap = {
-  delete: Trash2,
-  archive: Archive,
-  block: Ban,
-  success: CheckCircle,
-  warning: AlertTriangle,
+  block: {
+    icon: Ban,
+    action: "deactivate",
+    iconClass: "bg-rose-50 text-rose-700",
+  },
+
+  success: {
+    icon: CheckCircle,
+    action: "complete",
+    iconClass: "bg-emerald-50 text-emerald-700",
+  },
+
+  warning: {
+    icon: AlertTriangle,
+    action: "cancel",
+    iconClass: "bg-amber-50 text-amber-700",
+  },
 };
 
-const colorMap = {
-  delete: 'danger',
-  archive: 'warning',
-  block: 'dark',
-  success: 'success',
-  warning: 'warning',
-  default: 'primary',
+const DEFAULT_CONFIG = {
+  icon: AlertTriangle,
+  action: "complete",
+  iconClass: "bg-primary-soft text-primary",
 };
 
 export default function ConfirmDialog({
   show,
   onHide,
   onConfirm,
-  title = "تأكيد العملية",
-  message = "هل أنت متأكد من هذه العملية؟ لا يمكن التراجع عنها.",
-  confirmText = "نعم، تأكيد",
-  cancelText = "إلغاء",
-  variant = "delete", // delete | archive | block | success | warning
+
+  title,
+  message,
+
+  confirmText,
+  cancelText,
+
+  variant = "delete",
   loading = false,
+
   icon: CustomIcon,
 }) {
   const { i18n } = useTranslation();
+
   const isArabic = i18n.language === "ar";
-  const Icon = CustomIcon || iconMap[variant] || AlertTriangle;
-  const color = colorMap[variant] || colorMap.default;
+
+  const config = VARIANT_CONFIG[variant] || DEFAULT_CONFIG;
+
+  const Icon = CustomIcon || config.icon;
+
+  const resolvedTitle =
+    title || (isArabic ? "تأكيد العملية" : "Confirm action");
+
+  const resolvedMessage =
+    message ||
+    (isArabic
+      ? "هل أنت متأكد من تنفيذ هذه العملية؟"
+      : "Are you sure you want to perform this action?");
+
+  const resolvedConfirmText =
+    confirmText || (isArabic ? "نعم، تأكيد" : "Confirm");
+
+  const resolvedCancelText = cancelText || (isArabic ? "إلغاء" : "Cancel");
 
   return (
-    <Modal show={show} onHide={onHide} centered backdrop="static" size="md">
-      <Modal.Body className="p-5 text-center">
+    <Modal
+      show={show}
+      onHide={loading ? undefined : onHide}
+      centered
+      backdrop="static"
+      size="md"
+      dir={isArabic ? "rtl" : "ltr"}
+    >
+      <Modal.Body className="p-4 p-md-5 text-center">
         <div className="d-flex flex-column align-items-center gap-4">
-          {/* الأيقونة الدائرية الملونة */}
           <div
-            className={`rounded-circle p-4 d-inline-flex align-items-center justify-content-center
-              ${color === 'danger' ? 'bg-danger-subtle text-danger' :
-                color === 'warning' ? 'bg-warning-subtle text-warning' :
-                color === 'success' ? 'bg-success-subtle text-success' :
-                'bg-primary-subtle text-primary'}`}
-            style={{ width: '80px', height: '80px' }}
+            className={[
+              "d-inline-flex",
+              "align-items-center",
+              "justify-content-center",
+              "rounded-circle",
+              config.iconClass,
+            ].join(" ")}
+            style={{
+              width: 80,
+              height: 80,
+            }}
           >
-            <Icon size={40} strokeWidth={2.5} />
+            <Icon size={40} strokeWidth={2} aria-hidden="true" />
           </div>
 
-          {/* العنوان */}
-          <h5 className="fw-bold text-dark">{title}</h5>
+          <div>
+            <h5 className="fw-bold text-dark mb-2">{resolvedTitle}</h5>
 
-          {/* الرسالة */}
-          <p className="text-muted fs-6 mb-0" style={{ maxWidth: '400px' }}>
-            {message}
-          </p>
+            <p
+              className="text-muted mb-0"
+              style={{
+                maxWidth: 400,
+              }}
+            >
+              {resolvedMessage}
+            </p>
+          </div>
         </div>
       </Modal.Body>
 
-      <Modal.Footer className="border-0 justify-content-center gap-3 pb-4">
-        <Button
-          variant="light"
+      <Modal.Footer className="border-0 justify-content-center gap-2 px-4 pb-4">
+        <ActionButton
+          action="cancel"
           onClick={onHide}
           disabled={loading}
-          size="lg"
-          className="px-4"
-        >
-          {cancelText}
-        </Button>
+          showLabel
+          label={resolvedCancelText}
+        />
 
-        <Button
-          variant={color}
+        <ActionButton
+          action={config.action}
           onClick={onConfirm}
-          disabled={loading}
-          size="lg"
-          className="px-5 d-flex align-items-center gap-2"
-        >
-          {loading ? (
-            <>
-              <span className="spinner-border spinner-border-sm" />
-              {isArabic ? "جاري المعالجة..." : "Processing..."}
-            </>
-          ) : (
-            confirmText
-          )}
-        </Button>
+          loading={loading}
+          showLabel
+          label={
+            loading
+              ? isArabic
+                ? "جاري المعالجة..."
+                : "Processing..."
+              : resolvedConfirmText
+          }
+        />
       </Modal.Footer>
     </Modal>
   );
 }
-
-/*
-
-<ConfirmDialog variant="delete"   title="حذف المنتج"        confirmText="حذف نهائي" />
-<ConfirmDialog variant="archive"  title="أرشفة الجولة"       confirmText="أرشفة" />
-<ConfirmDialog variant="block"    title="حظر المستخدم"       confirmText="حظر" />
-<ConfirmDialog variant="success"  title="تأكيد الحجز"        confirmText="تأكيد" />
-<ConfirmDialog variant="warning"  title="إلغاء الحجز"        confirmText="إلغاء الحجز" />
-
-
-*/

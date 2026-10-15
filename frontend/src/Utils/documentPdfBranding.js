@@ -10,11 +10,17 @@ const fallbackBranding = {
   email: "",
   website: "",
   logoDataUrl: "",
+  stampDataUrl: "",
+  signatureDataUrl: "",
   qrValue: "",
   showLogo: true,
   showQr: true,
+  showStamp: false,
+  showSignature: false,
 };
 let cachedBranding = null;
+let cachedAt = 0;
+export const DOCUMENT_BRANDING_CACHE_TTL_MS = 5 * 60 * 1000;
 
 export const PDF_LAYOUT = Object.freeze({
   headerSeparatorY: 96,
@@ -36,16 +42,20 @@ const icons = {
 
 export const clearDocumentBrandingCache = () => {
   cachedBranding = null;
+  cachedAt = 0;
 };
 
-export const loadDocumentBranding = async () => {
-  if (cachedBranding) return cachedBranding;
-  try {
-    const response = await apiGetDocumentBranding();
-    cachedBranding = { ...fallbackBranding, ...(response.data?.data || {}) };
-  } catch (_error) {
-    cachedBranding = fallbackBranding;
+export const loadDocumentBranding = async ({ forceRefresh = false, now = Date.now() } = {}) => {
+  if (
+    cachedBranding &&
+    !forceRefresh &&
+    now - cachedAt < DOCUMENT_BRANDING_CACHE_TTL_MS
+  ) {
+    return cachedBranding;
   }
+  const response = await apiGetDocumentBranding();
+  cachedBranding = { ...fallbackBranding, ...(response.data?.data || {}) };
+  cachedAt = now;
   return cachedBranding;
 };
 

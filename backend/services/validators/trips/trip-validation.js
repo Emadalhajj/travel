@@ -154,19 +154,15 @@ export const createTripSchema = Joi.object({
   }).optional(),
 
   /*
-   * Required حاليًا لأن Trip Model
-   * ما زال يطلب startDate.
-   *
-   * سينتقل لاحقًا إلى TripDeparture.
+   * حقل توافق مؤقت تقرأه migration الخاصة بالرحلات القديمة.
+   * TripDeparture.departureAt هو مصدر الحقيقة للبيانات الجديدة.
    */
   startDate: Joi.date().optional(),
 
   /*
-   * endDate غير موجود في Trip Model،
-   * لكنه مستخدم حاليًا داخل Controller.
-   *
-   * نبقيه مؤقتًا حتى ننقل المنطق
-   * إلى Trip Service / TripDeparture.
+   * endDate غير مخزن في Trip Model، لكنه ما زال جزءًا من
+   * calculateLegacyDuration. يزال مع عقد legacy كاملًا بعد
+   * اجتياز بوابة migration، لا بصورة منفصلة.
    */
   endDate: Joi.alternatives()
     .try(
@@ -174,12 +170,6 @@ export const createTripSchema = Joi.object({
       Joi.string().allow(null, ""),
       Joi.allow(null),
     )
-    .optional(),
-
-  startTime: Joi.number()
-    .integer()
-    .min(0)
-    .max(1439)
     .optional(),
 
   /* ======================

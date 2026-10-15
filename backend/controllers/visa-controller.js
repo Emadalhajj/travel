@@ -1,62 +1,28 @@
 import asyncHandler from "express-async-handler";
 import Visa from "../models/visa-model.js";
-import { buildSearchQuery } from "../utils/Builders/buildSearchQuery.js";
-import { buildProductSort } from "../utils/buildProductSort.js";
-import { buildPagination } from "../utils/Builders/buildPagination.js";
 import { deleteImagesFromDisk } from "../utils/imageManager.js";
+import {
+  getAdminVisaByIdService,
+  getAdminVisasService,
+  getPublicVisaByIdService,
+  getPublicVisasService,
+  retireVisaService,
+  assertVisaTypeRelation,
+  persistVisaUpdateWithMediaSafety,
+} from "../services/visas/visa-service.js";
+import { createAuditLog } from "../services/audit/audit-log-service.js";
+import { AUDIT_ACTIONS } from "../constants/audit/audit-actions.js";
+import { AUDIT_ENTITIES } from "../constants/audit/audit-entities.js";
 
 // 🟢 جلب جميع  التأشيرات
 export const getAllVisas = asyncHandler(async (req, res) => {
-  const { search, visaType, country, isActive } = req.query;
-  // بناء فلتر البحث
-  const filter = {
-    ...buildSearchQuery({
-      search,
-      searchFields: ["name.ar", "name.en", "description.ar", "description.en"],
-    }),
-  };
-  if (visaType) filter.visaType = visaType;
-  if (country) {
-    filter["country.en"] = country;
-  }
-  if (isActive !== undefined) {
-    filter.isActive = isActive === "true";
-  }
-  //  3️⃣ Sort + Pagination
-  const sortOption = buildProductSort({
-    value: req.query.sort,
-    priceField: "price",
-  });
-  const { page, skip, limit } = buildPagination(req.query);
-  const [visas, total] = await Promise.all([
-    // Promise يستخدم لتنفيذ استعلامين في نفس الوقت
-    Visa.find(filter)
-      .sort(sortOption)
-      .skip(skip)
-      .limit(limit)
-      .populate("createdBy", "nameEn username")
-      .populate("updatedBy", "nameEn username")
-      .populate("visaType", "nameEn nameAr"),
-    Visa.countDocuments(filter),
-  ]);
-  //    5️⃣ Response
-  res.status(200).json({
-    success: true,
-    total,
-    page,
-    limit,
-    totalPages: Math.ceil(total / limit),
-    visas,
-  });
+  const result = await getPublicVisasService({ query: req.query });
+  res.status(200).json({ success: true, ...result });
+});
 
-  // const visas = await Visa.find()
-  //     .populate({
-  //       path: "visaType",
-  //       select: "nameAr nameEn", // يجلب name ككائن { ar, en }
-  //     })
-  //     .sort({ createdAt: -1 });
-
-  //   res.status(200).json({ visas });
+export const getAdminVisas = asyncHandler(async (req, res) => {
+  const result = await getAdminVisasService({ query: req.query });
+  res.status(200).json({ success: true, ...result });
 });
 
 // 🟢 إنشاء  تأشيرة جديد
@@ -93,6 +59,11 @@ export const createVisa = asyncHandler(async (req, res) => {
   const imagePaths =
     req.files?.images?.map((file) => `/uploads/visa/${file.filename}`) || [];
 
+  await assertVisaTypeRelation({
+    visaTypeId: visaType,
+    requireActive: isActive !== false,
+  });
+
   const visa = await Visa.create({
     name,
     description,
@@ -111,6 +82,15 @@ export const createVisa = asyncHandler(async (req, res) => {
     pricingPolicy,
   });
 
+  await createAuditLog({
+    req,
+    action: AUDIT_ACTIONS.CREATE,
+    entity: AUDIT_ENTITIES.VISA,
+    entityId: visa._id,
+    after: visa.toObject(),
+    metadata: { module: "visas" },
+  });
+
   // Populate لإرجاع البيانات الكاملة
   await visa.populate("createdBy", "nameEn username");
   await visa.populate("visaType", "nameEn nameAr");
@@ -125,11 +105,19 @@ export const createVisa = asyncHandler(async (req, res) => {
 export const updateVisa = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const data = req.body;
-  const existingVisa = await Visa.findById(id);
+  const existingVisa = await Visa.findOne({ _id: id, isDeleted: { $ne: true } });
 
   if (!existingVisa) {
     return res.status(404).json({ message: "لم يتم العثور على التأشيرة" });
   }
+
+  const targetVisaType = data.visaType || existingVisa.visaType;
+  const targetIsActive = data.isActive ?? existingVisa.isActive;
+  await assertVisaTypeRelation({
+    visaTypeId: targetVisaType,
+    requireActive: targetIsActive !== false,
+  });
+  const beforeUpdate = existingVisa.toObject();
 
   // 1. الصور الجديدة
   const newImagePaths =
@@ -140,10 +128,6 @@ export const updateVisa = asyncHandler(async (req, res) => {
     req.body["imagesDeleted[]"] || req.body["deleteImages[]"] || [];
   if (!Array.isArray(deleteImages)) {
     deleteImages = [deleteImages];
-  }
-
-  if (deleteImages.length > 0) {
-    await deleteImagesFromDisk(deleteImages);
   }
 
   // const deleteImages = Array.isArray(req.body["deleteImages[]"])
@@ -184,15 +168,24 @@ export const updateVisa = asyncHandler(async (req, res) => {
     ...newImagePaths,
   ];
 
-  const updatevisa = await Visa.findByIdAndUpdate(id, updateData, {
-    new: true,
-  })
-    .populate({
-      path: "visaType",
-      select: "nameAr nameEn",
-    })
-    .populate("createdBy", "nameEn username")
-    .populate("updatedBy", "nameEn username");
+  const updatevisa = await persistVisaUpdateWithMediaSafety({
+    persist: () => Visa.findByIdAndUpdate(id, updateData, { new: true })
+      .populate({ path: "visaType", select: "nameAr nameEn" })
+      .populate("createdBy", "nameEn username")
+      .populate("updatedBy", "nameEn username"),
+    audit: (updated) => createAuditLog({
+      req,
+      action: AUDIT_ACTIONS.UPDATE,
+      entity: AUDIT_ENTITIES.VISA,
+      entityId: updated._id,
+      before: beforeUpdate,
+      after: updated.toObject(),
+      metadata: { module: "visas" },
+    }),
+    deleteImages: deleteImagesFromDisk,
+    oldImages: deleteImages,
+    newImages: newImagePaths,
+  });
 
   res.status(200).json({
     message: "تم تحديث التأشيرة بنجاح",
@@ -202,30 +195,26 @@ export const updateVisa = asyncHandler(async (req, res) => {
 
 // 🟢 حذف التأشيرة
 export const deleteVisa = asyncHandler(async (req, res) => {
-  const { id } = req.params;
-  const visa = await Visa.findById(id);
-  if (!visa) {
-    return res.status(404).json({
-      success: false,
-      message: "لم يتم العثور على التأشيرة ❌",
-    });
-  }
-  await visa.deleteOne();
-  // حذف الصور المرتبطة بالتأشيرة من السيرفر
-  await deleteImagesFromDisk(visa.images);
+  const visa = await retireVisaService({
+    visaId: req.params.id,
+    actorId: req.user?._id,
+    req,
+  });
   res.status(200).json({
     success: true,
-    message: "تم حذف التأشيرة بنجاح ✅",
+    message: "تم إيقاف التأشيرة بنجاح",
+    id: visa._id,
   });
 });
 
 // 🟢 جلب تأشيرة معينة
 export const getVisaById = asyncHandler(async (req, res) => {
-  const { id } = req.params;
-  const visa = await Visa.findById(id);
-  if (!visa) {
-    return res.status(404).json({ message: "لم يتم العثور على التأشيرة ❌" });
-  }
+  const visa = await getPublicVisaByIdService({ visaId: req.params.id });
+  res.status(200).json({ visa });
+});
+
+export const getAdminVisaById = asyncHandler(async (req, res) => {
+  const visa = await getAdminVisaByIdService({ visaId: req.params.id });
   res.status(200).json({ visa });
 });
 
@@ -234,15 +223,33 @@ export const getVisaById = asyncHandler(async (req, res) => {
 export const toggleVisaStatus = asyncHandler(async (req, res) => {
   const { id } = req.params;
 
-  const visa = await Visa.findById(id);
+  const visa = await Visa.findOne({ _id: id, isDeleted: { $ne: true } });
 
   if (!visa) {
     return res.status(404).json({ message: "لم يتم العثور على التأشيرة ❌" });
   }
 
+  if (!visa.isActive) {
+    await assertVisaTypeRelation({
+      visaTypeId: visa.visaType,
+      requireActive: true,
+    });
+  }
+
+  const before = visa.toObject();
   visa.isActive = !visa.isActive;
   visa.updatedBy = req.user._id;
   await visa.save();
+
+  await createAuditLog({
+    req,
+    action: AUDIT_ACTIONS.STATUS_CHANGE,
+    entity: AUDIT_ENTITIES.VISA,
+    entityId: visa._id,
+    before,
+    after: visa.toObject(),
+    metadata: { module: "visas" },
+  });
 
   // Populate
   await visa.populate("createdBy", "nameEn username");

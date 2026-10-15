@@ -57,6 +57,8 @@ export const fetchBankAccounts =
         return handleApiError(
           err,
           rejectWithValue,
+          "ar",
+          { structured: true },
         );
       }
     },
@@ -89,6 +91,8 @@ export const createBankAccount =
         return handleApiError(
           err,
           rejectWithValue,
+          "ar",
+          { structured: true },
         );
       }
     },
@@ -125,6 +129,8 @@ export const updateBankAccount =
         return handleApiError(
           err,
           rejectWithValue,
+          "ar",
+          { structured: true },
         );
       }
     },
@@ -167,6 +173,8 @@ export const updateBankAccountStatus =
         return handleApiError(
           err,
           rejectWithValue,
+          "ar",
+          { structured: true },
         );
       }
     },
@@ -198,6 +206,8 @@ export const deleteBankAccount =
         return handleApiError(
           err,
           rejectWithValue,
+          "ar",
+          { structured: true },
         );
       }
     },

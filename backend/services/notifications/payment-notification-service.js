@@ -137,3 +137,39 @@ export const sendBankTransferRejectedNotification = async ({ transaction, req = 
     metadata: { rejectionReason: transaction.rejectionReason || "" },
     req,
   });
+
+export const sendRefundPendingNotification = async ({ transaction, req = null }) =>
+  sendPaymentEvent({
+    transaction,
+    event: "refund_pending",
+    type: NOTIFICATION_TYPES.REFUND_PENDING,
+    titleAr: "طلب الاسترداد قيد المعالجة",
+    titleEn: "Refund Is Processing",
+    messageAr: "تم قبول طلب الاسترداد وهو قيد المعالجة لدى مزود الدفع.",
+    messageEn: "Your refund request was accepted and is being processed by the payment provider.",
+    req,
+  });
+
+export const sendRefundCompletedNotification = async ({ transaction, req = null }) =>
+  sendPaymentEvent({
+    transaction,
+    event: "refund_completed",
+    type: NOTIFICATION_TYPES.REFUND_COMPLETED,
+    titleAr: "تم استرداد الدفعة",
+    titleEn: "Payment Refunded",
+    messageAr: "تم إكمال استرداد الدفعة بنجاح.",
+    messageEn: "Your payment refund was completed successfully.",
+    req,
+  });
+
+export const sendPartialRefundCompletedNotification = async ({ transaction, req = null }) =>
+  sendPaymentEvent({
+    transaction,
+    event: "partial_refund_completed",
+    type: NOTIFICATION_TYPES.PARTIAL_REFUND_COMPLETED,
+    titleAr: "تم الاسترداد الجزئي",
+    titleEn: "Payment Partially Refunded",
+    messageAr: "تم إكمال استرداد جزء من الدفعة بنجاح.",
+    messageEn: "A partial refund of your payment was completed successfully.",
+    req,
+  });

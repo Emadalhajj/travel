@@ -48,6 +48,14 @@ import {
   AUDIT_ENTITIES,
 } from "../../constants/audit/audit-entities.js";
 
+const bankAccountAuditValue = (account) => ({
+  currency: account?.currency,
+  isActive: account?.isActive,
+  isPublic: account?.isPublic,
+  isDefault: account?.isDefault,
+  sortOrder: account?.sortOrder,
+});
+
 /*
 =====================================================
 getBankAccounts
@@ -159,7 +167,7 @@ export const createBankAccount =
           AUDIT_ENTITIES.BANK_ACCOUNT,
         entityId: account._id,
         before: null,
-        after: account.toObject(),
+        after: bankAccountAuditValue(account),
         metadata: {
           currency:
             account.currency,
@@ -191,8 +199,7 @@ export const updateBankAccount =
           req.params.id,
         );
 
-      const before =
-        previousAccount.toObject();
+      const before = bankAccountAuditValue(previousAccount);
 
       const validatedData =
         validateBankAccountData({
@@ -221,7 +228,7 @@ export const updateBankAccount =
           AUDIT_ENTITIES.BANK_ACCOUNT,
         entityId: account._id,
         before,
-        after: account.toObject(),
+        after: bankAccountAuditValue(account),
         metadata: {
           currency:
             account.currency,
@@ -253,8 +260,7 @@ export const updateBankAccountStatus =
           req.params.id,
         );
 
-      const before =
-        previousAccount.toObject();
+      const before = bankAccountAuditValue(previousAccount);
 
       const validatedData =
         validateBankAccountData({
@@ -283,7 +289,7 @@ export const updateBankAccountStatus =
           AUDIT_ENTITIES.BANK_ACCOUNT,
         entityId: account._id,
         before,
-        after: account.toObject(),
+        after: bankAccountAuditValue(account),
         metadata: {
           updatedFields:
             Object.keys(
@@ -315,8 +321,7 @@ export const deleteBankAccount =
           req.params.id,
         );
 
-      const before =
-        previousAccount.toObject();
+      const before = bankAccountAuditValue(previousAccount);
 
       const account =
         await deleteBankAccountService({
@@ -335,7 +340,7 @@ export const deleteBankAccount =
           AUDIT_ENTITIES.BANK_ACCOUNT,
         entityId: account._id,
         before,
-        after: account.toObject(),
+        after: bankAccountAuditValue(account),
         metadata: {
           softDelete: true,
         },

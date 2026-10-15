@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -34,13 +34,19 @@ export default function PublicProgramDetailsPage() {
   const { selectedProgram, detailsLoading, error } = useSelector(
     (state) => state.publicPrograms,
   );
+  const [settledProgramId, setSettledProgramId] = useState(null);
 
   useEffect(() => {
+    let active = true;
+
     if (id) {
-      dispatch(fetchPublicProgramById(id));
+      dispatch(fetchPublicProgramById(id)).then(() => {
+        if (active) setSettledProgramId(id);
+      });
     }
 
     return () => {
+      active = false;
       dispatch(clearSelectedProgram());
     };
   }, [dispatch, id]);
@@ -119,7 +125,11 @@ export default function PublicProgramDetailsPage() {
     navigate(`/booking/program/${selectedProgram._id}`);
   };
 
-  if (detailsLoading) {
+  const requestHasSettledForCurrentId = settledProgramId === id;
+  const isWaitingForCurrentProgram =
+    Boolean(id) && (detailsLoading || !requestHasSettledForCurrentId);
+
+  if (isWaitingForCurrentProgram) {
     return (
       <PublicPageLayout>
         <LoadingOverlay show overlay={false} />
@@ -127,7 +137,11 @@ export default function PublicProgramDetailsPage() {
     );
   }
 
-  if (!detailsLoading && !selectedProgram) {
+  if (
+    !detailsLoading &&
+    !selectedProgram &&
+    (!id || requestHasSettledForCurrentId)
+  ) {
     return (
       <PublicPageLayout>
         <PublicSectionCard title={t("programNotFound", "Program Not Found")}>
@@ -155,12 +169,6 @@ export default function PublicProgramDetailsPage() {
           <h1 className="mt-2 text-2xl md:text-3xl font-bold text-slate-900">
             {programName}
           </h1>
-
-          {programDescription && (
-            <div className="mt-2 max-w-3xl text-sm leading-6 text-slate-500">
-              <TruncatedText text={programDescription} maxLines={3} />
-            </div>
-          )}
         </div>
 
         <PublicButton variant="secondary" onClick={() => navigate("/programs")}>

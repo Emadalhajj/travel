@@ -4,6 +4,7 @@ const LOOKUP_PATHS = Object.freeze({
   hotels: "/lookups/hotels",
   roomType: "/lookups/room-types",
   trip: "/lookups/trips",
+  tripDeparture: "/lookups/trip-departures",
   transport: "/lookups/transports",
   vehicleRental: "/lookups/vehicle-rentals",
   extraService: "/lookups/extra-services",

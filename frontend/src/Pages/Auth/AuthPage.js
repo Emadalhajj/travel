@@ -11,24 +11,25 @@ import {
 import { toast } from "react-toastify";
 import { loginWithGoogle } from "../../services/api/admin/auth";
 import PublicButton from "../../Components/shared/buttons/PublicButton";
+import PasswordInput from "../../Components/common/PasswordInput";
 
 export default function AuthPage() {
   const { t, i18n } = useTranslation();
   const isArabic = i18n.language === "ar";
   const location = useLocation();
-  const returnTo = typeof location.state?.from === "string"
-    && location.state.from.startsWith("/")
-    && !location.state.from.startsWith("//")
-    ? location.state.from
-    : "/";
+  const returnTo =
+    typeof location.state?.from === "string" &&
+    location.state.from.startsWith("/") &&
+    !location.state.from.startsWith("//")
+      ? location.state.from
+      : "/";
 
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const googleExchangeStarted = useRef(false);
 
-  const { loading, error, currentUser, TypeAction } = useSelector(
-    (state) => state.auth,
-  );
+  const { loading, error, currentUser, TypeAction, bootstrapStatus } =
+    useSelector((state) => state.auth);
 
   const [registerForm, setregisterForm] = useState({
     username: "",
@@ -49,7 +50,7 @@ export default function AuthPage() {
     setregisterForm({ ...registerForm, [e.target.name]: e.target.value });
   };
 
-  const handleSubmitRegiter = (e) => {
+  const handleSubmitRegiter = async (e) => {
     e.preventDefault();
     dispatch(clearError());
     setFormError(null);
@@ -61,23 +62,23 @@ export default function AuthPage() {
       password: registerForm.password,
     };
 
-    dispatch(registerUser(userData));
+    try {
+      await dispatch(registerUser(userData)).unwrap();
+      toast.success(isArabic ? "تم التسجيل بنجاح" : "Registration successful");
+    } catch (registrationFailure) {
+      setFormError(
+        typeof registrationFailure === "string"
+          ? registrationFailure
+          : registrationFailure?.message || t("auth.registrationFail"),
+      );
+    }
   };
 
   useEffect(() => {
-    if (loading) return;
-
-    if (currentUser && !loading && TypeAction === "register") {
-      toast.success("تم التسجيل بنجاح ✅");
-      setFormError(null);
-      setregisterForm({
-        username: "",
-        email: "",
-        password: "",
-        confirmPassword: "",
-      });
+    if (bootstrapStatus === "resolved" && currentUser) {
+      navigate(returnTo, { replace: true });
     }
-  }, [currentUser, loading, TypeAction]);
+  }, [bootstrapStatus, currentUser, navigate, returnTo]);
 
   // login logic
   const handleLoginChange = (e) => {
@@ -92,7 +93,6 @@ export default function AuthPage() {
     try {
       await dispatch(loginUser(loginForm)).unwrap();
       toast.success("تم تسجيل الدخول بنجاح ✅");
-      navigate(returnTo, { replace: true });
     } catch (loginFailure) {
       setLoginError(
         typeof loginFailure === "string"
@@ -104,27 +104,32 @@ export default function AuthPage() {
 
   //GOOGLE LOGIN LOCIC
   useEffect(() => {
-    const urlParams = new URLSearchParams(window.location.search)
+    const urlParams = new URLSearchParams(window.location.search);
     const googleStatus = urlParams.get("google");
     if (!googleStatus || googleExchangeStarted.current) return;
     googleExchangeStarted.current = true;
     window.history.replaceState({}, document.title, window.location.pathname);
-    const completeGoogleFlow = async ()=>{
-      if(googleStatus !== "success") {
-        toast.error(isArabic ? "تعذر تسجيل الدخول بحساب Google" : "Unable to login with Google account");
-        return
+    const completeGoogleFlow = async () => {
+      if (googleStatus !== "success") {
+        toast.error(
+          isArabic
+            ? "تعذر تسجيل الدخول بحساب Google"
+            : "Unable to login with Google account",
+        );
+        return;
       }
       try {
         await dispatch(completeGoogleLogin()).unwrap();
         toast.success(isArabic ? "تم تسجيل الدخول بنجاح" : "Login successful");
-        navigate("/" , { replace: true });// وظيفة replace هو إزالة الصفحة الحالية من سجل التصفح بعد تسجيل الدخول الناجح، مما يمنع المستخدم من العودة إلى صفحة تسجيل الدخول عند الضغط على زر الرجوع في المتصفح.
+      } catch (error) {
+        toast.error(
+          isArabic
+            ? "تعذر تسجيل الدخول بحساب Google"
+            : "Unable to login with Google account",
+        );
       }
-      catch (error) {
-        toast.error(isArabic ? "تعذر تسجيل الدخول بحساب Google" : "Unable to login with Google account");
-      }
-    } 
+    };
     completeGoogleFlow();
-   
   }, [dispatch, isArabic, navigate]);
 
   return (
@@ -147,7 +152,10 @@ export default function AuthPage() {
           )}
           <form onSubmit={handleSubmitRegiter} className="space-y-5">
             <div>
-              <label htmlFor="register-username" className="block text-gray-700 mb-1 font-medium">
+              <label
+                htmlFor="register-username"
+                className="block text-gray-700 mb-1 font-medium"
+              >
                 {t("auth.username")}
               </label>
               <input
@@ -164,7 +172,10 @@ export default function AuthPage() {
             </div>
 
             <div>
-              <label htmlFor="register-email" className="block text-gray-700 mb-1 font-medium">
+              <label
+                htmlFor="register-email"
+                className="block text-gray-700 mb-1 font-medium"
+              >
                 {t("auth.email")}
               </label>
               <input
@@ -180,41 +191,45 @@ export default function AuthPage() {
               />
             </div>
 
-            <div>
-              <label htmlFor="register-password" className="block text-gray-700 mb-1 font-medium">
-                {t("auth.password")}
-              </label>
-              <input
-                type="password"
-                id="register-password"
-                name="password"
-                autoComplete="new-password"
-                minLength={6}
-                required
-                value={registerForm.password}
-                onChange={handleResiterChange}
-                placeholder={t("auth.passwordPlaceholder")}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-400"
-              />
-            </div>
+            <PasswordInput
+              id="register-password"
+              label={t("auth.password")}
+              name="password"
+              value={registerForm.password}
+              onChange={handleResiterChange}
+              placeholder={t("auth.passwordPlaceholder")}
+              autoComplete="new-password"
+              minLength={6}
+              required
+              className="mb-0"
+              inputClassName="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-400"
+              showPasswordLabel={
+                isArabic ? "إظهار كلمة المرور" : "Show password"
+              }
+              hidePasswordLabel={
+                isArabic ? "إخفاء كلمة المرور" : "Hide password"
+              }
+            />
 
-            <div>
-              <label htmlFor="register-confirm-password" className="block text-gray-700 mb-1 font-medium">
-                {t("auth.confirmPassword")}
-              </label>
-              <input
-                type="password"
-                id="register-confirm-password"
-                name="confirmPassword"
-                autoComplete="new-password"
-                minLength={6}
-                required
-                value={registerForm.confirmPassword}
-                onChange={handleResiterChange}
-                placeholder={t("auth.confirmPasswordPlaceholder")}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-400"
-              />
-            </div>
+            <PasswordInput
+              id="register-confirm-password"
+              label={t("auth.confirmPassword")}
+              name="confirmPassword"
+              value={registerForm.confirmPassword}
+              onChange={handleResiterChange}
+              placeholder={t("auth.confirmPasswordPlaceholder")}
+              autoComplete="new-password"
+              minLength={6}
+              required
+              className="mb-0"
+              inputClassName="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-400"
+              showPasswordLabel={
+                isArabic ? "إظهار كلمة المرور" : "Show password"
+              }
+              hidePasswordLabel={
+                isArabic ? "إخفاء كلمة المرور" : "Hide password"
+              }
+            />
 
             <PublicButton
               type="submit"
@@ -245,7 +260,10 @@ export default function AuthPage() {
 
           <form onSubmit={handleSubmitLogin} className="space-y-5">
             <div>
-              <label htmlFor="login-email" className="block text-gray-700 mb-1 font-medium">
+              <label
+                htmlFor="login-email"
+                className="block text-gray-700 mb-1 font-medium"
+              >
                 {t("auth.email")}
               </label>
               <input
@@ -261,22 +279,24 @@ export default function AuthPage() {
               />
             </div>
 
-            <div>
-              <label htmlFor="login-password" className="block text-gray-700 mb-1 font-medium">
-                {t("auth.password")}
-              </label>
-              <input
-                type="password"
-                id="login-password"
-                name="password"
-                autoComplete="current-password"
-                required
-                value={loginForm.password}
-                onChange={handleLoginChange}
-                placeholder={t("auth.passwordPlaceholder")}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-400"
-              />
-            </div>
+            <PasswordInput
+              id="login-password"
+              label={t("auth.password")}
+              name="password"
+              value={loginForm.password}
+              onChange={handleLoginChange}
+              placeholder={t("auth.passwordPlaceholder")}
+              autoComplete="current-password"
+              required
+              className="mb-0"
+              inputClassName="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-400"
+              showPasswordLabel={
+                isArabic ? "إظهار كلمة المرور" : "Show password"
+              }
+              hidePasswordLabel={
+                isArabic ? "إخفاء كلمة المرور" : "Hide password"
+              }
+            />
 
             <PublicButton
               type="submit"

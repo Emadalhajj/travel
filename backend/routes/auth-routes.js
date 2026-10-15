@@ -5,9 +5,13 @@ import {
   changeMyPassword,
   exchangeGoogleAuth,
   forgotPassword,
+  getCurrentUser,
+  getAuthCsrfToken,
   getGoogleFailureRedirect,
   googleCallback,
   login,
+  logout,
+  refreshAuthSession,
   register,
   resetPassword,
   updateProfile,
@@ -28,6 +32,7 @@ import {
   passwordResetRateLimiter,
   uploadRateLimiter,
 } from "../middleware/security/rate-limiters.js";
+import { requireAuthCookieSecurity } from "../middleware/security/auth-cookie-security.js";
 
 const authRouter = express.Router();
 const uploadAndParse = [
@@ -60,7 +65,11 @@ authRouter.get(
   }),
   googleCallback,
 );
-authRouter.post("/auth/google/exchange", authRateLimiter, exchangeGoogleAuth);
+authRouter.post("/auth/google/exchange", authRateLimiter, requireAuthCookieSecurity, exchangeGoogleAuth);
+authRouter.get("/auth/csrf", authRateLimiter, getAuthCsrfToken);
+authRouter.post("/auth/refresh", authRateLimiter, requireAuthCookieSecurity, refreshAuthSession);
+authRouter.post("/auth/logout", authRateLimiter, requireAuthCookieSecurity, logout);
+authRouter.get("/users/me", protect, getCurrentUser);
 authRouter.patch(
   "/users/me",
   protect,

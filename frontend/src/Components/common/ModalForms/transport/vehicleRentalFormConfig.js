@@ -1,6 +1,14 @@
 import { CURRENCY_OPTIONS, DEFAULT_CURRENCY } from "../../../../constants/currencies";
 import { createPricingPolicyFields } from "../shared/pricingPolicyFields";
 
+export const RENTAL_TYPE_OPTIONS = [
+  { value: "hourly", labelAr: "بالساعة", labelEn: "Hourly" },
+  { value: "daily", labelAr: "باليوم", labelEn: "Daily" },
+  { value: "monthly", labelAr: "بالشهر", labelEn: "Monthly" },
+  { value: "yearly", labelAr: "بالسنة", labelEn: "Yearly" },
+  { value: "trip", labelAr: "بالرحلة", labelEn: "Per Trip" },
+];
+
 export const vehicleRentalFormConfig = (transports = []) => ({
   commonFields: [
     {
@@ -44,13 +52,7 @@ export const vehicleRentalFormConfig = (transports = []) => ({
       required: true,
       defaultValue: "daily",
       order: 3,
-      options: [
-        { value: "hourly", labelAr: "بالساعة", labelEn: "Hourly" },
-        { value: "daily", labelAr: "باليوم", labelEn: "Daily" },
-        { value: "monthly", labelAr: "بالشهر", labelEn: "Monthly" },
-        { value: "yearly", labelAr: "بالسنة", labelEn: "Yearly" },
-        { value: "trip", labelAr: "بالرحلة", labelEn: "Per Trip" },
-      ],
+      options: RENTAL_TYPE_OPTIONS,
     },
     {
       name: "pricing.basePrice",
@@ -72,15 +74,6 @@ export const vehicleRentalFormConfig = (transports = []) => ({
       options: CURRENCY_OPTIONS,
     },
     ...createPricingPolicyFields({ order: 6 }),
-    {
-      name: "isAlwaysAvailable",
-      labelAr: "دائم التوفر",
-      labelEn: "Always Available",
-      type: "checkbox",
-      col: 4,
-      defaultValue: false,
-      order: 6,
-    },
     {
       name: "isActive",
       labelAr: "نشط",

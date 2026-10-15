@@ -169,7 +169,7 @@ export default function BookingPartyDetailsForm({
           <div className="space-y-5">
             {travelers.map((traveler, index) => (
               <TravelerFormSection
-                key={traveler._id || index}
+                key={traveler.travelerId || traveler._id || index}
                 traveler={traveler}
                 index={index}
                 isOpen={Boolean(openTravelers[index])}
@@ -181,6 +181,7 @@ export default function BookingPartyDetailsForm({
                 documents={documents}
                 isUmrah={isUmrah}
                 adultTravelers={adultTravelers}
+                allTravelers={travelers}
                 onChange={onTravelerChange}
                 onRemove={onRemoveTraveler}
                 onToggle={toggleTraveler}
@@ -363,8 +364,8 @@ export const TravelerFormSection = memo(function TravelerFormSection({
                   </option>
                   {adultTravelers.map((adult, adultIndex) => (
                     <option
-                      key={adult._id || adult.id || adultIndex}
-                      value={adult._id || adult.id || ""}
+                      key={adult.travelerId || adult._id || adultIndex}
+                      value={adult.travelerId || ""}
                     >
                       {adult.givenName ||
                         adult.fullName ||

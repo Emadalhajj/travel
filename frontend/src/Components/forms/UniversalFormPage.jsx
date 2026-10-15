@@ -23,7 +23,9 @@ Wrapper لعرض الفورم داخل صفحة مستقلة
 
 import React, { forwardRef, useImperativeHandle, useRef } from "react";
 
-import { Container, Card, Button } from "react-bootstrap";
+import { Container, Card } from "react-bootstrap";
+
+import ActionButton from "../common/buttons/ActionButton";
 
 import { useTranslation } from "react-i18next";
 
@@ -41,41 +43,44 @@ Component
 =========================================================
 */
 
-const UniversalFormPage = forwardRef(function UniversalFormPage({
-  /*
+const UniversalFormPage = forwardRef(function UniversalFormPage(
+  {
+    /*
   =========================================================
   Page Data
   =========================================================
   */
 
-  titleAr = "إضافة",
+    titleAr = "إضافة",
 
-  titleEn = "Create",
+    titleEn = "Create",
 
-  /*
+    /*
   =========================================================
   Form
   =========================================================
   */
 
-  config,
+    config,
 
-  initialData,
+    initialData,
 
-  onSave,
+    onSave,
 
-  errors,
+    errors,
 
-  loading,
+    loading,
 
-  /*
+    /*
   =========================================================
   Optional
   =========================================================
   */
 
-  onCancel,
-}, ref) {
+    onCancel,
+  },
+  ref,
+) {
   //============ re
   const formRef = useRef();
 
@@ -126,6 +131,7 @@ const UniversalFormPage = forwardRef(function UniversalFormPage({
             config={config}
             initialData={initialData}
             errors={errors}
+            loading={loading}
             onSave={onSave}
           />
         </Card.Body>
@@ -135,20 +141,25 @@ const UniversalFormPage = forwardRef(function UniversalFormPage({
         ========================================= */}
 
         <Card.Footer className="bg-light border-top py-3">
-          <div className="d-flex gap-3">
-            <Button
-              variant="primary"
-              disabled={loading}
+          <div className="d-flex flex-wrap gap-2">
+            {onCancel && (
+              <ActionButton
+                action="cancel"
+                onClick={onCancel}
+                disabled={loading}
+                showLabel
+              />
+            )}
+
+            <ActionButton
+              action="save"
               onClick={() => formRef.current?.submit()}
-            >
-              {loading
-                ? isArabic
-                  ? "جارٍ الحفظ..."
-                  : "Saving..."
-                : isArabic
-                  ? "حفظ"
-                  : "Save"}
-            </Button>
+              loading={loading}
+              showLabel
+              label={
+                loading ? (isArabic ? "جارٍ الحفظ..." : "Saving...") : undefined
+              }
+            />
           </div>
         </Card.Footer>
       </Card>

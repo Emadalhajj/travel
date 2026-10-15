@@ -152,3 +152,40 @@ test("room types use the public accommodation search contract", async () => {
   );
   expect(result.current.availableProducts.roomTypes).toHaveLength(1);
 });
+
+test("preserves TripDeparture-backed ziyarat results from the public catalog API", async () => {
+  apiGetAvailablePackageProducts.mockResolvedValue({
+    data: {
+      data: {
+        ziyarats: [{
+          _id: "departure-1",
+          departureId: "departure-1",
+          tripId: "trip-1",
+          type: "trip",
+          category: "ziyarats",
+        }],
+      },
+    },
+  });
+  const { result } = renderHook(() => useAvailableProducts());
+
+  act(() => {
+    result.current.fetchProductsByDate({
+      category: "ziyarats",
+      mode: "availability",
+      startDate: "2027-01-01",
+      endDate: "2027-02-01",
+      pilgrimsCount: 2,
+    });
+    jest.advanceTimersByTime(250);
+  });
+  await act(async () => Promise.resolve());
+
+  expect(result.current.availableProducts.ziyarats).toEqual([
+    expect.objectContaining({
+      departureId: "departure-1",
+      tripId: "trip-1",
+      category: "ziyarats",
+    }),
+  ]);
+});

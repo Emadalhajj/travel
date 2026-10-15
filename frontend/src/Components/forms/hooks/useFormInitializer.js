@@ -10,6 +10,7 @@ import {
   get,
   set,
 } from "../utils/objectPath";
+import { getFieldPath } from "../utils/fieldPath";
 
 export default function useFormInitializer({
   show,
@@ -55,10 +56,14 @@ export default function useFormInitializer({
       // regardless of whether the API field is named images or profileImage.
       if (field.type === "file") return;
 
+      const path = getFieldPath(field);
+
+      if (!path) return;
+
       const configuredValue =
         get(
           currentInitialData,
-          field.name,
+          path,
         ) ??
         field.defaultValue ??
         "";
@@ -69,7 +74,7 @@ export default function useFormInitializer({
 
       initial = set(
         initial,
-        field.name,
+        path,
         value,
       );
     });

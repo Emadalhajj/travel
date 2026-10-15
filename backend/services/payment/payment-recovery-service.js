@@ -32,6 +32,8 @@ import {
 } from "../notifications/payment-notification-service.js";
 import { mapWithConcurrency } from "../../utils/async/mapWithConcurrency.js";
 import { fulfillExternalFlight } from "../trips/external-flight-fulfillment-service.js";
+import { reconcileProviderOperationsService } from "./payment-operation-reconciliation-service.js";
+import { releaseDraftCouponClaim } from "../pricing/coupon-service.js";
 
 const PAID_RECOVERY_CONCURRENCY = 5;
 const HOLD_RECOVERY_CONCURRENCY = 10;
@@ -82,6 +84,8 @@ export const createPaymentRecoveryServiceLayer = ({
   sendPaymentReceived = sendPaymentReceivedNotification,
   sendPaidPending = sendPaidPendingBookingNotification,
   fulfillFlight = fulfillExternalFlight,
+  reconcileProviderOperations = reconcileProviderOperationsService,
+  releaseCouponClaim = releaseDraftCouponClaim,
 } = {}) => {
   const recoverPaidTransaction = async ({ transaction, req }) => {
     const lock = await acquireConversionLock({ transactionId: transaction._id });
@@ -230,6 +234,27 @@ export const createPaymentRecoveryServiceLayer = ({
       const isExpired = new Date(hold.expiresAt) <= recoveryNow;
       const isLeakedTerminal = transaction && TERMINAL_UNPAID_STATUSES.has(transaction.status);
       const isReleaseRetry = hold.status === INVENTORY_HOLD_STATUSES.RELEASE_FAILED;
+      const isAmbiguousProviderHandoff = Boolean(
+        transaction?.providerHandoffStartedAt &&
+        !transaction?.checkoutId &&
+        !transaction?.providerReference,
+      );
+      const isUnresolvedBankTransfer = Boolean(
+        transaction?.bankAccount &&
+        transaction?.transferDate &&
+        [
+          PAYMENT_TRANSACTION_STATUSES.PENDING_VERIFICATION,
+          PAYMENT_TRANSACTION_STATUSES.PENDING_REVIEW,
+        ].includes(transaction.status),
+      );
+
+      if (isUnresolvedBankTransfer) {
+        return { holdId: hold._id, status: "awaiting_bank_transfer_review" };
+      }
+
+      if (isAmbiguousProviderHandoff && !isLeakedTerminal) {
+        return { holdId: hold._id, status: "awaiting_provider" };
+      }
 
       if (!isExpired && !isLeakedTerminal && !isReleaseRetry) return null;
 
@@ -254,6 +279,12 @@ export const createPaymentRecoveryServiceLayer = ({
             message: "Payment expired after inventory hold expiration",
           });
         }
+        if (transaction && (isExpired || isLeakedTerminal)) {
+          await releaseCouponClaim({
+            paymentTransactionId: transaction._id,
+            now: recoveryNow,
+          });
+        }
         return { holdId: hold._id, status: isExpired ? "expired" : "released" };
       } catch (error) {
         return {
@@ -271,12 +302,19 @@ export const createPaymentRecoveryServiceLayer = ({
       expired: processedResults.filter(({ status }) => status === "expired").length,
       released: processedResults.filter(({ status }) => status === "released").length,
       keptPaid: processedResults.filter(({ status }) => status === "kept_paid").length,
+      awaitingBankTransferReview: processedResults
+        .filter(({ status }) => status === "awaiting_bank_transfer_review").length,
       failed: processedResults.filter(({ status }) => status === "failed").length,
       results: processedResults,
     };
   };
 
   const runRecovery = async ({ recoveryNow = new Date(), limit = 100, req = null } = {}) => {
+    const financialRecovery = await reconcileProviderOperations({
+      recoveryNow,
+      limit,
+      req,
+    });
     const paidRecovery = await recoverPaidPendingBookings({ limit, req });
     const holdRecovery = await recoverExpiredPaymentHolds({ recoveryNow, limit, req });
     const stillPendingPaid = await findTransactions({
@@ -293,7 +331,7 @@ export const createPaymentRecoveryServiceLayer = ({
       excludedDraftIds,
     });
 
-    return { paidRecovery, holdRecovery, draftExpiration };
+    return { financialRecovery, paidRecovery, holdRecovery, draftExpiration };
   };
 
   return {

@@ -5,13 +5,12 @@ import AppError from "../../utils/AppError.js";
 import { buildSearchQuery } from "../../utils/Builders/buildSearchQuery.js";
 import { buildPagination } from "../../utils/Builders/buildPagination.js";
 import { isArabicRequest } from "../../utils/getRequestLanguage.js";
-import { softDeleteDocument } from "../../utils/softDelete.js";
+import { previewRoomTypeBookingPrice } from "../../services/hotels/room-type-preview-service.js";
+import { createRoomTypeService, deleteRoomTypeService, updateRoomTypeService } from "../../services/hotels/room-type-service.js";
+import { buildProductSort } from "../../utils/buildProductSort.js";
 import { createAuditLog } from "../../services/audit/audit-log-service.js";
 import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
 import { AUDIT_ENTITIES } from "../../constants/audit/audit-entities.js";
-import { previewRoomTypeBookingPrice } from "../../services/hotels/room-type-preview-service.js";
-import { createRoomTypeService, updateRoomTypeService } from "../../services/hotels/room-type-service.js";
-import { buildProductSort } from "../../utils/buildProductSort.js";
 
 export const getAllRoomType = asyncHandler(async (req, res) => {
   const { search, isActive, bedType } = req.query;
@@ -56,10 +55,7 @@ export const updateRoomType = asyncHandler(async (req, res) => {
 });
 
 export const deleteRoomType = asyncHandler(async (req, res) => {
-  const room = await RoomType.findOne({ _id: req.params.id, isDeleted: false });
-  if (!room) throw new AppError("ROOM_TYPE_NOT_FOUND", 404, "roomType");
-  const before = room.toObject(); await softDeleteDocument({ document: room, userId: req.user?._id });
-  await createAuditLog({ req, action: AUDIT_ACTIONS.DELETE, entity: AUDIT_ENTITIES.ROOM_TYPE, entityId: room._id, before, after: room.toObject(), metadata: { module: "room_types", softDelete: true } });
+  await deleteRoomTypeService({ roomTypeId: req.params.id, actorId: req.user?._id, req });
   res.status(200).json({ success: true, message: "تم الحذف بنجاح" });
 });
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -8,6 +8,7 @@ import { Card } from "react-bootstrap";
 import {
   cancelTripDeparture, completeTripDeparture, createTripDeparture,
   deleteTripDeparture, fetchTripDepartures, scheduleTripDeparture,
+  setLimit, setPage,
   toggleTripDeparture, updateTripDeparture,
   selectTripDepartureError, selectTripDepartureListLoading,
   selectTripDepartureMutationLoading, selectTripDeparturePagination,
@@ -89,6 +90,11 @@ export default function AdminTripDeparturesPage() {
     return () => { active = false; };
   }, [lang, tripId]);
 
+  const handleFiltersChange = useCallback((nextFilters) => {
+    dispatch(setPage(1));
+    setFilters(nextFilters);
+  }, [dispatch]);
+
   const parentTripName = parentTrip
     ? (lang === "ar" ? parentTrip.nameAr || parentTrip.nameEn : parentTrip.nameEn || parentTrip.nameAr)
     : "";
@@ -121,7 +127,8 @@ export default function AdminTripDeparturesPage() {
     fetchAction: () => fetchTripDepartures(query), getId: (item) => item._id,
     formConfig: config, toast, lang, closeModal: crud.closeForm, resetItem: crud.resetForm,
     setLoading: crud.setLoadingSave, setFormErrors: crud.setFormErrors,
-    extraPayload: () => ({ tripId }), useFormData: false,
+    extraPayload: ({ formMode }) => formMode === "edit" ? {} : { tripId },
+    useFormData: false,
   });
 
   const operations = {
@@ -154,8 +161,8 @@ export default function AdminTripDeparturesPage() {
     { header: lang === "ar" ? "مؤقت" : "Blocked", render: (row) => row.inventory?.blocked ?? 0 },
     { header: lang === "ar" ? "المتاح" : "Available", render: (row) => row.inventory?.available ?? (row.status === "DRAFT" ? "-" : 0) },
     { header: lang === "ar" ? "الإجراءات" : "Actions", render: (row) => <div className="d-flex gap-1 flex-wrap">
-      {row.status === "DRAFT" && <><ActionButton action="edit" onClick={() => crud.openEdit(row)} /><ActionButton action="schedule" onClick={() => setOperation({ action: "schedule", item: row })} /><ActionButton action="cancel" onClick={() => setOperation({ action: "cancel", item: row })} /><ActionButton action="delete" onClick={() => setOperation({ action: "delete", item: row })} /></>}
-      {row.status === "SCHEDULED" && <><ActionButton action="edit" onClick={() => crud.openEdit(row)} /><ActionButton action={row.isActive ? "deactivate" : "activate"} onClick={() => toggle(row)} /><ActionButton action="complete" onClick={() => setOperation({ action: "complete", item: row })} /><ActionButton action="cancel" onClick={() => setOperation({ action: "cancel", item: row })} /></>}
+      {row.status === "DRAFT" && <><ActionButton action="edit" onClick={() => crud.openEdit(row)} /><ActionButton action="schedule" onClick={() => setOperation({ action: "schedule", item: row })} /><ActionButton action="delete" onClick={() => setOperation({ action: "delete", item: row })} /></>}
+      {row.status === "SCHEDULED" && <><ActionButton action="edit" onClick={() => crud.openEdit(row)} /><ActionButton action={row.isActive ? "deactivate" : "activate"} onClick={() => toggle(row)} />{new Date(row.departureAt).getTime() <= Date.now() && <ActionButton action="complete" onClick={() => setOperation({ action: "complete", item: row })} />}<ActionButton action="cancel" onClick={() => setOperation({ action: "cancel", item: row })} /></>}
       {["CANCELLED", "COMPLETED"].includes(row.status) && <ActionButton action="view" onClick={() => crud.openDetails(row)} />}
     </div> },
   ];
@@ -184,7 +191,7 @@ export default function AdminTripDeparturesPage() {
         <div>{formatTripRoute(parentTrip)}</div>
       </Card.Body>
     </Card>}
-    <EntityFilter filters={filters} setFilters={setFilters} config={{
+    <EntityFilter filters={filters} setFilters={handleFiltersChange} config={{
       search: { type: "label", label: lang === "ar" ? "تصفية المغادرات" : "Filter departures" },
       status: { type: "select", options: statusOptions },
       departureFrom: { type: "date" }, departureTo: { type: "date" },
@@ -192,7 +199,7 @@ export default function AdminTripDeparturesPage() {
     }} />
     <LoadingOverlay show={loading} /><ErrorOverlay show={Boolean(error)} message={error} />
     <UniversalTable columns={columns} data={items} lang={lang} emptyMessage={lang === "ar" ? "لا توجد مغادرات" : "No departures"} />
-    <PaginationComponent {...pagination} onPageChange={(page) => dispatch(fetchTripDepartures({ ...query, page }))} onLimitChange={(limit) => dispatch(fetchTripDepartures({ ...query, page: 1, limit }))} />
+    <PaginationComponent {...pagination} onPageChange={(page) => dispatch(setPage(page))} onLimitChange={(limit) => dispatch(setLimit(limit))} />
     <UniversalFormModal show={crud.showModal} onHide={crud.closeForm} onSave={(data) => save(data, { formMode: crud.formMode, currentItem: crud.currentItem })} config={config} initialData={crud.currentItem} errors={crud.formErrors} loading={crud.loadingSave} titleAr={crud.formMode === "edit" ? "تعديل المغادرة" : "إضافة مغادرة"} titleEn={crud.formMode === "edit" ? "Edit Departure" : "Add Departure"} />
     <EntityDetailsModal show={crud.showDetails} onHide={crud.closeDetails} title={lang === "ar" ? "تفاصيل المغادرة" : "Departure Details"} entity={crud.currentItem} fields={[
       { label: lang === "ar" ? "الحالة" : "Status", value: crud.currentItem?.status || "-" },

@@ -1,9 +1,8 @@
 import mongoose from "mongoose";
 import "dotenv/config";
-import { getDatabaseConfig } from "./database-safety.js";
+import { connectDmrStagingReadOnly } from "./dmr-staging-safety-gate.js";
 
-const { uri, dbName } = getDatabaseConfig();
-await mongoose.connect(uri, { dbName, autoIndex: false });
+const { dbName } = await connectDmrStagingReadOnly();
 const db = mongoose.connection.db;
 
 const count = (collection, filter) => db.collection(collection).countDocuments(filter);

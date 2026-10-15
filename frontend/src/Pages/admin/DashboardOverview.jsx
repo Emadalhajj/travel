@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 
 import ReportKpiCard from "../../Components/admin/reports/ReportKpiCard";
+import CurrencyAmounts from "../../Components/admin/reports/CurrencyAmounts";
+import FinancialDataQualityNotice from "../../Components/admin/reports/FinancialDataQualityNotice";
 import ActionButton from "../../Components/common/buttons/ActionButton";
 import EmptyState from "../../Components/shared/common/EmptyState";
 import ErrorOverlay from "../../Components/common/feedback/ErrorOverlay";
@@ -73,6 +75,7 @@ export default function DashboardOverview() {
       label: isArabic ? "إدارة المخزون" : "Inventory",
     },
   ];
+  const operationalBookings = overview?.reports?.bookings;
 
   return (
     <div className="container-fluid position-relative py-3" dir={isArabic ? "rtl" : "ltr"}>
@@ -98,11 +101,15 @@ export default function DashboardOverview() {
 
       {!loading && !error && overview && (
         <>
+          <FinancialDataQualityNotice
+            dataQuality={overview.payments?.dataQuality}
+            isArabic={isArabic}
+          />
           <section aria-labelledby="overview-kpis" className="mb-5">
             <h2 id="overview-kpis" className="mb-3 h5 fw-bold text-slate-800">
               {isArabic ? "المؤشرات الرئيسية" : "Key indicators"}
             </h2>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-6">
               <ReportKpiCard
                 label={isArabic ? "إجمالي الحجوزات" : "Total bookings"}
                 value={overview.bookings?.total || 0}
@@ -116,8 +123,12 @@ export default function DashboardOverview() {
                 icon={CheckCircle2}
               />
               <ReportKpiCard
-                label={isArabic ? "المدفوعات الناجحة" : "Successful payments"}
-                value={overview.payments?.successfulTransactions || 0}
+                label={isArabic ? "التحصيل المؤكد" : "Gross captured"}
+                value={(
+                  <CurrencyAmounts
+                    values={overview.payments?.cashFlowMetrics?.grossCaptured}
+                  />
+                )}
                 tone="violet"
                 icon={CreditCard}
               />
@@ -132,6 +143,12 @@ export default function DashboardOverview() {
                 value={overview.travelers?.total || 0}
                 tone="amber"
                 icon={Users}
+              />
+              <ReportKpiCard
+                label={isArabic ? "الخدمات المحجوزة" : "Booked services"}
+                value={operationalBookings?.serviceMetrics?.totalBookedServices || 0}
+                tone="blue"
+                icon={BarChart3}
               />
             </div>
           </section>

@@ -13,6 +13,11 @@ const pricingPeriodSchema = new mongoose.Schema(
       default: "custom",
     },
 
+    days: [{
+      type: String,
+      enum: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
+    }],
+
     startDate: Date,
     endDate: Date,
 
@@ -80,6 +85,7 @@ const vehicleRentalSchema = new mongoose.Schema(
 
       pricingPeriods: [pricingPeriodSchema],
     },
+
     pricingPolicy: {
       type: productPricingPolicySchema,
       default: undefined,

@@ -9,6 +9,21 @@ import {
 import { CURRENCY_OPTIONS, DEFAULT_CURRENCY } from "../../../../constants/currencies";
 import { createPricingPolicyFields } from "../shared/pricingPolicyFields";
 
+export const BED_TYPE_OPTIONS = [
+  { value: "single", labelAr: "فردي", labelEn: "Single" },
+  { value: "twin", labelAr: "توأم", labelEn: "Twin" },
+  { value: "double", labelAr: "مزدوج", labelEn: "Double" },
+  { value: "queen", labelAr: "كوين", labelEn: "Queen" },
+  { value: "king", labelAr: "كينج", labelEn: "King" },
+  { value: "triple", labelAr: "ثلاثي", labelEn: "Triple" },
+  { value: "quad", labelAr: "رباعي", labelEn: "Quad" },
+  { value: "quintuple", labelAr: "خماسي", labelEn: "Quintuple" },
+  { value: "Hexagonal", labelAr: "سداسية", labelEn: "Hexagonal" },
+  { value: "Seven", labelAr: "سباعية", labelEn: "Seven" },
+  { value: "family", labelAr: "عائلي", labelEn: "Family" },
+  { value: "suite", labelAr: "جناح", labelEn: "Suite" },
+];
+
 export const roomTypeFormConfig = (hotels = [] ) => ({
 
   commonFields: [
@@ -148,21 +163,7 @@ export const roomTypeFormConfig = (hotels = [] ) => ({
       required: true,
       order: 4,
       defaultValue: "quad",
-      options: [
-        { value: "single", labelAr: "فردي", labelEn: "Single" },
-        { value: "twin", labelAr: "توأم", labelEn: "Twin" },
-        { value: "double", labelAr: "مزدوج", labelEn: "Double" },
-        { value: "queen", labelAr: "كوين", labelEn: "Queen" },
-        { value: "king", labelAr: "كينج", labelEn: "King" },
-        { value: "triple", labelAr: "ثلاثي", labelEn: "Triple" },
-        { value: "quad", labelAr: "رباعي", labelEn: "Quad" },
-        { value: "quintuple", labelAr: "خماسي", labelEn: "Quintuple" },
-        { value: "quintuple", labelAr: "خماسي", labelEn: "Quintuple" },
-        { value: "Hexagonal", labelAr: "سداسية", labelEn: "Quintuple" },
-        { value: "Seven", labelAr: "سباعية", labelEn: "Quintuple" },
-        { value: "family", labelAr: "عائلي", labelEn: "Family" },
-        { value: "suite", labelAr: "جناح", labelEn: "Suite" },
-      ],
+      options: BED_TYPE_OPTIONS,
     },
 
     // ==================== عدد الغرف المتاحة ====================

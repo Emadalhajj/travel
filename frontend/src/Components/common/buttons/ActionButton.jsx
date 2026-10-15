@@ -16,15 +16,18 @@ import {
   KeyRound,
   Loader2,
   Plus,
+  Printer,
   Sheet,
   Star,
   Trash2,
   UserCheck,
   UserX,
   Download,
-   RotateCcw,
+  RotateCcw,
+  RefreshCcw,
   Settings2,
-
+  Save,
+  X,
 } from "lucide-react";
 
 import { useTranslation } from "react-i18next";
@@ -42,7 +45,8 @@ const ACTION_CONFIG = {
     icon: Copy,
     labelAr: "نسخ",
     labelEn: "Clone",
-    className: "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100",
+    className:
+      "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100",
   },
 
   edit: {
@@ -91,7 +95,8 @@ const ACTION_CONFIG = {
     icon: CircleCheck,
     labelAr: "إكمال",
     labelEn: "Complete",
-    className: "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100",
+    className:
+      "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100",
   },
 
   resetPassword: {
@@ -149,16 +154,22 @@ const ACTION_CONFIG = {
     icon: Sheet,
     labelAr: "تصدير Excel",
     labelEn: "Export Excel",
-    className: "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100",
+    className:
+      "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100",
   },
-
 
   download: {
     icon: Download,
     labelAr: "تحميل",
     labelEn: "Download",
-    className:
-      "border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100",
+    className: "border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100",
+  },
+
+  print: {
+    icon: Printer,
+    labelAr: "طباعة",
+    labelEn: "Print",
+    className: "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
   },
 
   apply: {
@@ -182,21 +193,38 @@ const ACTION_CONFIG = {
     className: "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
   },
   manage: {
-  icon: Settings2,
+    icon: Settings2,
 
-  labelAr: "إدارة",
-  labelEn: "Manage",
+    labelAr: "إدارة",
+    labelEn: "Manage",
 
-  className:
-    "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100",
-},
-reset: {
-  icon: RotateCcw,
-  labelAr: "إعادة تعيين",
-  labelEn: "Reset",
-  className:
-    "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
-},
+    className:
+      "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100",
+  },
+  reset: {
+    icon: RotateCcw,
+    labelAr: "إعادة تعيين",
+    labelEn: "Reset",
+    className: "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
+  },
+  retry: {
+    icon: RefreshCcw,
+    labelAr: "إعادة المحاولة",
+    labelEn: "Retry",
+    className: "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100",
+  },
+  save: {
+    icon: Save,
+    labelAr: "حفظ",
+    labelEn: "Save",
+    className: "bg-primary text-white hover:bg-primary-hover",
+  },
+  close: {
+    icon: X,
+    labelAr: "إغلاق",
+    labelEn: "Close",
+    className: "border-red-600 bg-red-600 text-white hover:bg-red-700",
+  },
 };
 
 const SIZE_CLASSES = {
@@ -301,7 +329,7 @@ export default function ActionButton({
       className={[
         "inline-flex items-center justify-center gap-2",
 
-        "rounded-full border border-transparent",
+        "rounded-app  border border-transparent",
 
         "font-medium",
 

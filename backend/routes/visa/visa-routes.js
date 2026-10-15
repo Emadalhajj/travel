@@ -12,6 +12,8 @@ import {
   updateVisa,
   deleteVisa,
   getVisaById,
+  getAdminVisaById,
+  getAdminVisas,
   toggleVisaStatus,
 } from "../../controllers/visa-controller.js";
 import { uploadVisa } from "../../middleware/upload.js";
@@ -67,7 +69,13 @@ visaRouter.get(
   "/admin",
   protect,
   authorize("admin", "superAdmin"),
-  getAllVisas,
+  getAdminVisas,
+);
+visaRouter.get(
+  "/admin/:id",
+  protect,
+  authorize("admin", "superAdmin"),
+  getAdminVisaById,
 );
 visaRouter.get("/:id", getVisaById);
 visaRouter.delete(

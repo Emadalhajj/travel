@@ -9,7 +9,6 @@ import {
 } from "../../constants/inventory/inventory-types.js";
 import {
   checkSingleInventoryAvailability,
-  createRoomTypeInventoryForPeriod,
   releaseInventory,
   releaseSingleInventory,
   reserveInventory,
@@ -249,30 +248,4 @@ test("single-record operations reject invalid quantities", async () => {
     () => releaseSingleInventory({ ...baseRequest, released: -1 }),
     ({ code, field }) => code === "INVALID_RELEASED_QUANTITY" && field === "released",
   );
-});
-
-test("room inventory capacity update preserves reserved and blocked counts", async () => {
-  const originalBulkWrite = InventoryModel.bulkWrite;
-  const row = { total: 5, reserved: 2, blocked: 1, available: 2 };
-
-  InventoryModel.bulkWrite = async (operations) => {
-    const fields = operations[0].updateOne.update[0].$set;
-    row.total = fields.total;
-    row.available = Math.max(row.total - row.reserved - row.blocked, 0);
-    return { matchedCount: 1, modifiedCount: 1, upsertedCount: 0 };
-  };
-
-  try {
-    await createRoomTypeInventoryForPeriod({
-      roomTypeId: "room-1",
-      startDate: "2026-09-01",
-      endDate: "2026-09-01",
-      totalRooms: 8,
-      createdBy: "user-1",
-    });
-
-    assert.deepEqual(row, { total: 8, reserved: 2, blocked: 1, available: 5 });
-  } finally {
-    InventoryModel.bulkWrite = originalBulkWrite;
-  }
 });

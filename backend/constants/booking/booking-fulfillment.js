@@ -68,6 +68,11 @@ export const getFulfillmentSteps = (serviceType) =>
   FULFILLMENT_WORKFLOWS[String(serviceType || "PACKAGE").toUpperCase()] ||
   FULFILLMENT_WORKFLOWS.PACKAGE;
 
+export const isFulfillmentServiceTypeSupported = (serviceType) => {
+  const normalized = String(serviceType || "").trim().toUpperCase();
+  return !normalized || Boolean(FULFILLMENT_WORKFLOWS[normalized]);
+};
+
 export const buildInitialFulfillment = (booking = {}, now = new Date()) => {
   const serviceType = resolveFulfillmentServiceType(booking);
   const steps = getFulfillmentSteps(serviceType);

@@ -125,7 +125,9 @@ export const refundPaymentTransaction =
       res.status(200).json({
         success: true,
         message:
-          "تم استرجاع معاملة الدفع بنجاح",
+          transaction.status === "refund_pending"
+            ? "تم إرسال طلب الاسترداد وهو بانتظار تأكيد المزود"
+            : "تم استرجاع معاملة الدفع بنجاح",
         data: {
           transactionId:
             transaction._id,

@@ -6,6 +6,7 @@ import {
   apiUpsertInventoryPeriod,
   apiUpdateInventory,
   apiDeleteInventory,
+  apiDeleteInventoryPeriod,
   apiGetInventoryPeriods,
 } from "../../services/api/admin/inventory";
 
@@ -77,6 +78,18 @@ export const deleteInventory = createAsyncThunk(
     try {
       await apiDeleteInventory(id);
       return id;
+    } catch (err) {
+      return handleApiError(err, rejectWithValue);
+    }
+  },
+);
+
+export const deleteInventoryPeriod = createAsyncThunk(
+  "inventory/deletePeriod",
+  async (period, { rejectWithValue }) => {
+    try {
+      const res = await apiDeleteInventoryPeriod(period);
+      return res.data.data;
     } catch (err) {
       return handleApiError(err, rejectWithValue);
     }
@@ -190,6 +203,17 @@ const inventorySlice = createSlice({
         );
       })
       .addCase(deleteInventory.rejected, (state, action) => {
+        state.mutationLoading = false;
+        state.error = action.payload;
+      })
+      .addCase(deleteInventoryPeriod.pending, (state) => {
+        state.mutationLoading = true;
+        state.error = null;
+      })
+      .addCase(deleteInventoryPeriod.fulfilled, (state) => {
+        state.mutationLoading = false;
+      })
+      .addCase(deleteInventoryPeriod.rejected, (state, action) => {
         state.mutationLoading = false;
         state.error = action.payload;
       })

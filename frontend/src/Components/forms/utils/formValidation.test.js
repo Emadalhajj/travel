@@ -15,6 +15,14 @@ describe("shared form validation", () => {
     });
   });
 
+  it("uses the shared specification path for validation", () => {
+    expect(validateFormFields(
+      [{ name: "capacity", isSpec: true, required: true }],
+      { specs: { capacity: "" } },
+      true,
+    )).toEqual({ "specs.capacity": "هذا الحقل مطلوب" });
+  });
+
   it("validates configured Arabic and English fields without blocking acronyms", () => {
     expect(validateFormField({ language: "ar" }, "رحلة VIP مكة", true)).toBe("");
     expect(validateFormField({ language: "ar" }, "Makkah Trip", true)).toBe(

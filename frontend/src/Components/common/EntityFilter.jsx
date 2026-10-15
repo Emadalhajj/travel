@@ -147,7 +147,7 @@ export default function EntityFilter({
             GENERAL SEARCH
            ========================= */}
 
-        {config.search?.type !== "label" && (
+        {!config.search?.hidden && config.search?.type !== "label" && (
           <Col xs={12} md={config.search?.col || 2}>
             <Form.Control
               type="search"
@@ -169,7 +169,7 @@ export default function EntityFilter({
             SEARCH LABEL
            ========================= */}
 
-        {config.search?.type === "label" && (
+        {!config.search?.hidden && config.search?.type === "label" && (
           <Col xs={12} md={config.search?.col || 3}>
             <Form.Label className="mb-0">
               <strong>{config.search.label}</strong>

@@ -146,6 +146,35 @@ test("TripDeparture produces one SINGLE inventory reservation", () => {
   );
 });
 
+test("standalone ZIYARAT reuses TripDeparture SINGLE inventory for every traveler", () => {
+  const draft = {
+    bookingContext: "SERVICE",
+    serviceType: "ZIYARAT",
+    travelers: travelers(3),
+    data: {
+      selectedProducts: [{
+        type: "trip",
+        category: "ziyarats",
+        tripId: "trip-ziyarat",
+        departureId: "departure-ziyarat",
+        departureAt: "2027-01-15T08:00:00.000Z",
+        quantity: 3,
+        chargeType: "PER_TRAVELER",
+      }],
+    },
+  };
+
+  const result = buildInventoryRequirementsFromDraft({ draft });
+  assert.deepEqual(result.inventoryReservations, [{
+    inventoryType: INVENTORY_TYPES.TRIP_DEPARTURE,
+    reservationMode: INVENTORY_RESERVATION_MODES.SINGLE,
+    itemId: "departure-ziyarat",
+    date: "2027-01-15T08:00:00.000Z",
+    quantity: 3,
+    defaultTotal: 0,
+  }]);
+});
+
 test("external flight has no local inventory while mixed local resources remain", () => {
   const result = buildInventoryRequirementsFromDraft({
     draft: buildDraft({

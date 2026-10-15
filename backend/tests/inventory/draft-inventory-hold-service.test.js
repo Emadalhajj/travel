@@ -13,6 +13,7 @@ test("shared Draft hold orchestration forwards one normalized requirement set", 
     ],
   };
   const ensureHold = createDraftInventoryHoldEnsurer({
+    assertVisaInventory: async () => null,
     buildRequirements: ({ draft }) => {
       assert.equal(draft._id, "draft-1");
       return requirements;
@@ -40,6 +41,7 @@ test("shared Draft hold orchestration forwards one normalized requirement set", 
 test("shared Draft hold orchestration skips empty requirements", async () => {
   let createCalls = 0;
   const ensureHold = createDraftInventoryHoldEnsurer({
+    assertVisaInventory: async () => null,
     buildRequirements: () => ({
       programReservation: null,
       inventoryReservations: [],
@@ -56,4 +58,31 @@ test("shared Draft hold orchestration skips empty requirements", async () => {
 
   assert.equal(hold, null);
   assert.equal(createCalls, 0);
+});
+
+test("legacy READY_PACKAGE marker refreshes authoritative composition before holding", async () => {
+  const calls = [];
+  const draft = {
+    _id: "draft-ready",
+    bookingContext: "CUSTOM_PACKAGE",
+    data: { packageType: "READY_PACKAGE" },
+    save: async () => calls.push("save"),
+  };
+  const ensureHold = createDraftInventoryHoldEnsurer({
+    refreshReadyPackage: async (source) => {
+      calls.push("refresh");
+      source.bookingContext = "READY_PACKAGE";
+    },
+    assertVisaInventory: async () => calls.push("visa"),
+    buildRequirements: () => ({
+      programReservation: { programId: "program-1", seats: 1 },
+      inventoryReservations: [],
+    }),
+    createHold: async () => ({ _id: "hold-ready" }),
+  });
+
+  const hold = await ensureHold({ draft, idempotencyKey: "ready-package:draft-ready" });
+
+  assert.equal(hold._id, "hold-ready");
+  assert.deepEqual(calls, ["refresh", "save", "visa"]);
 });

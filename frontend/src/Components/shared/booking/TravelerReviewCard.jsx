@@ -44,7 +44,7 @@ export const buildTravelerReviewItems = ({
     Boolean(documentNumber && issuingCountry && traveler.passportExpiryDate);
   const responsibleAdult = traveler.passengerCategory === "infant_without_seat"
     ? allTravelers.find((item) =>
-      String(item._id || item.id || "") ===
+      String(item.travelerId || "") ===
       String(traveler.responsibleAdultTravelerId || ""))
     : null;
 

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import mongoose from "mongoose";
 import ExtraService from "../../models/extra-services/extra-service-model.js";
+import TripDeparture from "../../models/transportition/trip-departure-model.js";
+import Trip from "../../models/transportition/trip-model.js";
 import UmrahProgram from "../../models/umrah-programs/umrah-program-model.js";
 import {
   buildAuthoritativeDraftQuote,
@@ -53,6 +55,13 @@ test("ready package uses administrative DB selling price", async () => {
       draft: {
         bookingContext: "READY_PACKAGE",
         travelers: [{}, {}],
+        program: { programId: id },
+        readyPackageComposition: [{
+          componentType: "VISA",
+          productId: id,
+          category: "visas",
+          refundAllocationWeight: 100,
+        }],
         data: { selectedPackage: { _id: id, priceAtTime: 1 } },
       },
     });
@@ -80,6 +89,49 @@ test("unavailable product is rejected instead of trusting its client snapshot", 
       (error) => error.code === "PRICING_PRODUCT_UNAVAILABLE",
     );
   } finally { restore(); }
+});
+
+test("ziyarats use authoritative TripDeparture pricing per traveler", async () => {
+  const id = new mongoose.Types.ObjectId();
+  const tripId = new mongoose.Types.ObjectId();
+  const restoreDeparture = mockFindOne(TripDeparture, {
+    _id: id,
+    tripId,
+    status: "SCHEDULED",
+    isActive: true,
+    isDeleted: false,
+    pricing: { basePrice: 125, discountPrice: 0, currency: "SAR" },
+  });
+  const restoreTrip = mockFindOne(Trip, {
+    _id: tripId,
+    type: "LAND",
+    subtype: "TOUR",
+    isActive: true,
+    isDeleted: false,
+  });
+  try {
+    const quote = await buildAuthoritativeDraftQuote({
+      draft: {
+        bookingContext: "SERVICE",
+        serviceType: "ZIYARAT",
+        travelers: [{}, {}],
+        data: {
+          selectedProducts: [{
+            category: "ziyarats",
+            productId: id,
+            unitPrice: 1,
+          }],
+        },
+      },
+    });
+    assert.equal(quote.lines[0].sourceType, "TRIP_DEPARTURE");
+    assert.equal(quote.lines[0].quantity, 2);
+    assert.equal(quote.lines[0].unitPrice, 125);
+    assert.equal(quote.total, 250);
+  } finally {
+    restoreDeparture();
+    restoreTrip();
+  }
 });
 
 const quoteFixture = (overrides = {}) => ({

@@ -393,6 +393,17 @@ bankAccountSchema.index(
   },
 );
 
+bankAccountSchema.index(
+  { currency: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      isDefault: true,
+      isDeleted: false,
+    },
+  },
+);
+
 /*
 تسريع جلب الحسابات الظاهرة للعميل.
 */

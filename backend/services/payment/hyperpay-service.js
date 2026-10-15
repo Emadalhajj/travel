@@ -495,3 +495,51 @@ export const refundHyperPayPayment = (payload) =>
 
 export const cancelHyperPayPayment = (payload) =>
   executeHyperPayReferencedPayment({ ...payload, paymentType: "RV" });
+
+export const verifyHyperPayFinancialOperation = async ({
+  operationType,
+  referencedPaymentId,
+  providerOperationReference,
+  providerConfig = {},
+}) => {
+  const { entityId, accessToken, baseUrl } =
+    resolveHyperPayCredentials(providerConfig);
+  if (!entityId || !accessToken || !baseUrl || !referencedPaymentId) {
+    throw new AppError("HYPERPAY_OPERATION_CONFIG_MISSING", 500, "hyperpay");
+  }
+
+  const lookupReference = providerOperationReference || referencedPaymentId;
+  const response = await fetchHyperPay(
+    `${baseUrl}/v1/payments/${encodeURIComponent(lookupReference)}?entityId=${encodeURIComponent(entityId)}`,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/json",
+      },
+    },
+  );
+  const data = await parseHyperPayResponse(response);
+  if (!response.ok) {
+    throw new AppError("HYPERPAY_OPERATION_FAILED", 502, "providerOperation");
+  }
+
+  const expectedPaymentType = {
+    CAPTURE: "CP",
+    REFUND: "RF",
+    CANCEL: "RV",
+  }[String(operationType || "").toUpperCase()];
+  const status = classifyHyperPayResultCode(data?.result?.code || "");
+
+  if (String(data?.paymentType || "").toUpperCase() !== expectedPaymentType) {
+    return { operationStatus: "UNKNOWN" };
+  }
+
+  return {
+    operationStatus: status,
+    operationReference: data?.id || "",
+    providerReference: referencedPaymentId,
+    resultCode: data?.result?.code || "",
+    resultDescription: data?.result?.description || "",
+  };
+};

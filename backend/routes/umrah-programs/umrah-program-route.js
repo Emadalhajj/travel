@@ -30,8 +30,14 @@ Umrah Program Routes
 import express from "express";
 
 import { protect, authorize } from "../../middleware/authMiddleware.js";
+import { validate } from "../../middleware/validate.js";
 import parseFormData from "../../middleware/parseFormData.js";
 import { uploadUmrahProgram } from "../../middleware/upload/index.js";
+import {
+  createUmrahProgramValidation,
+  updateUmrahProgramValidation,
+  updateUmrahProgramStatusValidation,
+} from "../../services/validators/umrah-programs/umrah-program-validation.js";
 
 import {
   createProgram,
@@ -41,8 +47,6 @@ import {
   getProgramById,
   updateProgram,
   updateProgramStatus,
-  reserveSeats,
-  releaseSeats,
   deleteProgram,
   restoreProgram,
 } from "../../controllers/umrah-programs/umrah-program-controller.js";
@@ -124,6 +128,7 @@ UmrahProgramRoute.post(
   protect,
   authorize("admin", "superAdmin"),
   ...umrahProgramUploadMiddleware,
+  validate(createUmrahProgramValidation),
   createProgram,
 );
 
@@ -141,6 +146,7 @@ UmrahProgramRoute.patch(
   protect,
   authorize("admin", "superAdmin"),
   ...umrahProgramUploadMiddleware,
+  validate(updateUmrahProgramValidation),
   updateProgram,
 );
 
@@ -157,39 +163,8 @@ UmrahProgramRoute.patch(
   "/umrah-programs/:id/status",
   protect,
   authorize("admin", "superAdmin"),
+  validate(updateUmrahProgramStatusValidation),
   updateProgramStatus,
-);
-
-/*
-=====================================================
-Reserve Seats
-=====================================================
-
-حجز مقاعد من البرنامج.
-=====================================================
-*/
-
-UmrahProgramRoute.patch(
-  "/umrah-programs/:id/reserve-seats",
-  protect,
-  authorize("admin", "superAdmin"),
-  reserveSeats,
-);
-
-/*
-=====================================================
-Release Seats
-=====================================================
-
-إرجاع مقاعد للبرنامج.
-=====================================================
-*/
-
-UmrahProgramRoute.patch(
-  "/umrah-programs/:id/release-seats",
-  protect,
-  authorize("admin", "superAdmin"),
-  releaseSeats,
 );
 
 /*

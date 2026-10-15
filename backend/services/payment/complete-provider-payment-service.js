@@ -66,7 +66,16 @@ import {
   sendPaymentFailedNotification,
   sendPaymentReceivedNotification,
 } from "../notifications/payment-notification-service.js";
+import { appendConfirmedFinancialEvent } from "./payment-financial-event-service.js";
+import {
+  FINANCIAL_EVENT_TYPES,
+  FINANCIAL_EVIDENCE_SOURCES,
+} from "../../constants/payments/payment-financial-events.js";
 import { fulfillExternalFlight } from "../trips/external-flight-fulfillment-service.js";
+import {
+  commitCouponClaim,
+  releaseDraftCouponClaim,
+} from "../pricing/coupon-service.js";
 
 const SUCCESS_STATUSES = new Set([
   PAYMENT_TRANSACTION_STATUSES.SUCCESS,
@@ -183,7 +192,7 @@ const validateVerifiedPayment = ({
   }
 };
 
-const buildSafeResult = ({
+export const buildSafePaymentCompletionResult = ({
   transaction,
   booking = null,
   verificationStatus,
@@ -209,7 +218,12 @@ const buildSafeResult = ({
       booking?._id ||
       null,
   },
-  booking,
+  bookingId:
+    transaction.booking?._id ||
+    transaction.booking ||
+    booking?._id ||
+    booking ||
+    null,
   verificationStatus,
   reused,
 });
@@ -251,7 +265,7 @@ export const completeProviderPaymentService = async ({
     ) &&
     transaction.booking
   ) {
-    return buildSafeResult({
+    return buildSafePaymentCompletionResult({
       transaction,
       booking: transaction.booking,
       verificationStatus: "SUCCESS",
@@ -295,7 +309,7 @@ export const completeProviderPaymentService = async ({
     verification.verificationStatus ===
     "PENDING"
   ) {
-    return buildSafeResult({
+    return buildSafePaymentCompletionResult({
       transaction,
       verificationStatus: "PENDING",
     });
@@ -320,6 +334,10 @@ export const completeProviderPaymentService = async ({
 
     await sendPaymentFailedNotification({ transaction, req });
 
+    await releaseDraftCouponClaim({
+      paymentTransactionId: transaction._id,
+    });
+
     if (linkedHold?._id) {
       try {
         await releaseInventoryHoldService({
@@ -332,7 +350,7 @@ export const completeProviderPaymentService = async ({
       }
     }
 
-    return buildSafeResult({
+    return buildSafePaymentCompletionResult({
       transaction,
       verificationStatus: "FAILED",
     });
@@ -360,11 +378,28 @@ export const completeProviderPaymentService = async ({
       });
     }
 
-    return buildSafeResult({
+    return buildSafePaymentCompletionResult({
       transaction,
       verificationStatus: "AUTHORIZED",
     });
   }
+
+  await appendConfirmedFinancialEvent({
+    transactionId: transaction._id,
+    operationKey: `payment:${String(transaction._id)}:capture`,
+    type: FINANCIAL_EVENT_TYPES.CAPTURE,
+    amount: verification.amount || transaction.amount,
+    currency: verification.currency || transaction.currency,
+    occurredAt: verification.timestamp || new Date(),
+    evidenceSource: FINANCIAL_EVIDENCE_SOURCES.PROVIDER,
+    providerReference: verification.providerReference || transaction.providerReference,
+  });
+
+  await commitCouponClaim({
+    userId: transaction.user,
+    paymentTransactionId: transaction._id,
+    bookingId: transaction.booking || null,
+  });
 
   if (
     !PAYMENT_CONFIRMED_STATUSES.has(
@@ -412,7 +447,7 @@ export const completeProviderPaymentService = async ({
       source: PAYMENT_TRANSACTION_EVENT_SOURCES.SYSTEM,
     });
     await sendPaidPendingBookingNotification({ transaction, req });
-    return buildSafeResult({
+    return buildSafePaymentCompletionResult({
       transaction,
       verificationStatus: "PROCESSING",
       reused: Boolean(fulfillmentResult.locked),
@@ -434,7 +469,7 @@ export const completeProviderPaymentService = async ({
       SUCCESS_STATUSES.has(currentTransaction.status) &&
       currentTransaction.booking
     ) {
-      return buildSafeResult({
+      return buildSafePaymentCompletionResult({
         transaction: currentTransaction,
         booking: currentTransaction.booking,
         verificationStatus: "SUCCESS",
@@ -442,7 +477,7 @@ export const completeProviderPaymentService = async ({
       });
     }
 
-    return buildSafeResult({
+    return buildSafePaymentCompletionResult({
       transaction: currentTransaction,
       verificationStatus: "PROCESSING",
       reused: true,
@@ -571,17 +606,17 @@ export const completeProviderPaymentService = async ({
       },
     });
 
+  await releasePaymentBookingConversionLockService({
+    transactionId: transaction._id,
+  });
+
   await sendPaymentReceivedNotification({
     transaction,
     booking,
     req,
   });
 
-  await releasePaymentBookingConversionLockService({
-    transactionId: transaction._id,
-  });
-
-  return buildSafeResult({
+  return buildSafePaymentCompletionResult({
     transaction,
     booking,
     verificationStatus: "SUCCESS",

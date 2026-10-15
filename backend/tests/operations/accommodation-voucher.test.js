@@ -165,7 +165,9 @@ test("legacy voucher downloads are owner scoped and public voucher files are blo
   assert.match(controller, /export const downloadLegacyVoucher/);
   assert.match(controller, /ADMIN_ROLES\.has\(req\.user\.role\) \? \{\} : \{ user: req\.user\._id \}/);
   assert.match(routes, /private-files\/vouchers\/:voucherId/);
-  assert.match(server, /app\.use\("\/uploads\/vouchers"/);
+  const allowlist = server.match(/const publicUploadDirectories = Object\.freeze\(\[([\s\S]*?)\]\);/)?.[1] || "";
+  assert.doesNotMatch(allowlist, /vouchers/);
+  assert.match(server, /app\.use\("\/uploads", \(_req, res\) => res\.sendStatus\(404\)\)/);
 });
 
 test("legacy voucher generation remains available for non-accommodation bookings", async () => {

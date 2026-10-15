@@ -23,6 +23,7 @@ import FileField from "./FileField";
 import DefaultField from "./DefaultField";
 
 import { getNestedValue } from "../../../Utils/formHelpers";
+import { getFieldPath } from "../utils/fieldPath";
 
 function FieldRenderer(props) {
   const { field, isArabic, fieldErrors = {} } = props;
@@ -99,9 +100,7 @@ function areFieldRendererPropsEqual(previous, next) {
   )
     return false;
 
-  const fieldName =
-    next.field?.path ||
-    (next.field?.isSpec ? `specs.${next.field.name}` : next.field?.name);
+  const fieldName = getFieldPath(next.field);
   if (!fieldName) return false;
 
   return (

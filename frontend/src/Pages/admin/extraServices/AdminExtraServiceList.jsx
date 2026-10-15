@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { toast } from "react-toastify";
 import { useTranslation } from "react-i18next";
@@ -12,12 +12,15 @@ import {
   setLimit,
 } from "../../../redux/extraServices/extraServiceSlice";
 
-import { extraServiceFormConfig } from "../../../Components/common/ModalForms/extraServices/extraServiceFormConfig";
+import {
+  EXTRA_SERVICE_CATEGORY_OPTIONS,
+  extraServiceFormConfig,
+} from "../../../Components/common/ModalForms/extraServices/extraServiceFormConfig";
 
 import { buildQuery } from "../../../Utils/buildQuery";
 import { normalizeForForm } from "../../../Utils/formData/normalize";
 import { createHandleSave } from "../../../Utils/formData/createHandleSave";
-import { handleApiError } from "../../../Utils/handleApiError";
+import { createHandleDelete } from "../../../Utils/formData/createHandleDelete";
 import { formatPrice } from "../../../Utils/roundPrice";
 
 import PageHeader from "../../../Components/layout/PageHeader";
@@ -44,29 +47,17 @@ const INITIAL_FILTERS = {
   sort: "createdAt_desc",
 };
 
-const EXTRA_SERVICE_CATEGORY_OPTIONS = [
-  {
-    value: "airport_service",
-    labelAr: "خدمة مطار",
-    labelEn: "Airport Service",
-  },
-  { value: "insurance", labelAr: "تأمين", labelEn: "Insurance" },
-  { value: "meal", labelAr: "وجبات", labelEn: "Meals" },
-  {
-    value: "religious_guide",
-    labelAr: "إرشاد ديني",
-    labelEn: "Religious Guide",
-  },
-  { value: "vip_service", labelAr: "خدمة VIP", labelEn: "VIP Service" },
-  { value: "sim_card", labelAr: "شريحة اتصال", labelEn: "SIM Card" },
-  { value: "wheelchair", labelAr: "كرسي متحرك", labelEn: "Wheelchair" },
-  { value: "other", labelAr: "أخرى", labelEn: "Other" },
-];
-
 const ACTIVE_STATUS_OPTIONS = [
   { value: "true", labelAr: "نشط", labelEn: "Active" },
   { value: "false", labelAr: "غير نشط", labelEn: "Inactive" },
 ];
+
+const prepareExtraServiceClone = (service, normalized) => ({
+  ...normalized,
+  _id: null,
+  nameAr: `${service.nameAr} (نسخة)`,
+  nameEn: `${service.nameEn} (Copy)`,
+});
 
 export default function AdminExtraServiceList() {
   const dispatch = useDispatch();
@@ -82,7 +73,36 @@ export default function AdminExtraServiceList() {
 
   const [filters, setFilters] = useState(INITIAL_FILTERS);
 
-  const memoizedConfig = useMemo(() => extraServiceFormConfig(), []);
+  const formConfig = useMemo(() => extraServiceFormConfig(), []);
+  const prepareForForm = useCallback(
+    (service) => normalizeForForm(service, formConfig),
+    [formConfig],
+  );
+
+  const {
+    showModal,
+    showDetails,
+    currentItem: currentService,
+    formMode,
+    formErrors,
+    loadingSave,
+    deleteModal,
+    openCreate: openCreateModal,
+    openEdit: openEditModal,
+    openClone: openCloneModal,
+    openDetails,
+    openDelete,
+    closeForm,
+    closeDetails,
+    closeDelete,
+    resetForm,
+    setFormErrors,
+    setLoadingSave,
+  } = useAdminEntityCrudState({
+    prepareForForm,
+    prepareClone: prepareExtraServiceClone,
+  });
+
   const filterConfig = useMemo(
     () => ({
       search: {
@@ -117,34 +137,6 @@ export default function AdminExtraServiceList() {
       buildQuery(filters, { page: pagination.page, limit: pagination.limit }),
     [filters, pagination.page, pagination.limit],
   );
-  const {
-    showModal,
-    showDetails,
-    currentItem: currentService,
-    formMode,
-    formErrors,
-    loadingSave,
-    deleteModal,
-    openCreate: openCreateModal,
-    openEdit: openEditModal,
-    openClone: openCloneModal,
-    openDetails,
-    openDelete,
-    closeForm,
-    closeDetails,
-    closeDelete,
-    resetForm,
-    setFormErrors,
-    setLoadingSave,
-  } = useAdminEntityCrudState({
-    prepareForForm: (service) => normalizeForForm(service, memoizedConfig),
-    prepareClone: (service, normalized) => ({
-      ...normalized,
-      _id: null,
-      nameAr: `${service.nameAr} (نسخة)`,
-      nameEn: `${service.nameEn} (Copy)`,
-    }),
-  });
 
   useEffect(() => {
     dispatch(fetchExtraServices(listQuery));
@@ -156,7 +148,7 @@ export default function AdminExtraServiceList() {
     updateAction: updateExtraService,
     fetchAction: () => fetchExtraServices(listQuery),
     getId: (item) => item._id,
-    formConfig: memoizedConfig,
+    formConfig,
     toast,
     lang,
     closeModal: closeForm,
@@ -165,38 +157,38 @@ export default function AdminExtraServiceList() {
     setFormErrors,
   });
 
-  const confirmDelete = async () => {
-    try {
-      await dispatch(deleteExtraService(deleteModal.id)).unwrap();
-      toast.success(lang === "ar" ? "تم حذف الخدمة" : "Service deleted");
-      dispatch(fetchExtraServices(listQuery));
-    } catch (err) {
-      toast.error(handleApiError(err, (message) => message, lang));
-    } finally {
-      closeDelete();
-    }
-  };
+  const handleDelete = createHandleDelete({
+    dispatch,
+    deleteAction: deleteExtraService,
+    refreshAction: () => fetchExtraServices(listQuery),
+    toast,
+    lang,
+    closeDelete,
+    successMessageAr: "تم حذف الخدمة",
+    successMessageEn: "Service deleted",
+  });
 
   const categoryLabel = (value) => {
-    const labels = {
-      airport_service: lang === "ar" ? "خدمة مطار" : "Airport Service",
-      insurance: lang === "ar" ? "تأمين" : "Insurance",
-      meal: lang === "ar" ? "وجبات" : "Meals",
-      religious_guide: lang === "ar" ? "إرشاد ديني" : "Religious Guide",
-      vip_service: lang === "ar" ? "خدمة VIP" : "VIP Service",
-      sim_card: lang === "ar" ? "شريحة اتصال" : "SIM Card",
-      wheelchair: lang === "ar" ? "كرسي متحرك" : "Wheelchair",
-      other: lang === "ar" ? "أخرى" : "Other",
-    };
+    const option = EXTRA_SERVICE_CATEGORY_OPTIONS.find(
+      (item) => item.value === value,
+    );
 
-    return labels[value] || value || "-";
+    return option
+      ? lang === "ar"
+        ? option.labelAr
+        : option.labelEn
+      : value || "-";
   };
 
   const columns = [
     {
       header: lang === "ar" ? "الرقم" : "No",
       align: "center",
-      render: (_, index) => <span>{index + 1}</span>,
+      render: (_, index) => (
+        <span>
+          {(pagination.page - 1) * pagination.limit + index + 1}
+        </span>
+      ),
     },
     {
       header: lang === "ar" ? "الصورة" : "Image",
@@ -272,14 +264,15 @@ export default function AdminExtraServiceList() {
       ),
     },
   ];
-  const fields = [
+  const notAvailable = lang === "ar" ? "غير متوفر" : "Not available";
+  const detailsFields = [
     {
       label: lang === "ar" ? "الاسم بالعربية" : "Arabic Name",
-      value: currentService?.nameAr || "غير متوفر",
+      value: currentService?.nameAr || notAvailable,
     },
     {
       label: lang === "ar" ? "الاسم بالإنجليزية" : "English Name",
-      value: currentService?.nameEn || "غير متوفر",
+      value: currentService?.nameEn || notAvailable,
     },
     {
       label: lang === "ar" ? "التصنيف" : "Category",
@@ -352,7 +345,7 @@ export default function AdminExtraServiceList() {
             currentItem: currentService,
           })
         }
-        config={memoizedConfig}
+        config={formConfig}
         initialData={currentService}
         titleAr={formMode === "edit" ? "تعديل الخدمة" : "إضافة خدمة"}
         titleEn={formMode === "edit" ? "Edit Service" : "Add Service"}
@@ -365,7 +358,7 @@ export default function AdminExtraServiceList() {
         onHide={closeDetails}
         title={lang === "ar" ? "تفاصيل الخدمة" : "Service Details"}
         images={currentService?.images || []}
-        fields={fields}
+        fields={detailsFields}
       />
 
       <UniversalTable
@@ -387,7 +380,7 @@ export default function AdminExtraServiceList() {
       <ConfirmDialog
         show={deleteModal.show}
         onHide={closeDelete}
-        onConfirm={confirmDelete}
+        onConfirm={() => handleDelete(deleteModal.id)}
         title={lang === "ar" ? "حذف الخدمة؟" : "Delete Service?"}
         message={
           <span>

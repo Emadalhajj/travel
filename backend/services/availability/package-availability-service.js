@@ -16,6 +16,7 @@ import Visa from "../../models/visa-model.js";
 import TripDeparture from "../../models/transportition/trip-departure-model.js";
 import Transport from "../../models/transportition/transport-model.js";
 import VehicleRental from "../../models/transportition/vehicle-rental-model.js";
+import { calculateRequiredVehicles } from "../vehicle-rentals/vehicle-rental-contract.js";
 
 
 import Inventory from "../../models/inventory-model.js";
@@ -373,14 +374,19 @@ const getExternalTripDepartureAvailability = async ({
   }));
 };
 
-const getAvailableTrips = async ({ startDate, endDate, pilgrimsCount = 1 }) => {
+const getAvailableTrips = async ({
+  startDate,
+  endDate,
+  pilgrimsCount = 1,
+  tripMatch = {},
+  category = "",
+}) => {
   const now = new Date();
+  const departureAt = { $gt: now };
+  if (startDate) departureAt.$gte = startDate;
+  if (endDate) departureAt.$lt = endDate;
   const departures = await TripDeparture.find({
-    departureAt: {
-      $gte: startDate,
-      $lt: endDate,
-      $gt: now,
-    },
+    departureAt,
     status: TRIP_DEPARTURE_STATUS.SCHEDULED,
     isActive: true,
     isDeleted: { $ne: true },
@@ -390,6 +396,7 @@ const getAvailableTrips = async ({ startDate, endDate, pilgrimsCount = 1 }) => {
       match: {
         isActive: true,
         isDeleted: { $ne: true },
+        ...tripMatch,
       },
       select: [
         "nameAr",
@@ -455,7 +462,7 @@ const getAvailableTrips = async ({ startDate, endDate, pilgrimsCount = 1 }) => {
       return {
         _id: departure._id,
         type: trip.type === TRIP_TYPES.AIR ? "flight" : "trip",
-        category: trip.type === TRIP_TYPES.AIR ? "flights" : "trips",
+        category: category || (trip.type === TRIP_TYPES.AIR ? "flights" : "trips"),
         tripId: trip._id,
         departureId: departure._id,
         nameAr: trip.nameAr || "",
@@ -580,7 +587,7 @@ vehicleRental = Inventory أو isAlwaysAvailable
 =====================================================
 
 */
-const getAvailableVehicleRentals = async ({
+export const getAvailableVehicleRentals = async ({
   startDate,
   endDate,
   pilgrimsCount = 1,
@@ -589,31 +596,59 @@ const getAvailableVehicleRentals = async ({
     isActive: true,
     isDeleted: { $ne: true },
   })
-    .populate("transport")
+    .populate({
+      path: "transport",
+      match: { isActive: true, isDeleted: { $ne: true }, capacity: { $gte: 1 } },
+      select: "nameAr nameEn vehicleType capacity specs features",
+    })
     .lean();
 
-  return filterProductsByAvailabilityPolicy({
-    products: rentals,
-    Inventory,
-    inventoryType: "vehicleRental",
-    startDate,
-    endDate,
-    requestedQuantity: pilgrimsCount,
-    mapProduct: (args) => {
-      const rental = args.doc;
-
-      return mapProduct({
-        ...args,
-        extra: {
-          ...args.extra,
-          rentalType: rental.rentalType,
-          transport: rental.transport,
-          vehicleType: rental.transport?.vehicleType,
-          capacity: rental.transport?.capacity,
-        },
-      });
-    },
+  const eligible = rentals.filter((rental) => rental.transport);
+  const groups = new Map();
+  eligible.forEach((rental) => {
+    const requiredVehicles = calculateRequiredVehicles({
+      pilgrimsCount,
+      capacity: rental.transport.capacity,
+    });
+    const group = groups.get(requiredVehicles) || [];
+    group.push(rental);
+    groups.set(requiredVehicles, group);
   });
+
+  const results = await Promise.all([...groups.entries()].map(
+    ([requiredVehicles, products]) => filterProductsByInventory({
+      products,
+      Inventory,
+      inventoryType: "vehicleRental",
+      startDate,
+      endDate,
+      requestedQuantity: requiredVehicles,
+      mapProduct: (args) => {
+        const rental = args.doc;
+        const transport = rental.transport;
+        return mapProduct({
+          ...args,
+          extra: {
+            ...args.extra,
+            rentalType: rental.rentalType,
+            requiredVehicles,
+            transport: {
+              _id: transport._id,
+              nameAr: transport.nameAr,
+              nameEn: transport.nameEn,
+              vehicleType: transport.vehicleType,
+              capacity: transport.capacity,
+              specs: transport.specs || {},
+              features: transport.features || {},
+            },
+            vehicleType: transport.vehicleType,
+            capacity: transport.capacity,
+          },
+        });
+      },
+    }),
+  ));
+  return results.flat();
 };
 export const getAvailablePackageProductsService = async ({
   startDate,
@@ -678,7 +713,16 @@ export const getAvailablePackageProductsService = async ({
       return { ...emptyResult, [category]: products };
     }
 
-    if (category === "ziyarats") return emptyResult;
+    if (category === "ziyarats") {
+      const ziyarats = await getAvailableTrips({
+        startDate,
+        endDate,
+        pilgrimsCount: requestedCount,
+        tripMatch: { type: TRIP_TYPES.LAND, subtype: { $in: ["TOUR", "ACTIVITY"] } },
+        category: "ziyarats",
+      });
+      return { ...emptyResult, ziyarats };
+    }
   }
 
   if (category === "roomTypes") {
@@ -695,7 +739,16 @@ export const getAvailablePackageProductsService = async ({
     const extraServices = await getAvailableExtraServices({ startDate, endDate, pilgrimsCount: requestedCount });
     return { ...emptyResult, extraServices, services: extraServices };
   }
-  if (category === "ziyarats") return emptyResult;
+  if (category === "ziyarats") {
+    const ziyarats = await getAvailableTrips({
+      startDate,
+      endDate,
+      pilgrimsCount: requestedCount,
+      tripMatch: { type: TRIP_TYPES.LAND, subtype: { $in: ["TOUR", "ACTIVITY"] } },
+      category: "ziyarats",
+    });
+    return { ...emptyResult, ziyarats };
+  }
   if (category === "flights" || category === "trips") {
     const tripProducts = await getAvailableTrips({ startDate, endDate, pilgrimsCount: requestedCount });
     return {
@@ -716,6 +769,11 @@ export const getAvailablePackageProductsService = async ({
     ]);
 
   const flights = trips.filter(({ tripType }) => tripType === TRIP_TYPES.AIR);
+  const ziyarats = trips
+    .filter(({ tripType, subtype }) =>
+      tripType === TRIP_TYPES.LAND && ["TOUR", "ACTIVITY"].includes(subtype),
+    )
+    .map((product) => ({ ...product, category: "ziyarats" }));
   const nonAirTrips = trips.filter(({ tripType }) => tripType !== TRIP_TYPES.AIR);
 
   return {
@@ -727,7 +785,7 @@ export const getAvailablePackageProductsService = async ({
     vehicleRentals,
     hotels: getHotelsFromAvailableRooms(roomTypes),
     flights,
-    ziyarats: [],
+    ziyarats,
     services: extraServices,
   };
 };

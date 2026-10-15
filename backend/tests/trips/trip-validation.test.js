@@ -42,3 +42,14 @@ test("trip names enforce their configured language and allow uppercase acronyms 
   assert.equal(invalid.error?.details.some(({ path }) => path.join(".") === "nameAr"), true);
   assert.equal(invalid.error?.details.some(({ path }) => path.join(".") === "nameEn"), true);
 });
+
+test("new Trip payloads reject the removed startTime contract", () => {
+  const { error } = createTripSchema.validate({
+    ...baseTrip,
+    transportId: "64b000000000000000000001",
+    startTime: 480,
+  });
+
+  assert.equal(error?.details[0].path.join("."), "startTime");
+  assert.equal(error?.details[0].type, "object.unknown");
+});

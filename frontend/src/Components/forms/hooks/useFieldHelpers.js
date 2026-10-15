@@ -16,6 +16,7 @@ useFieldHelpers.js
 المسارات والأخطاء
 */
 import { get } from "../utils/objectPath";
+import { getFieldPath } from "../utils/fieldPath";
 import { useCallback, useMemo, useRef } from "react";
 import { validateFormField } from "../utils/formValidation";
 
@@ -27,17 +28,10 @@ export default function useFieldHelpers(
   const formStateRef = useRef(formState);
   formStateRef.current = formState;
 
-  const getFieldStatePath = useCallback((field) => {
-    if (field.path) {
-      return field.path;
-    }
-
-    if (field.isSpec) {
-      return `specs.${field.name}`;
-    }
-
-    return field.name;
-  }, []);
+  const getFieldStatePath = useCallback(
+    (field) => getFieldPath(field),
+    [],
+  );
 
   const getFieldValue = useCallback((field) => {
     return get(

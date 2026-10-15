@@ -10,7 +10,10 @@ import {
   isRequirementVisible,
 } from "../../config/public-booking/bookingRequirements";
 
+const createTravelerId = () => window.crypto?.randomUUID?.() ||
+  `traveler-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const createEmptyTraveler = () => ({
+  travelerId: createTravelerId(),
   fullName: "", passportNumber: "", nationality: "", birthDate: "", gender: "male",
   givenName: "", familyName: "", email: "", phoneNumber: "",
   title: "", firstName: "", middleName: "", lastName: "",
@@ -91,7 +94,7 @@ export default function useDraftBookingPartyForm({
     const firstAdult = savedTravelers.find(
       (traveler) => (traveler.passengerCategory || "adult") === "adult",
     );
-    const firstAdultId = firstAdult?._id || firstAdult?.id || "";
+    const firstAdultId = firstAdult?.travelerId || "";
 
     setCustomer({ ...emptyCustomer, ...(draftBooking.customer || {}) });
     setHosts(Array.isArray(draftBooking.hosts) ? draftBooking.hosts.map((host) => ({
@@ -116,7 +119,13 @@ export default function useDraftBookingPartyForm({
           traveler.passportIssuingCountryCode ||
           "",
         responsibleAdultTravelerId:
-          traveler.responsibleAdultTravelerId ||
+          savedTravelers.find((candidate) =>
+            String(candidate.travelerId || "") ===
+            String(traveler.responsibleAdultTravelerId || ""))
+            ? traveler.responsibleAdultTravelerId
+            : savedTravelers.find((candidate) =>
+              String(candidate._id || candidate.id || "") ===
+              String(traveler.responsibleAdultTravelerId || ""))?.travelerId ||
           (traveler.passengerCategory === "infant_without_seat"
             ? String(firstAdultId)
             : ""),
@@ -186,19 +195,19 @@ export default function useDraftBookingPartyForm({
     if (validateForm()) setShowSaveConfirmation(true);
   };
 
-  const uploadDocument = async ({ files, currentValue }) => {
+  const uploadDocument = async ({ files, currentValue, documentType }) => {
     const file = getNewFile(files);
     if (!file) return currentValue || "";
-    const response = await apiUploadDraftDocument({ draftId, file });
+    const response = await apiUploadDraftDocument({ draftId, file, documentType });
     return response?.data?.url || currentValue || "";
   };
 
   const prepareTraveler = async (traveler) => {
     const [passportImage, personalPhoto, vaccinationCertificate, visaAttachment] = await Promise.all([
-      uploadDocument({ files: traveler.passportFiles, currentValue: traveler.passportImage }),
-      uploadDocument({ files: traveler.personalPhotoFiles, currentValue: traveler.personalPhoto }),
-      uploadDocument({ files: traveler.vaccinationCertificateFiles, currentValue: traveler.vaccinationCertificate }),
-      uploadDocument({ files: traveler.visaAttachmentFiles, currentValue: traveler.visaAttachment }),
+      uploadDocument({ files: traveler.passportFiles, currentValue: traveler.passportImage, documentType: "PASSPORT" }),
+      uploadDocument({ files: traveler.personalPhotoFiles, currentValue: traveler.personalPhoto, documentType: "PERSONAL_PHOTO" }),
+      uploadDocument({ files: traveler.vaccinationCertificateFiles, currentValue: traveler.vaccinationCertificate, documentType: "VACCINATION_CERTIFICATE" }),
+      uploadDocument({ files: traveler.visaAttachmentFiles, currentValue: traveler.visaAttachment, documentType: "VISA_ATTACHMENT" }),
     ]);
     const { passportFiles, personalPhotoFiles, vaccinationCertificateFiles, visaAttachmentFiles, ...travelerData } = traveler;
     return { ...travelerData, passportImage, personalPhoto, vaccinationCertificate, visaAttachment };
@@ -206,8 +215,8 @@ export default function useDraftBookingPartyForm({
 
   const prepareHost = async (host) => {
     const [idImage, nationalAddressImage] = await Promise.all([
-      uploadDocument({ files: host.idFiles, currentValue: host.idImage }),
-      uploadDocument({ files: host.nationalAddressFiles, currentValue: host.nationalAddressImage }),
+      uploadDocument({ files: host.idFiles, currentValue: host.idImage, documentType: "HOST_ID" }),
+      uploadDocument({ files: host.nationalAddressFiles, currentValue: host.nationalAddressImage, documentType: "HOST_NATIONAL_ADDRESS" }),
     ]);
     const { idFiles, nationalAddressFiles, ...hostData } = host;
     return { ...hostData, idImage, nationalAddressImage };

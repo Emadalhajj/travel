@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import test from "node:test";
 
 import { USER_ROLES } from "../../constants/auth/roles.js";
-import { createAuthServiceLayer } from "../../services/auth/auth-service.js";
+import { createAuthServiceLayer, sanitizeUser } from "../../services/auth/auth-service.js";
 import {
   changePasswordValidation,
   forgotPasswordValidation,
@@ -58,6 +58,7 @@ const createService = (store, overrides = {}) => createAuthServiceLayer({
   tokenSigner: (payload) => `token:${payload.userId}`,
   emailSender: async () => {},
   environment: { FRONTEND_URL: "http://frontend.test" },
+  revokeRefreshSessions: async () => {},
   ...overrides,
 });
 
@@ -65,6 +66,50 @@ test("register rejects public role input and passwords shorter than six", () => 
   const base = { username: "customer", email: "USER@example.com", password: "secret" };
   assert.ok(resisterValidation.validate({ ...base, role: USER_ROLES.SUPER_ADMIN }).error);
   assert.ok(resisterValidation.validate({ ...base, password: "12345" }).error);
+});
+
+test("auth response sanitizer removes every security credential field", () => {
+  const user = sanitizeUser({
+    _id: "one",
+    email: "user@example.com",
+    password: "hash",
+    resetPasswordToken: "reset-hash",
+    resetPasswordExpires: new Date(),
+    googleId: "google-id",
+    passwordChangedAt: new Date(),
+  });
+  for (const field of [
+    "password",
+    "resetPasswordToken",
+    "resetPasswordExpires",
+    "googleId",
+    "passwordChangedAt",
+  ]) assert.equal(user[field], undefined);
+});
+
+test("login and profile responses never expose selected security metadata", async () => {
+  const store = createUserStore([{
+    _id: "one",
+    email: "user@example.com",
+    password: "hashed:correct",
+    resetPasswordToken: "reset-hash",
+    resetPasswordExpires: new Date(),
+    googleId: "google-id",
+    passwordChangedAt: new Date(Date.now() - 5000),
+  }]);
+  const service = createService(store);
+
+  const login = await service.loginUser({ email: "user@example.com", password: "correct" });
+  const profile = await service.updateMyProfile({ userId: "one", data: { username: "updated" } });
+  for (const response of [login.user, profile]) {
+    for (const field of [
+      "password",
+      "resetPasswordToken",
+      "resetPasswordExpires",
+      "googleId",
+      "passwordChangedAt",
+    ]) assert.equal(response[field], undefined);
+  }
 });
 
 test("register normalizes email and always creates a user role", async () => {
@@ -142,11 +187,39 @@ test("password change validates length and rejects wrong current password", asyn
 
 test("successful password change stores the new password", async () => {
   const store = createUserStore([{ _id: "one", email: "user@example.com", password: "hashed:correct" }]);
-  const service = createService(store);
+  const revocations = [];
+  const service = createService(store, {
+    revokeRefreshSessions: async (value) => { revocations.push(value); },
+  });
   await service.changeMyPassword({ userId: "one", currentPassword: "correct", newPassword: "new-secret" });
   assert.equal(store.rows[0].password, "hashed:new-secret");
+  assert.ok(store.rows[0].passwordChangedAt instanceof Date);
+  assert.deepEqual(revocations, [{ userId: "one", reason: "PASSWORD_CHANGED" }]);
   const result = await service.loginUser({ email: "user@example.com", password: "new-secret" });
   assert.equal(result.token, "token:one");
+});
+
+test("tokens issued after a password change advance beyond timestamp precision", async () => {
+  const passwordChangedAt = new Date("2026-09-27T12:00:00.900Z");
+  const store = createUserStore([{
+    _id: "one",
+    email: "user@example.com",
+    password: "hashed:correct",
+    passwordChangedAt,
+  }]);
+  let payload;
+  let tokenOptions;
+  const service = createService(store, {
+    tokenSigner: (value, _secret, options) => {
+      payload = value;
+      tokenOptions = options;
+      return "signed";
+    },
+  });
+
+  await service.loginUser({ email: "user@example.com", password: "correct" });
+  assert.ok(payload.iat > Math.floor(passwordChangedAt.getTime() / 1000));
+  assert.equal(tokenOptions.expiresIn, "15m");
 });
 
 test("password recovery validates input and does not reveal unknown emails", async () => {
@@ -162,8 +235,10 @@ test("password recovery sends a short-lived link and consumes it once", async ()
     { _id: "one", email: "user@example.com", password: "hashed:old-secret" },
   ]);
   let emailMessage = null;
+  const revocations = [];
   const service = createService(store, {
     emailSender: async (message) => { emailMessage = message; },
+    revokeRefreshSessions: async (value) => { revocations.push(value); },
   });
 
   await service.requestPasswordReset({ email: "user@example.com" });
@@ -177,7 +252,9 @@ test("password recovery sends a short-lived link and consumes it once", async ()
 
   await service.resetPassword({ token, password: "new-secret" });
   assert.equal(store.rows[0].password, "hashed:new-secret");
+  assert.ok(store.rows[0].passwordChangedAt instanceof Date);
   assert.equal(store.rows[0].resetPasswordToken, undefined);
+  assert.deepEqual(revocations, [{ userId: "one", reason: "PASSWORD_RESET" }]);
   await assert.rejects(
     () => service.resetPassword({ token, password: "another-secret" }),
     ({ statusCode, field }) => statusCode === 400 && field === "token",

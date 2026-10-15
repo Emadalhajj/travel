@@ -13,25 +13,34 @@ export default function AttachmentPreviewCard({ label, value, isArabic = true })
   const url = attachment ? (isPrivate ? privatePath : formatImagePath(attachment)) : "";
   const isImage = /\.(jpe?g|png|gif|webp)(?:\?.*)?$/i.test(url);
   const [authorizedUrl, setAuthorizedUrl] = useState("");
+  const [previewError, setPreviewError] = useState("");
 
   useEffect(() => {
     if (!isPrivate || !isImage) return undefined;
     let active = true;
     let objectUrl = "";
+    setPreviewError("");
     fetchPrivateFileObjectUrl(url).then((createdUrl) => {
       objectUrl = createdUrl;
       if (active) setAuthorizedUrl(objectUrl);
-    }).catch(() => {});
+    }).catch(() => {
+      if (active) setPreviewError(isArabic ? "تعذر تحميل المرفق" : "Unable to load attachment");
+    });
     return () => {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [isImage, isPrivate, url]);
+  }, [isArabic, isImage, isPrivate, url]);
 
   const openAttachment = async (event) => {
     if (!isPrivate) return;
     event.preventDefault();
-    await openPrivateFile(url);
+    setPreviewError("");
+    try {
+      await openPrivateFile(url);
+    } catch {
+      setPreviewError(isArabic ? "تعذر فتح المرفق" : "Unable to open attachment");
+    }
   };
 
   return (
@@ -42,6 +51,7 @@ export default function AttachmentPreviewCard({ label, value, isArabic = true })
             {isImage && (!isPrivate || authorizedUrl) ? <img src={isPrivate ? authorizedUrl : url} alt={label} loading="lazy" decoding="async" className="h-full w-full object-cover transition group-hover:scale-[1.02]" /> : <FileText size={42} className="text-red-500" />}
           </div>
           <div className="p-3"><p className="text-xs font-semibold text-slate-500">{label}</p><p className="mt-1 text-sm font-bold text-emerald-700">{isArabic ? "عرض ومعاينة المرفق" : "View attachment"}</p></div>
+          {previewError && <p className="px-3 pb-3 text-xs font-semibold text-red-600">{previewError}</p>}
         </a>
       ) : (
         <div className="flex min-h-32 flex-col items-center justify-center p-4 text-center"><ImageIcon size={30} className="text-slate-300" /><p className="mt-2 text-xs font-semibold text-slate-500">{label}</p><p className="mt-1 text-sm text-slate-400">{isArabic ? "غير مرفق" : "Not attached"}</p></div>

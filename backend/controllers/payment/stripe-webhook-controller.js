@@ -13,6 +13,9 @@ import {
 import {
   constructStripeWebhookEvent,
 } from "../../services/payment/stripe-service.js";
+import {
+  finalizePendingRefundService,
+} from "../../services/payment/payment-transaction-admin-service.js";
 
 const HANDLED_STRIPE_EVENTS = new Set([
   "checkout.session.completed",
@@ -21,6 +24,7 @@ const HANDLED_STRIPE_EVENTS = new Set([
   "payment_intent.amount_capturable_updated",
   "payment_intent.payment_failed",
   "payment_intent.canceled",
+  "refund.updated",
 ]);
 
 const resolvePaymentReference = (payload) => {
@@ -80,6 +84,30 @@ export const handleStripeWebhook = async (req, res, next) => {
       String(transaction.paymentProvider || "") !== String(provider._id)
     ) {
       throw new AppError("STRIPE_PROVIDER_MISMATCH", 400, "providerCode");
+    }
+
+    if (event.type === "refund.updated") {
+      const refund = event.data?.object || {};
+      if (["succeeded", "failed", "canceled"].includes(refund.status)) {
+        await finalizePendingRefundService({
+          transactionId: transaction._id,
+          succeeded: refund.status === "succeeded",
+          providerResult: {
+            operationStatus:
+              refund.status === "succeeded" ? "SUCCESS" : "FAILED",
+            resultCode: refund.status,
+            providerReference: transaction.providerReference,
+            operationReference: refund.id || "",
+            amount: Number(refund.amount || 0) / 100,
+            currency: String(refund.currency || transaction.currency || "").toUpperCase(),
+            timestamp: refund.created
+              ? new Date(refund.created * 1000).toISOString()
+              : null,
+          },
+          req,
+        });
+      }
+      return res.status(200).json({ received: true });
     }
 
     await completeProviderPaymentService({

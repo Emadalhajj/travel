@@ -32,6 +32,7 @@ import AppError from "../utils/AppError.js";
 
 import { generateVoucherNumber } from "../utils/generateVoucherNumber.js";
 import { generateVoucherPdf } from "../services/voucher-pdf-service.js";
+import { getDocumentIssuerIdentityService } from "./document-branding-service.js";
 
 // import { VOUCHER_STATUS } from "../../vouchers/voucher-status.js";
 import  { VOUCHER_STATUS} from '../constants/voucher-status.js'
@@ -68,8 +69,14 @@ export const createVoucherForBooking = async ({
   locale = "ar",
   privateDocument = false,
   operationalBoundary = false,
+  dependencies = {},
 }) => {
-  const booking = await Booking.findOne({
+  const BookingModel = dependencies.BookingModel || Booking;
+  const VoucherModel = dependencies.VoucherModel || Voucher;
+  const renderVoucherPdf = dependencies.generateVoucherPdf || generateVoucherPdf;
+  const resolveIssuerIdentity = dependencies.getDocumentIssuerIdentity || getDocumentIssuerIdentityService;
+  const registerServiceDocument = dependencies.registerServiceDocument || registerGeneratedServiceDocumentService;
+  const booking = await BookingModel.findOne({
     _id: bookingId,
     isDeleted: false,
   });
@@ -78,7 +85,7 @@ export const createVoucherForBooking = async ({
     throw new AppError("BOOKING_NOT_FOUND", 404, "bookingId");
   }
 
-  const existingVoucher = await Voucher.findOne({
+  const existingVoucher = await VoucherModel.findOne({
     booking: bookingId,
     isDeleted: false,
   });
@@ -91,17 +98,19 @@ export const createVoucherForBooking = async ({
   }
 
   const voucherNumber = existingVoucher?.voucherNumber || generateVoucherNumber();
+  const issuerIdentity = await resolveIssuerIdentity();
 
-  const pdfResult = await generateVoucherPdf({
+  const pdfResult = await renderVoucherPdf({
     voucherNumber,
     booking,
     locale,
     privateDocument,
+    issuerIdentity,
   });
 
   let pdfUrl = pdfResult;
   if (privateDocument) {
-    const serviceDocument = await registerGeneratedServiceDocumentService({
+    const serviceDocument = await registerServiceDocument({
       booking,
       documentType: "voucher",
       originalName: pdfResult.originalName,
@@ -126,7 +135,7 @@ export const createVoucherForBooking = async ({
   }
 
   try {
-    return await Voucher.create({
+    return await VoucherModel.create({
       voucherNumber,
       booking: booking._id,
       customer: {
@@ -140,7 +149,7 @@ export const createVoucherForBooking = async ({
     });
   } catch (error) {
     if (error?.code !== 11000) throw error;
-    const winner = await Voucher.findOne({
+    const winner = await VoucherModel.findOne({
       booking: booking._id,
       isDeleted: false,
     });

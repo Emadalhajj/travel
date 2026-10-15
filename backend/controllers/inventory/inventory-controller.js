@@ -28,10 +28,15 @@ import { buildPagination } from "../../utils/Builders/buildPagination.js";
 import AppError from "../../utils/AppError.js";
 import { isArabicRequest } from "../../utils/getRequestLanguage.js";
 import {
+  buildContiguousInventoryPeriods,
   getDatesBetween,
   normalizeInventoryDate,
+  softDeleteAdminInventoryPeriod,
+  softDeleteAdminInventory,
+  updateAdminInventory,
+  upsertAdminInventoryPeriod,
 } from "../../services/booking/inventory-service.js";
-import { createRoomTypeInventoryForPeriod } from "../../services/booking/inventory-service.js";
+import { INVENTORY_TYPES } from "../../constants/inventory/inventory-types.js";
 
 /*
 =====================================================
@@ -62,7 +67,7 @@ export const getAllInventory = asyncHandler(async (req, res) => {
     }
 
     if (req.query.endDate) {
-      filter.date.$lte = normalizeInventoryDate(req.query.endDate);
+      filter.date.$lt = normalizeInventoryDate(req.query.endDate);
     }
   }
 
@@ -106,10 +111,13 @@ export const createInventory = asyncHandler(async (req, res) => {
     startDate,
     endDate,
     total,
-    reserved,
     blocked,
     notes,
   } = req.body || {};
+
+  if (inventoryType === INVENTORY_TYPES.TRIP_DEPARTURE) {
+    throw new AppError("INVENTORY_PERIOD_TYPE_UNSUPPORTED", 400, "inventoryType");
+  }
 
   const inventoryDates =
     startDate || endDate
@@ -122,6 +130,18 @@ export const createInventory = asyncHandler(async (req, res) => {
       400,
       "dates",
     );
+  }
+
+  const nextTotal = Number(total);
+  const nextBlocked = Number(blocked || 0);
+  if (
+    !Number.isFinite(nextTotal) ||
+    nextTotal < 0 ||
+    !Number.isFinite(nextBlocked) ||
+    nextBlocked < 0 ||
+    nextBlocked > nextTotal
+  ) {
+    throw new AppError("INVENTORY_CAPACITY_BELOW_CONSUMED", 409, "total");
   }
 
   const existingItems = await Inventory.find({
@@ -144,15 +164,13 @@ export const createInventory = asyncHandler(async (req, res) => {
       inventoryType,
       itemId,
       date: inventoryDate,
-      total,
-      reserved,
-      blocked,
+      total: nextTotal,
+      reserved: 0,
+      blocked: nextBlocked,
       notes,
       available: Math.max(
         0,
-        Number(total || 0) -
-          Number(reserved || 0) -
-          Number(blocked || 0),
+        nextTotal - nextBlocked,
       ),
       isActive: true,
     isDeleted: false,
@@ -178,80 +196,33 @@ UPSERT INVENTORY PERIOD
 export const upsertInventoryPeriod = asyncHandler(async (req, res) => {
   const isArabic = isArabicRequest(req);
 
-  const {
-    inventoryType,
-    itemId,
-    startDate,
-    endDate,
-    total,
-    reserved,
-    blocked,
-    notes,
-  } = req.body || {};
-
-  if (!inventoryType || !itemId || !startDate || !endDate) {
-    throw new AppError(
-      "INVENTORY_DATA_INCOMPLETE",
-      400,
-      "inventory",
-    );
-  }
-
-  const inventoryDates = getDatesBetween({ startDate, endDate });
-
-  if (!inventoryDates.length) {
-    throw new AppError(
-      "INVENTORY_PERIOD_INVALID",
-      400,
-      "dates",
-    );
-  }
-
-  const operations = inventoryDates.map((inventoryDate) => ({
-    updateOne: {
-      filter: {
-        inventoryType,
-        itemId,
-        date: inventoryDate,
-      },
-      update: {
-        $set: {
-          total,
-          reserved,
-          blocked,
-          notes,
-          available: Math.max(
-            0,
-            Number(total || 0) -
-              Number(reserved || 0) -
-              Number(blocked || 0),
-          ),
-          isActive: true,
-          isDeleted: false,
-          deletedAt: null,
-          deletedBy: null,
-          updatedBy: req.user?._id,
-        },
-        $setOnInsert: {
-          createdBy: req.user?._id,
-        },
-      },
-      upsert: true,
-    },
-  }));
-
-  await Inventory.bulkWrite(operations);
+  const data = await upsertAdminInventoryPeriod({
+    ...(req.body || {}),
+    userId: req.user?._id,
+  });
 
   res.status(200).json({
     success: true,
     message: isArabic
       ? "تم حفظ مخزون الفترة بنجاح"
       : "Inventory period saved successfully",
-    data: {
-      count: inventoryDates.length,
-      startDate,
-      endDate,
-    },
+    data,
+  });
+});
+
+export const deleteInventoryPeriod = asyncHandler(async (req, res) => {
+  const isArabic = isArabicRequest(req);
+  const data = await softDeleteAdminInventoryPeriod({
+    ...(req.body || {}),
+    userId: req.user?._id,
+  });
+
+  res.status(200).json({
+    success: true,
+    message: isArabic
+      ? "تم حذف فترة المخزون بنجاح"
+      : "Inventory period deleted successfully",
+    data,
   });
 });
 
@@ -264,27 +235,11 @@ UPDATE INVENTORY
 export const updateInventory = asyncHandler(async (req, res) => {
   const isArabic = isArabicRequest(req);
 
-  const inventory = await Inventory.findById(req.params.id);
-
-  if (!inventory) {
-    throw new AppError(
-      "INVENTORY_NOT_FOUND",
-      404,
-      "inventory",
-    );
-  }
-
-  const allowedFields = ["total", "reserved", "blocked", "notes", "isActive"];
-
-  allowedFields.forEach((field) => {
-    if (req.body[field] !== undefined) {
-      inventory[field] = req.body[field];
-    }
+  const inventory = await updateAdminInventory({
+    inventoryId: req.params.id,
+    data: req.body,
+    userId: req.user?._id,
   });
-
-  inventory.updatedBy = req.user?._id;
-
-  await inventory.save();
 
   res.status(200).json({
     success: true,
@@ -302,47 +257,16 @@ DELETE INVENTORY
 export const deleteInventory = asyncHandler(async (req, res) => {
   const isArabic = isArabicRequest(req);
 
-  const inventory = await Inventory.findById(req.params.id);
-
-  if (!inventory) {
-    throw new AppError(
-      "INVENTORY_NOT_FOUND",
-      404,
-      "inventory",
-    );
-  }
-
-  await inventory.deleteOne();
+  await softDeleteAdminInventory({
+    inventoryId: req.params.id,
+    userId: req.user?._id,
+  });
 
   res.status(200).json({
     success: true,
     message: isArabic ? "تم حذف المخزون بنجاح" : "Inventory deleted successfully",
   });
 });
-
-// ===================================================== createRoomTypeInventory 
-
-export const createRoomTypeInventory = async (req, res, next) => {
-  try {
-    const { roomTypeId, startDate, endDate, totalRooms } = req.body || {};
-
-    const result = await createRoomTypeInventoryForPeriod({
-      roomTypeId,
-      startDate,
-      endDate,
-      totalRooms,
-      createdBy: req.user?._id,
-    });
-
-    res.status(201).json({
-      success: true,
-      message: "Room type inventory created successfully",
-      data: result,
-    });
-  } catch (error) {
-    next(error);
-  }
-};
 
 //===================================================== getInventoryPeriods
 
@@ -367,82 +291,20 @@ export const getInventoryPeriods = asyncHandler(async (req, res) => {
     }
 
     if (req.query.endDate) {
-      filter.date.$lte = normalizeInventoryDate(req.query.endDate);
+      filter.date.$lt = normalizeInventoryDate(req.query.endDate);
     }
   }
 
-  const page = Number(req.query.page) || 1;
-  const limit = Number(req.query.limit) || 10;
-  const skip = (page - 1) * limit;
-
-  const pipeline = [
-    { $match: filter },
-
-    {
-      $group: {
-        _id: {
-          inventoryType: "$inventoryType",
-          itemId: "$itemId",
-          total: "$total",
-          reserved: "$reserved",
-          blocked: "$blocked",
-          available: "$available",
-          isActive: "$isActive",
-        },
-        startDate: { $min: "$date" },
-        endDate: { $max: "$date" },
-        daysCount: { $sum: 1 },
-        totalQuantity: { $sum: "$total" },
-        reservedQuantity: { $sum: "$reserved" },
-        blockedQuantity: { $sum: "$blocked" },
-        availableQuantity: { $sum: "$available" },
-      },
-    },
-
-    {
-      $project: {
-        _id: {
-          $concat: [
-            "$_id.inventoryType",
-            "-",
-            { $toString: "$_id.itemId" },
-            "-",
-            { $toString: "$startDate" },
-            "-",
-            { $toString: "$endDate" },
-          ],
-        },
-        inventoryType: "$_id.inventoryType",
-        itemId: "$_id.itemId",
-        total: "$_id.total",
-        reserved: "$_id.reserved",
-        blocked: "$_id.blocked",
-        available: "$_id.available",
-        isActive: "$_id.isActive",
-        startDate: 1,
-        endDate: 1,
-        daysCount: 1,
-        totalQuantity: 1,
-        reservedQuantity: 1,
-        blockedQuantity: 1,
-        availableQuantity: 1,
-      },
-    },
-
-    { $sort: { startDate: 1 } },
-
-    {
-      $facet: {
-        data: [{ $skip: skip }, { $limit: limit }],
-        total: [{ $count: "count" }],
-      },
-    },
-  ];
-
-  const result = await Inventory.aggregate(pipeline);
-
-  const data = result[0]?.data || [];
-  const total = result[0]?.total?.[0]?.count || 0;
+  const { page, skip, limit } = buildPagination(req.query);
+  const dailyInventory = await Inventory.find(filter)
+    .select(
+      "inventoryType itemId date total reserved blocked available notes isActive",
+    )
+    .sort({ inventoryType: 1, itemId: 1, date: 1 })
+    .lean();
+  const periods = buildContiguousInventoryPeriods(dailyInventory);
+  const total = periods.length;
+  const data = periods.slice(skip, skip + limit);
 
   res.status(200).json({
     success: true,

@@ -26,7 +26,11 @@ Umrah Program Service
 =====================================================
 */
 
+import mongoose from "mongoose";
 import UmrahProgram from "../../models/umrah-programs/umrah-program-model.js";
+import DraftBooking from "../../models/draft-bookings/draft-booking-model.js";
+import Booking from "../../models/booking/booking-model.js";
+import InventoryHold from "../../models/inventory-hold-model.js";
 
 import { buildUmrahProgramFilter } from "../../utils/buildUmrahProgramFilter.js";
 import { buildUmrahProgramSort } from "../../utils/buildUmrahProgramSort.js";
@@ -39,13 +43,146 @@ import {
 } from "../../utils/softDelete.js";
 
 import { createAuditLog } from "../audit/audit-log-service.js";
+import { deleteImagesFromDisk } from "../../utils/imageManager.js";
 
 import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
 import { AUDIT_ENTITIES } from "../../constants/audit/audit-entities.js";
+import { validateReadyPackageCompositionForPublication } from "./ready-package-composition-service.js";
 
 import {
   UMRAH_PROGRAM_STATUS,
 } from "../../constants/umrah-programs/umrah-program-status.js";
+import { DRAFT_BOOKING_STATUS } from "../../constants/draft-bookings/draft-booking-status.js";
+import { BOOKING_STATUS } from "../../constants/booking/booking-status.js";
+import { INVENTORY_HOLD_STATUSES } from "../../constants/inventory/inventory-hold-statuses.js";
+
+const EDITABLE_PROGRAM_FIELDS = [
+  "nameAr", "nameEn", "descriptionAr", "descriptionEn",
+  "shortDescriptionAr", "shortDescriptionEn", "serviceLevel", "type",
+  "startDate", "endDate", "durationDays", "makkahNights", "madinahNights",
+  "pricing", "pricingPolicy", "hotel", "transport", "visa", "includes",
+  "excludes", "items", "availabilityPeriod", "termsAr", "termsEn",
+  "images", "isFeatured",
+];
+
+export const PUBLIC_PROGRAM_DETAIL_PROJECTION = {
+  _id: 1,
+  nameAr: 1,
+  nameEn: 1,
+  shortDescriptionAr: 1,
+  shortDescriptionEn: 1,
+  descriptionAr: 1,
+  descriptionEn: 1,
+  serviceLevel: 1,
+  type: 1,
+  status: 1,
+  startDate: 1,
+  endDate: 1,
+  durationDays: 1,
+  makkahNights: 1,
+  madinahNights: 1,
+  "pricing.totalPrice": 1,
+  "pricing.currency": 1,
+  "capacity.availableSeats": 1,
+  "items.productId": 1,
+  "items.category": 1,
+  "items.categoryLabel": 1,
+  "items.nameAr": 1,
+  "items.nameEn": 1,
+  "items.descriptionAr": 1,
+  "items.descriptionEn": 1,
+  "items.image": 1,
+  "items.priceAtTime": 1,
+  "items.quantity": 1,
+  "items.currency": 1,
+  includes: 1,
+  excludes: 1,
+  termsAr: 1,
+  termsEn: 1,
+  images: 1,
+};
+
+const assertValidProgramId = (programId) => {
+  if (!mongoose.Types.ObjectId.isValid(programId)) {
+    throw new AppError("INVALID_PROGRAM_ID", 400, "id");
+  }
+};
+
+const pickEditableProgramFields = (data = {}) => Object.fromEntries(
+  EDITABLE_PROGRAM_FIELDS
+    .filter((field) => Object.hasOwn(data, field))
+    .map((field) => [field, data[field]]),
+);
+
+const buildCreateProgramData = ({ data, userId }) => {
+  const editable = pickEditableProgramFields(data);
+  const totalSeats = Number(data?.capacity?.totalSeats);
+
+  return {
+    ...editable,
+    status: UMRAH_PROGRAM_STATUS.DRAFT,
+    isActive: false,
+    capacity: {
+      totalSeats,
+      bookedSeats: 0,
+      availableSeats: totalSeats,
+    },
+    createdBy: userId || null,
+    updatedBy: null,
+  };
+};
+
+const toPlainProgram = (program) =>
+  typeof program?.toObject === "function" ? program.toObject() : { ...program };
+
+const imageUrl = (image) => typeof image === "string" ? image : image?.url || "";
+
+export const sanitizeUmrahProgramAudit = (program) => {
+  if (!program) return null;
+  const source = toPlainProgram(program);
+  return {
+    _id: source._id,
+    nameAr: source.nameAr,
+    nameEn: source.nameEn,
+    status: source.status,
+    isActive: source.isActive,
+    isDeleted: source.isDeleted,
+    startDate: source.startDate,
+    endDate: source.endDate,
+    pricing: source.pricing ? {
+      totalPrice: source.pricing.totalPrice,
+      currency: source.pricing.currency,
+    } : undefined,
+    capacity: source.capacity ? {
+      totalSeats: source.capacity.totalSeats,
+      bookedSeats: source.capacity.bookedSeats,
+      availableSeats: source.capacity.availableSeats,
+    } : undefined,
+    images: Array.isArray(source.images)
+      ? source.images.map((image) => ({ url: imageUrl(image) })).filter(({ url }) => url)
+      : [],
+    items: Array.isArray(source.items)
+      ? source.items.map((item) => ({
+          productId: item?.productId,
+          category: item?.category,
+          quantity: item?.quantity,
+          nameAr: item?.nameAr,
+          nameEn: item?.nameEn,
+        }))
+      : [],
+  };
+};
+
+const auditUmrahProgram = ({ req, action, program, before = null, createAudit }) =>
+  createAudit({
+    req,
+    action,
+    entity: AUDIT_ENTITIES.UMRAH_PROGRAM,
+    entityId: program._id,
+    before: sanitizeUmrahProgramAudit(before),
+    after: sanitizeUmrahProgramAudit(program),
+    metadata: { module: "umrah-programs" },
+  });
 
 /*
 =====================================================
@@ -64,23 +201,25 @@ createUmrahProgram
 =====================================================
 */
 
-export const createUmrahProgram = async ({ data, userId, req }) => {
-  const program = await UmrahProgram.create({
-    ...data,
-    createdBy: userId || null,
-  });
+export const createUmrahProgram = async ({
+  data,
+  userId,
+  req,
+  uploadedImages = [],
+  dependencies = {},
+}) => {
+  const createProgram = dependencies.createProgram || ((payload) => UmrahProgram.create(payload));
+  const createAudit = dependencies.createAudit || createAuditLog;
+  const deleteImages = dependencies.deleteImages || deleteImagesFromDisk;
+  let program;
+  try {
+    program = await createProgram(buildCreateProgramData({ data, userId }));
+  } catch (error) {
+    if (uploadedImages.length) await deleteImages(uploadedImages).catch(() => undefined);
+    throw error;
+  }
 
-  await createAuditLog({
-    req,
-    action: AUDIT_ACTIONS.CREATE,
-    entity: AUDIT_ENTITIES.UMRAH_PROGRAM,
-    entityId: program._id,
-    before: null,
-    after: program.toObject(),
-    metadata: {
-      module: "umrah-programs",
-    },
-  });
+  await auditUmrahProgram({ req, action: AUDIT_ACTIONS.CREATE, program, createAudit });
 
   return program;
 };
@@ -206,15 +345,19 @@ export const buildPublicProgramListPipeline = ({
 ];
 
 export const getPublicUmrahProgramById = async (programId) => {
+  assertValidProgramId(programId);
+
   const program = await UmrahProgram.findOne({
     _id: programId,
     isDeleted: false,
     isActive: true,
     status: UMRAH_PROGRAM_STATUS.ACTIVE,
-  });
+  })
+    .select(PUBLIC_PROGRAM_DETAIL_PROJECTION)
+    .lean();
 
   if (!program) {
-    throw new Error("Umrah program not found");
+    throw new AppError("PROGRAM_NOT_FOUND", 404, "id");
   }
 
   return program;
@@ -230,6 +373,8 @@ getUmrahProgramById
 */
 
 export const getUmrahProgramById = async (programId) => {
+  assertValidProgramId(programId);
+
   const program = await UmrahProgram.findOne({
     _id: programId,
     isDeleted: false,
@@ -267,8 +412,16 @@ export const updateUmrahProgram = async ({
   data,
   userId,
   req,
+  uploadedImages = [],
+  deletedImages = [],
+  dependencies = {},
 }) => {
-  const program = await UmrahProgram.findOne({
+  assertValidProgramId(programId);
+
+  const findProgram = dependencies.findProgram || ((filter) => UmrahProgram.findOne(filter));
+  const createAudit = dependencies.createAudit || createAuditLog;
+  const deleteImages = dependencies.deleteImages || deleteImagesFromDisk;
+  const program = await findProgram({
     _id: programId,
     isDeleted: false,
   });
@@ -277,25 +430,40 @@ export const updateUmrahProgram = async ({
     throw new Error("Umrah program not found");
   }
 
-  const before = program.toObject();
+  const before = toPlainProgram(program);
+  const deletedUrls = new Set(deletedImages.map(imageUrl).filter(Boolean));
+  const currentImages = Array.isArray(program.images) ? program.images : [];
+  const supersededImages = currentImages.filter((image) => deletedUrls.has(imageUrl(image)));
 
-  Object.assign(program, data);
+  const editable = pickEditableProgramFields(data);
+  Object.assign(program, editable);
+
+  if (data?.capacity && Object.hasOwn(data.capacity, "totalSeats")) {
+    const totalSeats = Number(data.capacity.totalSeats);
+    const bookedSeats = Number(program.capacity?.bookedSeats || 0);
+
+    if (totalSeats < bookedSeats) {
+      throw new AppError("PROGRAM_CAPACITY_BELOW_BOOKED", 409, "capacity.totalSeats", {
+        bookedSeats,
+      });
+    }
+
+    program.capacity.totalSeats = totalSeats;
+  }
 
   program.updatedBy = userId || null;
 
-  await program.save();
+  try {
+    await program.save();
+  } catch (error) {
+    if (uploadedImages.length) await deleteImages(uploadedImages).catch(() => undefined);
+    throw error;
+  }
 
-  await createAuditLog({
-    req,
-    action: AUDIT_ACTIONS.UPDATE,
-    entity: AUDIT_ENTITIES.UMRAH_PROGRAM,
-    entityId: program._id,
-    before,
-    after: program.toObject(),
-    metadata: {
-      module: "umrah-programs",
-    },
-  });
+  await auditUmrahProgram({ req, action: AUDIT_ACTIONS.UPDATE, program, before, createAudit });
+  if (supersededImages.length) {
+    await deleteImages(supersededImages.map(imageUrl)).catch(() => undefined);
+  }
 
   return program;
 };
@@ -320,7 +488,10 @@ export const changeUmrahProgramStatus = async ({
   status,
   userId,
   req,
+  dependencies = {},
 }) => {
+  assertValidProgramId(programId);
+
   const program = await UmrahProgram.findOne({
     _id: programId,
     isDeleted: false,
@@ -330,9 +501,39 @@ export const changeUmrahProgramStatus = async ({
     throw new Error("Umrah program not found");
   }
 
-  const before = program.toObject();
+  const allowedCurrentStatuses = new Set([
+    UMRAH_PROGRAM_STATUS.DRAFT,
+    UMRAH_PROGRAM_STATUS.ACTIVE,
+    UMRAH_PROGRAM_STATUS.INACTIVE,
+  ]);
+  const allowedRequestedStatuses = new Set([
+    UMRAH_PROGRAM_STATUS.ACTIVE,
+    UMRAH_PROGRAM_STATUS.INACTIVE,
+  ]);
+
+  if (!allowedCurrentStatuses.has(program.status) || !allowedRequestedStatuses.has(status)) {
+    throw new AppError("INVALID_UMRAH_PROGRAM_STATUS_TRANSITION", 409, "status", {
+      currentStatus: program.status,
+      requestedStatus: status,
+    });
+  }
+
+  if (
+    status === UMRAH_PROGRAM_STATUS.ACTIVE &&
+    Number(program.capacity?.availableSeats || 0) <= 0
+  ) {
+    throw new AppError("PROGRAM_CAPACITY_INSUFFICIENT", 409, "status");
+  }
+
+  if (status === UMRAH_PROGRAM_STATUS.ACTIVE) {
+    const validateComposition = dependencies.validateComposition || validateReadyPackageCompositionForPublication;
+    await validateComposition({ program });
+  }
+
+  const before = toPlainProgram(program);
 
   program.status = status;
+  program.isActive = status === UMRAH_PROGRAM_STATUS.ACTIVE;
   program.updatedBy = userId || null;
 
   await program.save();
@@ -342,8 +543,8 @@ export const changeUmrahProgramStatus = async ({
     action: AUDIT_ACTIONS.STATUS_CHANGE,
     entity: AUDIT_ENTITIES.UMRAH_PROGRAM,
     entityId: program._id,
-    before,
-    after: program.toObject(),
+    before: sanitizeUmrahProgramAudit(before),
+    after: sanitizeUmrahProgramAudit(program),
     metadata: {
       newStatus: status,
     },
@@ -373,6 +574,7 @@ export const reserveProgramSeats = async ({
   seats = 1,
   req,
 }) => {
+  assertValidProgramId(programId);
   const requestedSeats = normalizeRequestedSeats(seats);
 
   for (let attempt = 0; attempt < PROGRAM_CAPACITY_UPDATE_RETRIES; attempt += 1) {
@@ -437,8 +639,8 @@ export const reserveProgramSeats = async ({
       action: AUDIT_ACTIONS.UPDATE,
       entity: AUDIT_ENTITIES.UMRAH_PROGRAM,
       entityId: program._id,
-      before,
-      after: program.toObject(),
+      before: sanitizeUmrahProgramAudit(before),
+      after: sanitizeUmrahProgramAudit(program),
       metadata: { operation: "reserve_seats", seats: requestedSeats },
     });
 
@@ -479,13 +681,11 @@ export const releaseProgramSeats = async ({
   seats = 1,
   req,
 }) => {
+  assertValidProgramId(programId);
   const requestedSeats = normalizeRequestedSeats(seats);
 
   for (let attempt = 0; attempt < PROGRAM_CAPACITY_UPDATE_RETRIES; attempt += 1) {
-    const before = await UmrahProgram.findOne({
-      _id: programId,
-      isDeleted: false,
-    }).lean();
+    const before = await UmrahProgram.findOne({ _id: programId }).lean();
 
     if (!before) {
       throw new AppError("PROGRAM_NOT_FOUND", 404, "program");
@@ -503,7 +703,7 @@ export const releaseProgramSeats = async ({
       totalSeats,
     );
     const nextStatus =
-      before.status === UMRAH_PROGRAM_STATUS.SOLD_OUT && nextAvailableSeats > 0
+      !before.isDeleted && before.status === UMRAH_PROGRAM_STATUS.SOLD_OUT && nextAvailableSeats > 0
         ? UMRAH_PROGRAM_STATUS.ACTIVE
         : before.status;
     const update = {
@@ -519,7 +719,6 @@ export const releaseProgramSeats = async ({
     const program = await UmrahProgram.findOneAndUpdate(
       {
         _id: programId,
-        isDeleted: false,
         "capacity.totalSeats": totalSeats,
         "capacity.bookedSeats": bookedSeats,
         "capacity.availableSeats": availableSeats,
@@ -535,8 +734,8 @@ export const releaseProgramSeats = async ({
       action: AUDIT_ACTIONS.UPDATE,
       entity: AUDIT_ENTITIES.UMRAH_PROGRAM,
       entityId: program._id,
-      before,
-      after: program.toObject(),
+      before: sanitizeUmrahProgramAudit(before),
+      after: sanitizeUmrahProgramAudit(program),
       metadata: {
         operation: "release_seats",
         requestedSeats,
@@ -569,30 +768,67 @@ export const softDeleteUmrahProgram = async ({
   programId,
   userId,
   req,
+  dependencies = {},
 }) => {
-  const program = await UmrahProgram.findById(programId);
+  assertValidProgramId(programId);
+  const deps = {
+    findProgram: (id) => UmrahProgram.findById(id),
+    hasActiveDraft: (id) => DraftBooking.exists({
+      "program.programId": id,
+      status: { $in: [DRAFT_BOOKING_STATUS.DRAFT, DRAFT_BOOKING_STATUS.PENDING_REVIEW] },
+      isDeleted: { $ne: true },
+    }),
+    hasActiveBooking: (id) => Booking.exists({
+      "bookingItems.program.programId": id,
+      bookingStatus: { $in: [BOOKING_STATUS.DRAFT, BOOKING_STATUS.PENDING, BOOKING_STATUS.CONFIRMED] },
+      isDeleted: { $ne: true },
+    }),
+    hasActiveHold: (id) => InventoryHold.exists({
+      "programReservation.program": id,
+      "programReservation.releasedAt": null,
+      isActive: true,
+      status: { $in: [
+        INVENTORY_HOLD_STATUSES.CREATING,
+        INVENTORY_HOLD_STATUSES.HELD,
+        INVENTORY_HOLD_STATUSES.RELEASING,
+        INVENTORY_HOLD_STATUSES.COMMITTED,
+        INVENTORY_HOLD_STATUSES.RELEASE_FAILED,
+      ] },
+    }),
+    softDelete: softDeleteDocument,
+    createAudit: createAuditLog,
+    ...dependencies,
+  };
+  const program = await deps.findProgram(programId);
 
   if (!program) {
     throw new Error("Umrah program not found");
   }
 
-  const before = program.toObject();
+  const dependencyState = await Promise.all([
+    deps.hasActiveDraft(program._id),
+    deps.hasActiveBooking(program._id),
+    deps.hasActiveHold(program._id),
+  ]);
+  if (Number(program.capacity?.bookedSeats || 0) > 0 || dependencyState.some(Boolean)) {
+    throw new AppError("UMRAH_PROGRAM_HAS_ACTIVE_DEPENDENCIES", 409, "program");
+  }
 
-  const deletedProgram = await softDeleteDocument({
+  const before = toPlainProgram(program);
+  program.status = UMRAH_PROGRAM_STATUS.INACTIVE;
+  program.isActive = false;
+
+  const deletedProgram = await deps.softDelete({
     document: program,
     userId,
   });
 
-  await createAuditLog({
+  await auditUmrahProgram({
     req,
     action: AUDIT_ACTIONS.DELETE,
-    entity: AUDIT_ENTITIES.UMRAH_PROGRAM,
-    entityId: program._id,
+    program: deletedProgram,
     before,
-    after: deletedProgram.toObject(),
-    metadata: {
-      module: "umrah-programs",
-    },
+    createAudit: deps.createAudit,
   });
 
   return deletedProgram;
@@ -608,6 +844,7 @@ restoreUmrahProgram
 */
 
 export const restoreUmrahProgram = async ({ programId, req }) => {
+  assertValidProgramId(programId);
   const program = await UmrahProgram.findById(programId);
 
   if (!program) {
@@ -625,8 +862,8 @@ export const restoreUmrahProgram = async ({ programId, req }) => {
     action: AUDIT_ACTIONS.RESTORE,
     entity: AUDIT_ENTITIES.UMRAH_PROGRAM,
     entityId: program._id,
-    before,
-    after: restoredProgram.toObject(),
+    before: sanitizeUmrahProgramAudit(before),
+    after: sanitizeUmrahProgramAudit(restoredProgram),
     metadata: {
       module: "umrah-programs",
     },

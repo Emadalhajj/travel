@@ -22,9 +22,17 @@ export const validateStartupEnvironment = () => {
   const required = ["DB_URL", "DB_NAME", "JWT_SECRET"];
   if (process.env.NODE_ENV === "production") {
     required.push("FRONTEND_URL", "JWT_EXPIRES_IN");
+    if (String(process.env.VAT_CONFIGURATION_REVIEWED || "").toLowerCase() !== "true") {
+      throw new Error("VAT_CONFIGURATION_REVIEWED=true is required in production");
+    }
   }
   const missing = required.filter((key) => !String(process.env[key] || "").trim());
   if (missing.length) throw new Error(`Missing required environment variables: ${missing.join(", ")}`);
+
+  const authCookieSameSite = String(process.env.AUTH_COOKIE_SAME_SITE || "lax").toLowerCase();
+  if (!["lax", "strict", "none"].includes(authCookieSameSite)) {
+    throw new Error("AUTH_COOKIE_SAME_SITE must be lax, strict, or none");
+  }
 
   const googleValues = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_CALLBACK_URL"];
   const configuredGoogleValues = googleValues.filter((key) => process.env[key]);
@@ -40,11 +48,30 @@ export const validateStartupEnvironment = () => {
     throw new Error("DUFFEL_WEBHOOK_SECRET is required when Duffel is enabled in production");
   }
 
+  const emailEnabled = String(process.env.EMAIL_ENABLED ?? "true").toLowerCase() !== "false";
+  const emailValues = ["EMAIL_HOST", "EMAIL_USER", "EMAIL_PASS", "EMAIL_FROM"];
+  const configuredEmailValues = emailValues.filter((key) =>
+    String(process.env[key] || "").trim(),
+  );
+  if (emailEnabled && process.env.NODE_ENV === "production" && configuredEmailValues.length < emailValues.length) {
+    throw new Error("Email configuration is incomplete while email notifications are enabled");
+  }
+  if (configuredEmailValues.length > 0 && configuredEmailValues.length < emailValues.length) {
+    throw new Error("Email configuration is incomplete");
+  }
+  if (process.env.EMAIL_PORT && (!Number.isInteger(Number(process.env.EMAIL_PORT)) || Number(process.env.EMAIL_PORT) <= 0)) {
+    throw new Error("EMAIL_PORT must be a positive integer");
+  }
+  if (process.env.EMAIL_SECURE && !["true", "false"].includes(String(process.env.EMAIL_SECURE).toLowerCase())) {
+    throw new Error("EMAIL_SECURE must be true or false");
+  }
+
+  const whatsappEnabled = String(process.env.WHATSAPP_ENABLED || "false").toLowerCase() === "true";
   const whatsappValues = ["WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"];
   const configuredWhatsAppValues = whatsappValues.filter((key) =>
     String(process.env[key] || "").trim(),
   );
-  if (configuredWhatsAppValues.length > 0 && configuredWhatsAppValues.length < whatsappValues.length) {
+  if ((whatsappEnabled || configuredWhatsAppValues.length > 0) && configuredWhatsAppValues.length < whatsappValues.length) {
     throw new Error("WhatsApp Cloud API configuration is incomplete");
   }
 

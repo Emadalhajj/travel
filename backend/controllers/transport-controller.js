@@ -6,16 +6,20 @@ import {
   deleteImagesFromDisk,
   updateImageArray,
 } from "../utils/imageManager.js";
-import Trip from "../models/transportition/trip-model.js";
+import AppError from "../utils/AppError.js";
 
 import { buildSearchQuery } from "../utils/Builders/buildSearchQuery.js";
 import { buildSort } from "../utils/Builders/buildSort.js";
 import { buildPagination } from "../utils/Builders/buildPagination.js";
 import { assertTransportCapacityCanBeReduced } from "../services/transports/transport-capacity-service.js";
+import { retireTransportService } from "../services/transports/transport-service.js";
 
 //get all transportations
-export const getAllTransports = asyncHandler(async (req, res) => {
-  const { search, type, fromCity, toCity, isActive } = req.query;
+const PUBLIC_TRANSPORT_FIELDS =
+  "_id vehicleType nameAr nameEn descriptionAr descriptionEn capacity specs features images isAlwaysAvailable";
+
+const buildTransportListFilter = (req, { publicRead = false } = {}) => {
+  const { search, vehicleType, type, fromCity, toCity, isActive } = req.query;
   //  1️⃣ بناء search
   const filter = {
     ...buildSearchQuery({
@@ -24,17 +28,32 @@ export const getAllTransports = asyncHandler(async (req, res) => {
     }),
   };
   // 2️⃣ Filters إضافية
-  if (type) filter.vehicleType = type;
+  const requestedVehicleType = vehicleType || type;
+  if (requestedVehicleType) filter.vehicleType = requestedVehicleType;
 
-  if (isActive !== undefined) {
+  filter.isDeleted = { $ne: true };
+  if (publicRead) {
+    filter.isActive = true;
+  } else if (isActive !== undefined) {
     filter.isActive = isActive === "true";
   }
+  return filter;
+};
+
+const listTransports = async (req, res, { publicRead = false } = {}) => {
+  const filter = buildTransportListFilter(req, { publicRead });
   //  3️⃣ Sort + Pagination
   const sortOption = buildSort(req.query);
   const { page, skip, limit } = buildPagination(req.query);
   //    4️⃣ Query
+  const transportQuery = Transport.find(filter)
+    .sort(sortOption)
+    .skip(skip)
+    .limit(limit);
+  if (publicRead) transportQuery.select(PUBLIC_TRANSPORT_FIELDS);
+
   const [transports, total] = await Promise.all([
-    Transport.find(filter).sort(sortOption).skip(skip).limit(limit),
+    transportQuery,
 
     Transport.countDocuments(filter),
   ]);
@@ -47,23 +66,41 @@ export const getAllTransports = asyncHandler(async (req, res) => {
     limit,
     transports,
   });
+};
+
+export const getAllTransports = asyncHandler(async (req, res) => {
+  await listTransports(req, res, { publicRead: true });
+});
+
+export const getAllAdminTransports = asyncHandler(async (req, res) => {
+  await listTransports(req, res);
 });
 
 //get transport by id
 
 export const getTransportById = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const oneTransport = await Transport.findById(id);
+  const oneTransport = await Transport.findOne({
+    _id: id,
+    isActive: true,
+    isDeleted: { $ne: true },
+  }).select(PUBLIC_TRANSPORT_FIELDS);
   if (!oneTransport) {
-    res.status(400).json({
-      success: false,
-      message: " transport not fount -  غير موجود",
-    });
+    throw new AppError("TRANSPORT_NOT_FOUND", 404);
   }
   res.status(200).json({
     success: true,
     oneTransport,
   });
+});
+
+export const getAdminTransportById = asyncHandler(async (req, res) => {
+  const oneTransport = await Transport.findOne({
+    _id: req.params.id,
+    isDeleted: { $ne: true },
+  });
+  if (!oneTransport) throw new AppError("TRANSPORT_NOT_FOUND", 404);
+  res.status(200).json({ success: true, oneTransport });
 });
 
 // create new transport
@@ -75,6 +112,7 @@ export const createTransport = asyncHandler(async (req, res) => {
     descriptionAr,
     descriptionEn,
     isActive,
+    isAlwaysAvailable,
     // specs,
     vehicleType,
     capacity,
@@ -101,6 +139,7 @@ export const createTransport = asyncHandler(async (req, res) => {
     descriptionAr: descriptionAr?.trim(),
     descriptionEn: descriptionEn?.trim(),
     isActive: isActive !== false,
+    isAlwaysAvailable: isAlwaysAvailable !== false,
     features,
     vehicleType,
     capacity,
@@ -137,6 +176,7 @@ export const updateTransport = asyncHandler(async (req, res) => {
     "vehicleType",
     "capacity",
     "isActive",
+    "isAlwaysAvailable",
     "features",
     "specs",
   ];
@@ -213,8 +253,6 @@ export const updateTransport = asyncHandler(async (req, res) => {
     imagesToDelete = [imagesToDelete];
   }
 
-  await deleteImagesFromDisk(imagesToDelete);
-
   /* 6️⃣ تحديث الصور في DB */
   transport.images = updateImageArray({
     currentImages: transport.images,
@@ -225,7 +263,16 @@ export const updateTransport = asyncHandler(async (req, res) => {
   /* 7️⃣ تحديث باقي الحقول */
   Object.assign(transport, updateTransport);
 
-  await transport.save();
+  try {
+    await transport.save();
+  } catch (error) {
+    await deleteImagesFromDisk(newImages).catch(() => undefined);
+    throw error;
+  }
+
+  await deleteImagesFromDisk(imagesToDelete).catch((error) => {
+    console.error("Transport media cleanup failed after persistence", error);
+  });
 
   res.status(200).json({
     success: true,
@@ -236,38 +283,15 @@ export const updateTransport = asyncHandler(async (req, res) => {
 // delte tranasport
 export const deleteTransport = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const transport = await Transport.findById(id);
-
-  if (!transport) {
-    return res.status(404).json({
-      success: false,
-      message: "وسيلة النقل غير موجودة",
-    });
-  }
-  // 🔴منع الحذف اذا كان هناك رحلة مرتبطة بنقل -  تحقق هل هناك رحلة مرتبطة
-  const hasTrips = await Trip.exists({
-    $or: [
-      { transportId: id },
-      // Legacy read compatibility until the trip migration is verified.
-      { vehicleType: id },
-    ],
-    isDeleted: false,
+  await retireTransportService({
+    transportId: id,
+    actorId: req.user?._id,
   });
-  if (hasTrips) {
-    return res.status(400).json({
-      message: "Cannot delete transport linked to existing trips",
-    });
-  }
-  // delte images from
-  await deleteImagesFromDisk(transport.images);
-  // delte trasport
-
-  await Transport.findByIdAndDelete(id);
 
   res.status(200).json({
     success: true,
     id,
-    message: "تم الحذف بنجاح",
+    message: "تم إيقاف وسيلة النقل بنجاح",
   });
 });
 

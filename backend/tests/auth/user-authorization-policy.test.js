@@ -7,6 +7,7 @@ import {
   assertCanDeactivateUser,
   assertCanManageUser,
   assertCanUpdateUser,
+  assertCanResetUserPassword,
 } from "../../services/users/user-authorization-policy.js";
 
 const actor = (role, id = role) => ({ _id: id, role });
@@ -16,6 +17,27 @@ test("user cannot manage another user", () => {
   assert.throws(
     () => assertCanManageUser({ actor: actor(USER_ROLES.USER), targetUser: target(USER_ROLES.USER) }),
     ({ statusCode }) => statusCode === 403,
+  );
+});
+
+test("admin password reset is hierarchical and cannot target the actor", () => {
+  assert.doesNotThrow(() => assertCanResetUserPassword({
+    actor: actor(USER_ROLES.ADMIN, "admin"),
+    targetUser: target(USER_ROLES.USER, "user"),
+  }));
+  assert.throws(
+    () => assertCanResetUserPassword({
+      actor: actor(USER_ROLES.SUPER_ADMIN, "same-id"),
+      targetUser: target(USER_ROLES.SUPER_ADMIN, "same-id"),
+    }),
+    ({ code }) => code === "SELF_ADMIN_PASSWORD_RESET_FORBIDDEN",
+  );
+  assert.throws(
+    () => assertCanResetUserPassword({
+      actor: actor(USER_ROLES.ADMIN, "admin"),
+      targetUser: target(USER_ROLES.ADMIN, "other-admin"),
+    }),
+    ({ code }) => code === "USER_MANAGEMENT_FORBIDDEN",
   );
 });
 

@@ -11,6 +11,9 @@ import {
   sendPaidPendingBookingNotification,
   sendPaymentFailedNotification,
   sendPaymentReceivedNotification,
+  sendRefundPendingNotification,
+  sendRefundCompletedNotification,
+  sendPartialRefundCompletedNotification,
 } from "../../services/notifications/payment-notification-service.js";
 
 const installNotificationStore = () => {
@@ -136,5 +139,27 @@ test("missing customer email keeps database sent and records email failure", asy
     assert.equal(databaseRecord.status, "sent");
     assert.equal(emailRecord.status, "failed");
     assert.equal(emailRecord.failedReason, "Email recipient is missing");
+  } finally { store.restore(); }
+});
+
+test("refund states create distinct deduplicated database and email events", async () => {
+  const store = installNotificationStore();
+  try {
+    for (const sender of [
+      sendRefundPendingNotification,
+      sendRefundCompletedNotification,
+      sendPartialRefundCompletedNotification,
+    ]) {
+      await sender({ transaction: transaction() });
+      await sender({ transaction: transaction() });
+    }
+    assert.equal(store.rows.length, 6);
+    for (const type of [
+      NOTIFICATION_TYPES.REFUND_PENDING,
+      NOTIFICATION_TYPES.REFUND_COMPLETED,
+      NOTIFICATION_TYPES.PARTIAL_REFUND_COMPLETED,
+    ]) {
+      assert.equal(store.rows.filter((row) => row.type === type).length, 2);
+    }
   } finally { store.restore(); }
 });

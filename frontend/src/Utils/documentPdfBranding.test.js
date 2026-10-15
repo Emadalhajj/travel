@@ -1,6 +1,44 @@
-import { buildPdfBrandingFooter, buildPdfBrandingHeader, buildPdfPageDecoration, PDF_LAYOUT, resolvePdfQrValue } from "./documentPdfBranding";
+import {
+  buildPdfBrandingFooter,
+  buildPdfBrandingHeader,
+  buildPdfPageDecoration,
+  clearDocumentBrandingCache,
+  DOCUMENT_BRANDING_CACHE_TTL_MS,
+  loadDocumentBranding,
+  PDF_LAYOUT,
+  resolvePdfQrValue,
+} from "./documentPdfBranding";
+import { apiGetDocumentBranding } from "../services/api/admin/documentBranding";
 
 jest.mock("../services/api/admin/documentBranding", () => ({ apiGetDocumentBranding: jest.fn() }));
+
+beforeEach(() => {
+  clearDocumentBrandingCache();
+  apiGetDocumentBranding.mockReset();
+});
+
+test("legitimate empty branding remains distinct from a load failure", async () => {
+  apiGetDocumentBranding.mockResolvedValueOnce({ data: { data: {} } });
+  await expect(loadDocumentBranding({ now: 100 })).resolves.toMatchObject({
+    companyNameAr: "",
+    logoDataUrl: "",
+    showLogo: true,
+  });
+
+  clearDocumentBrandingCache();
+  apiGetDocumentBranding.mockRejectedValueOnce(new Error("branding unavailable"));
+  await expect(loadDocumentBranding({ now: 200 })).rejects.toThrow("branding unavailable");
+});
+
+test("branding cache is reused briefly and refreshed after its bounded lifetime", async () => {
+  apiGetDocumentBranding
+    .mockResolvedValueOnce({ data: { data: { companyNameEn: "First" } } })
+    .mockResolvedValueOnce({ data: { data: { companyNameEn: "Second" } } });
+  await expect(loadDocumentBranding({ now: 1_000 })).resolves.toMatchObject({ companyNameEn: "First" });
+  await expect(loadDocumentBranding({ now: 1_001 })).resolves.toMatchObject({ companyNameEn: "First" });
+  await expect(loadDocumentBranding({ now: 1_000 + DOCUMENT_BRANDING_CACHE_TTL_MS })).resolves.toMatchObject({ companyNameEn: "Second" });
+  expect(apiGetDocumentBranding).toHaveBeenCalledTimes(2);
+});
 
 test("PDF branding header contains the configured company name and logo", () => {
   const header = buildPdfBrandingHeader({

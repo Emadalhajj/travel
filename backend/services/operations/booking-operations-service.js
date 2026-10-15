@@ -15,6 +15,11 @@ import {
 } from "../../constants/payments/payment-transaction-statuses.js";
 import { AUDIT_ENTITIES } from "../../constants/audit/audit-entities.js";
 import { sanitizeSensitiveAuditData } from "../audit/audit-log-service.js";
+import {
+  FULFILLMENT_STATUS_VALUES,
+  getFulfillmentSteps,
+} from "../../constants/booking/booking-fulfillment.js";
+import { deriveBankTransferSla } from "../payment/bank-transfer-sla-service.js";
 
 const MAX_PAGE_LIMIT = 100;
 const USER_FIELDS = "firstName lastName username email role";
@@ -25,6 +30,9 @@ export const BOOKING_360_SELECT = [
   "bookingContext",
   "serviceType",
   "fulfillment",
+  "componentFulfillmentStates",
+  "cancellationCostEvidence",
+  "cancellationDecision",
   "serviceDocuments",
   "paymentStatus",
   "paymentMethod",
@@ -117,6 +125,7 @@ export const buildOperationsBookingFilter = ({
   dateFrom,
   dateTo,
   search,
+  fulfillmentStatus,
 } = {}) => {
   const filter = { isDeleted: false };
   if (bookingStatus) {
@@ -130,6 +139,12 @@ export const buildOperationsBookingFilter = ({
       throw new AppError("INVALID_PAYMENT_STATUS", 400, "paymentStatus");
     }
     filter.paymentStatus = paymentStatus;
+  }
+  if (fulfillmentStatus) {
+    if (!FULFILLMENT_STATUS_VALUES.includes(fulfillmentStatus)) {
+      throw new AppError("INVALID_FULFILLMENT_STATUS", 400, "fulfillmentStatus");
+    }
+    filter["fulfillment.status"] = fulfillmentStatus;
   }
   if (paymentMethod) {
     const normalizedMethod = normalizePaymentMethod(paymentMethod);
@@ -201,6 +216,10 @@ export const serializeOperationsPayment = (value) => {
     rejectionReason: payment.rejectionReason || "",
     verifiedBy: serializeUser(payment.verifiedBy),
     verifiedAt: payment.verifiedAt || null,
+    bankTransferSla: payment.bankAccount ? deriveBankTransferSla({
+      submittedAt: payment.transferDate,
+      resolvedAt: payment.verifiedAt || (payment.rejectionReason ? payment.updatedAt : null),
+    }) : null,
     createdBy: serializeUser(payment.createdBy),
     updatedBy: serializeUser(payment.updatedBy),
     statusHistory: sortChronologically(payment.events || []).map((event) => ({
@@ -219,6 +238,81 @@ export const serializeOperationsPayment = (value) => {
   };
 };
 
+const serializeFulfillment = (value = {}, serviceType = "") => {
+  const resolvedServiceType = value.serviceType || serviceType || "PACKAGE";
+  const workflow = getFulfillmentSteps(resolvedServiceType);
+  const currentIndex = workflow.indexOf(value.currentStep);
+  return {
+    serviceType: resolvedServiceType,
+    status: value.status || "pending",
+    currentStep: value.currentStep || workflow[0],
+    workflow,
+    progress: value.status === "completed"
+      ? 100
+      : Math.max(0, Math.round(((currentIndex + 1) / workflow.length) * 100)),
+    startedAt: value.startedAt || null,
+    completedAt: value.completedAt || null,
+    lastUpdatedAt: value.lastUpdatedAt || null,
+    actionRequiredReason: value.actionRequiredReason || "",
+    customerAction: value.customerAction || null,
+  };
+};
+
+const serializeOperationalTraveler = (traveler = {}) => ({
+  firstNameAr: traveler.firstNameAr || "",
+  secondNameAr: traveler.secondNameAr || "",
+  lastNameAr: traveler.lastNameAr || "",
+  firstNameEn: traveler.firstNameEn || "",
+  secondNameEn: traveler.secondNameEn || "",
+  lastNameEn: traveler.lastNameEn || "",
+  passportNumber: traveler.passportNumber || traveler.documentNumber || "",
+  nationality: traveler.nationality || "",
+  gender: traveler.gender || "",
+  birthDate: traveler.birthDate || null,
+});
+
+const serializeBookedService = (type, value) => ({
+      type,
+      id: id(
+        value.itemId ||
+        value.roomTypeId ||
+        value.departureId ||
+        value.tripId ||
+        value.vehicleRentalId ||
+        value.transportId ||
+        (type === "visa" ? value.visaId : null) ||
+        (type === "extraService" ? value.extraServiceId : null) ||
+        value._id ||
+        value.id,
+      ),
+      nameAr: value.nameAr || value.roomNameAr || value.tripNameAr ||
+        (type === "visa" ? value.visaNameAr : "") || value.name || "",
+      nameEn: value.nameEn || value.roomNameEn || value.tripNameEn ||
+        (type === "visa" ? value.visaNameEn : "") || value.name || "",
+      status: value.status || "",
+      startDate: value.startDate || value.departureAt || value.checkIn || null,
+      endDate: value.endDate || value.arrivalAt || value.checkOut || null,
+      quantity: Number(value.quantity || value.rooms || value.count || 0),
+      rentalType: value.rentalType || "",
+      transportId: id(value.transportId),
+      passengerCapacityPerUnit: Number(value.passengerCapacityPerUnit || 0),
+      providerBookingReference:
+        value.external?.bookingReference || value.external?.providerOrderId || "",
+      route: value.external?.route || null,
+    });
+
+export const serializeBookedServices = (bookingItems = {}) =>
+  Object.entries(bookingItems || {})
+    .filter(([, value]) => value && typeof value === "object")
+    .flatMap(([type, value]) => {
+      if (type === "extraServices" && Array.isArray(value)) {
+        return value.map((extraService) =>
+          serializeBookedService("extraService", extraService));
+      }
+      if (Array.isArray(value)) return [];
+      return [serializeBookedService(type, value)];
+    });
+
 const serializeBooking = (value) => {
   const booking = asPlain(value) || {};
   return {
@@ -233,12 +327,14 @@ const serializeBooking = (value) => {
     paidAmount: booking.paidAmount || 0,
     remainingAmount: booking.remainingAmount || 0,
     customer: booking.customer || {},
-    pilgrims: booking.pilgrims || [],
-    hosts: booking.hosts || [],
+    pilgrims: (booking.pilgrims || []).map(serializeOperationalTraveler),
     pricing: booking.pricing || {},
     program: booking.program || {},
-    bookingItems: booking.bookingItems || {},
-    fulfillment: booking.fulfillment || null,
+    bookedServices: serializeBookedServices(booking.bookingItems),
+    fulfillment: serializeFulfillment(booking.fulfillment, booking.serviceType),
+    componentFulfillmentStates: booking.componentFulfillmentStates || [],
+    cancellationCostEvidence: booking.cancellationCostEvidence || [],
+    cancellationDecision: booking.cancellationDecision || null,
     serviceDocuments: (booking.serviceDocuments || []).map((document) => ({
       id: id(document),
       documentType: document.documentType || "other",
@@ -254,6 +350,27 @@ const serializeBooking = (value) => {
     })),
     createdBy: serializeUser(booking.createdBy),
     updatedBy: serializeUser(booking.updatedBy),
+    createdAt: booking.createdAt,
+    updatedAt: booking.updatedAt,
+  };
+};
+
+const serializeOperationsListItem = (value) => {
+  const booking = asPlain(value) || {};
+  return {
+    id: id(booking),
+    bookingNumber: booking.bookingNumber || "",
+    bookingStatus: booking.bookingStatus || "",
+    paymentStatus: booking.paymentStatus || "",
+    paymentMethod: booking.paymentMethod || "",
+    serviceType: booking.serviceType || "",
+    customer: { name: booking.customer?.name || "" },
+    pricing: {
+      totalPrice: booking.pricing?.totalPrice ?? booking.pricing?.total ?? 0,
+      currency: booking.pricing?.currency || "SAR",
+    },
+    fulfillment: serializeFulfillment(booking.fulfillment, booking.serviceType),
+    totalPilgrims: Number(booking.totalPilgrims) || 0,
     createdAt: booking.createdAt,
     updatedAt: booking.updatedAt,
   };
@@ -330,7 +447,7 @@ export const bookingOperationsRepository = {
       booking: bookingId,
       isDeleted: false,
     })
-      .select("booking methodCode methodNameAr methodNameEn providerCode amount currency status paymentReference providerReference transferReference failureReason rejectionReason verifiedBy verifiedAt createdBy updatedBy createdAt updatedAt +events")
+      .select("booking methodCode methodNameAr methodNameEn providerCode amount currency status paymentReference providerReference transferReference transferDate bankAccount failureReason rejectionReason verifiedBy verifiedAt createdBy updatedBy createdAt updatedAt +events")
       .populate("verifiedBy", USER_FIELDS)
       .populate("createdBy", USER_FIELDS)
       .populate("updatedBy", USER_FIELDS)
@@ -368,7 +485,7 @@ export const bookingOperationsRepository = {
     isDeleted: false,
   }),
   listBookings: ({ filter, skip, limit }) => Booking.find(filter)
-    .select("bookingNumber bookingStatus paymentStatus paymentMethod customer pricing program totalPilgrims createdAt updatedAt")
+    .select("bookingNumber bookingStatus paymentStatus paymentMethod serviceType fulfillment customer pricing totalPilgrims createdAt updatedAt")
     .sort({ createdAt: -1, _id: -1 })
     .skip(skip)
     .limit(limit)
@@ -430,7 +547,7 @@ export const createBookingOperationsServiceLayer = (repository = {}) => {
     const items = bookings.map((booking) => {
       const payments = paymentsByBooking.get(String(id(booking))) || [];
       return {
-        ...serializeBooking(booking),
+        ...serializeOperationsListItem(booking),
         latestPayment: payments.length
           ? serializeOperationsPayment(sortChronologically(payments).at(-1))
           : null,

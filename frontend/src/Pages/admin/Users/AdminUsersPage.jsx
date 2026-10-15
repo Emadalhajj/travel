@@ -29,6 +29,7 @@ import {
 import useAuthorization from "../../../hooks/auth/useAuthorization";
 import { USER_ROLES } from "../../../constants/auth/roles";
 import { buildFormData } from "../../../Utils/formData/buildFormData";
+import { extractFieldErrors } from "../../../Utils/formData/extractFieldErrors";
 
 const errorMessage = (error, fallback) => {
   if (typeof error === "string") return error;
@@ -36,16 +37,16 @@ const errorMessage = (error, fallback) => {
   return Object.values(error || {}).find((value) => typeof value === "string") || fallback;
 };
 
-const fieldErrors = (error) => {
-  if (!error || typeof error !== "object") return {};
-  return error.errors || (error.message ? {} : error);
-};
-
 export default function AdminUsersPage() {
   const dispatch = useDispatch();
   const { i18n } = useTranslation();
   const isArabic = (i18n.language || "ar") === "ar";
-  const { isSuperAdmin, canManageUser, canDeactivateUser } = useAuthorization();
+  const {
+    user: currentActor,
+    isSuperAdmin,
+    canManageUser,
+    canDeactivateUser,
+  } = useAuthorization();
   const { usersList = [], total = 0, loading = {}, error } = useSelector(
     (state) => state.users,
   );
@@ -68,13 +69,27 @@ export default function AdminUsersPage() {
   }, [loadUsers]);
 
   const formConfig = useMemo(
-    () => userFormConfig({
-      isCreate: formModal.mode === "create",
-      allowedRoles: isSuperAdmin
-        ? Object.values(USER_ROLES)
-        : [USER_ROLES.USER],
-    }),
-    [formModal.mode, isSuperAdmin],
+    () => {
+      const config = userFormConfig({
+        isCreate: formModal.mode === "create",
+        allowedRoles: isSuperAdmin
+          ? Object.values(USER_ROLES)
+          : [USER_ROLES.USER],
+      });
+      const isEditingSelf =
+        formModal.mode === "update" &&
+        String(currentActor?._id) === String(formModal.user?._id);
+
+      if (!isEditingSelf) return config;
+
+      return {
+        ...config,
+        commonFields: config.commonFields.filter(
+          ({ name }) => !["role", "isActive"].includes(name),
+        ),
+      };
+    },
+    [currentActor?._id, formModal.mode, formModal.user?._id, isSuperAdmin],
   );
 
   const closeForm = () => {
@@ -102,7 +117,7 @@ export default function AdminUsersPage() {
       closeForm();
       loadUsers();
     } catch (operationError) {
-      setFormErrors(fieldErrors(operationError));
+      setFormErrors(extractFieldErrors(operationError));
       toast.error(errorMessage(operationError, isArabic ? "تعذر حفظ المستخدم" : "Unable to save user"));
     }
   };
@@ -163,7 +178,9 @@ export default function AdminUsersPage() {
                   setFormModal({ show: true, mode: "update", user });
                 }}
               />
-              <ActionButton action="resetPassword" onClick={() => setPasswordUser(user)} />
+              {String(currentActor?._id) !== String(user._id) && (
+                <ActionButton action="resetPassword" onClick={() => setPasswordUser(user)} />
+              )}
               {user.isActive
                 ? canDeactivateUser(user) && (
                     <ActionButton action="deactivate" onClick={() => setDeactivateUser(user)} />
@@ -174,7 +191,7 @@ export default function AdminUsersPage() {
         </div>
       ),
     },
-  ], [isArabic, canManageUser, canDeactivateUser, handleActivate]);
+  ], [currentActor?._id, isArabic, canManageUser, canDeactivateUser, handleActivate]);
 
   const isBusy = Object.values(loading).some(Boolean);
   const totalPages = Math.max(1, Math.ceil(total / limit));

@@ -3,6 +3,8 @@ import asyncHandler from "express-async-handler";
 import {
   getAllTripsService,
   getTripByIdService,
+  getPublicTripByIdService,
+  getPublicTripsService,
   createTripService,
   updateTripService,
   deleteTripService,
@@ -38,6 +40,12 @@ export const getAllTrips = asyncHandler(async (req, res) => {
   });
 });
 
+export const getPublicTrips = asyncHandler(async (req, res) => {
+  const result = await getPublicTripsService({ query: req.query });
+
+  res.status(200).json({ success: true, ...result });
+});
+
 export const getTripById = asyncHandler(async (req, res) => {
   const trip = await getTripByIdService(req.params.id);
 
@@ -45,6 +53,12 @@ export const getTripById = asyncHandler(async (req, res) => {
     success: true,
     trip,
   });
+});
+
+export const getPublicTripById = asyncHandler(async (req, res) => {
+  const trip = await getPublicTripByIdService(req.params.id);
+
+  res.status(200).json({ success: true, trip });
 });
 
 export const createTrip = asyncHandler(async (req, res) => {

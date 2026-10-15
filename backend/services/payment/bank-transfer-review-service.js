@@ -44,6 +44,15 @@ import {
   getInventoryHoldForCommitService,
   releaseInventoryHoldService,
 } from "../booking/inventory-hold-service.js";
+import { appendConfirmedFinancialEvent } from "./payment-financial-event-service.js";
+import {
+  FINANCIAL_EVENT_TYPES,
+  FINANCIAL_EVIDENCE_SOURCES,
+} from "../../constants/payments/payment-financial-events.js";
+import {
+  commitCouponClaim,
+  releaseDraftCouponClaim,
+} from "../pricing/coupon-service.js";
 
 const REVIEWABLE_STATUSES = new Set([
   PAYMENT_TRANSACTION_STATUSES.PENDING_VERIFICATION,
@@ -138,6 +147,22 @@ export const approveBankTransferService =
     }
 
     if (!isBookingConversionRetry) {
+      const verifiedAt = new Date();
+      await appendConfirmedFinancialEvent({
+        transactionId: transaction._id,
+        operationKey: `payment:${String(transaction._id)}:capture`,
+        type: FINANCIAL_EVENT_TYPES.CAPTURE,
+        amount: transaction.amount,
+        currency: transaction.currency,
+        occurredAt: verifiedAt,
+        evidenceSource: FINANCIAL_EVIDENCE_SOURCES.ADMIN,
+        providerReference: transaction.transferReference || transaction.paymentReference,
+      });
+      await commitCouponClaim({
+        userId: transaction.user,
+        paymentTransactionId: transaction._id,
+        bookingId: transaction.booking || null,
+      });
       transaction =
         await updatePaymentTransactionStatusService({
         transactionId:
@@ -154,7 +179,7 @@ export const approveBankTransferService =
         updatedBy: adminUserId,
         extraUpdates: {
           verifiedBy: adminUserId,
-          verifiedAt: new Date(),
+          verifiedAt,
           rejectionReason: "",
           notes,
         },
@@ -397,6 +422,10 @@ export const rejectBankTransferService =
         req,
       });
     }
+
+    await releaseDraftCouponClaim({
+      paymentTransactionId: rejectedTransaction._id,
+    });
 
     if (!alreadyRejected) {
       await sendBankTransferRejectedNotification({

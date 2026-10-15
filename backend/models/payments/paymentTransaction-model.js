@@ -14,6 +14,7 @@ Payment Transaction Model
 */
 
 import mongoose from "mongoose";
+import { buildPaymentProviderReferenceIndexContract } from "../../constants/payments/payment-index-contracts.js";
 import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from "../../constants/currencies.js";
 
 import { PAYMENT_METHOD_CODE_VALUES } from "../../constants/payments/payment-method-codes.js";
@@ -30,6 +31,10 @@ import {
   EXTERNAL_FULFILLMENT_STATUSES,
   EXTERNAL_FULFILLMENT_STATUS_VALUES,
 } from "../../constants/payments/external-fulfillment-statuses.js";
+import {
+  FINANCIAL_EVENT_TYPE_VALUES,
+  FINANCIAL_EVIDENCE_SOURCE_VALUES,
+} from "../../constants/payments/payment-financial-events.js";
 
 const externalFulfillmentSchema = new mongoose.Schema({
   required: { type: Boolean, default: false },
@@ -88,6 +93,56 @@ const paymentProofSchema = new mongoose.Schema(
   {
     _id: false,
   },
+);
+
+const financialOperationSchema = new mongoose.Schema(
+  {
+    type: {
+      type: String,
+      enum: ["CAPTURE", "REFUND", "CANCEL"],
+      required: true,
+    },
+    key: { type: String, required: true, trim: true },
+    status: {
+      type: String,
+      enum: ["CLAIMED", "PROVIDER_PENDING", "SUCCEEDED", "UNKNOWN", "FAILED"],
+      required: true,
+    },
+    previousStatus: {
+      type: String,
+      enum: PAYMENT_TRANSACTION_STORAGE_STATUS_VALUES,
+      required: true,
+    },
+    // Optional only for legacy documents; every new claim writes both fields.
+    amount: { type: Number, min: 0 },
+    currency: { type: String, enum: SUPPORTED_CURRENCIES },
+    startedAt: { type: Date, required: true },
+    completedAt: { type: Date, default: null },
+    providerOperationReference: { type: String, default: "", trim: true },
+    lastError: { type: String, default: "", trim: true, maxlength: 1000 },
+    reconciliationLeaseId: { type: String, default: "", trim: true },
+    reconciliationLeaseExpiresAt: { type: Date, default: null },
+    reconciliationLastAttemptAt: { type: Date, default: null },
+    reconciliationAttempts: { type: Number, default: 0, min: 0 },
+  },
+  { _id: false },
+);
+
+const financialEventSchema = new mongoose.Schema(
+  {
+    operationKey: { type: String, required: true, trim: true },
+    type: { type: String, enum: FINANCIAL_EVENT_TYPE_VALUES, required: true },
+    amount: { type: Number, required: true, min: 0.01 },
+    currency: { type: String, enum: SUPPORTED_CURRENCIES, required: true },
+    occurredAt: { type: Date, required: true },
+    evidenceSource: {
+      type: String,
+      enum: FINANCIAL_EVIDENCE_SOURCE_VALUES,
+      required: true,
+    },
+    providerReference: { type: String, default: "", trim: true },
+  },
+  { _id: true, timestamps: { createdAt: true, updatedAt: false } },
 );
 
 /*
@@ -389,6 +444,22 @@ const paymentTransactionSchema = new mongoose.Schema(
       default: [],
       select: false,
     },
+    providerHandoffStartedAt: {
+      type: Date,
+      default: null,
+    },
+
+    financialOperation: {
+      type: financialOperationSchema,
+      default: undefined,
+      select: false,
+    },
+
+    financialEvents: {
+      type: [financialEventSchema],
+      default: [],
+      select: false,
+    },
 
     externalFulfillment: {
       type: externalFulfillmentSchema,
@@ -476,8 +547,15 @@ paymentTransactionSchema.pre("validate", function validatePaymentTarget(next) {
 
 paymentTransactionSchema.index({ booking: 1, createdAt: -1 });
 paymentTransactionSchema.index({ draftBooking: 1, createdAt: -1 });
-paymentTransactionSchema.index({ providerCode: 1, providerReference: 1 });
+const providerReferenceIndex = buildPaymentProviderReferenceIndexContract();
+paymentTransactionSchema.index(providerReferenceIndex.keys, providerReferenceIndex.options);
 paymentTransactionSchema.index({ paymentConfigurationId: 1, createdAt: -1 });
+paymentTransactionSchema.index({ _id: 1, "financialEvents.operationKey": 1 });
+paymentTransactionSchema.index({
+  "financialOperation.status": 1,
+  "financialOperation.startedAt": 1,
+  "financialOperation.reconciliationLeaseExpiresAt": 1,
+});
 paymentTransactionSchema.index({
   status: 1,
   isDeleted: 1,

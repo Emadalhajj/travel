@@ -132,9 +132,15 @@ export const calculatePricingQuote = (lineInputs = [], options = {}) => {
   let coupon = null;
   let couponDiscountAmount = 0;
   if (options.coupon) {
+    const eligibleTargets = new Set(
+      (options.coupon.eligibleProductTargets || []).map(
+        ({ sourceType, sourceId }) => `${String(sourceType).toUpperCase()}:${String(sourceId)}`,
+      ),
+    );
     const eligibleIndexes = lines
       .map((line, index) => (
         line.couponEligible &&
+        (!eligibleTargets.size || eligibleTargets.has(`${line.sourceType}:${String(line.sourceId)}`)) &&
         (!options.coupon.eligibleProductIds?.length ||
           options.coupon.eligibleProductIds.map(String).includes(String(line.sourceId)))
           ? index
@@ -193,7 +199,7 @@ export const calculatePricingQuote = (lineInputs = [], options = {}) => {
 
   const sum = (field) => roundPrice(lines.reduce((total, line) => total + line[field], 0));
   const currency = lines[0].currency;
-  return {
+  const quote = {
     version: PRICING_VERSION,
     currency,
     lines,
@@ -207,4 +213,8 @@ export const calculatePricingQuote = (lineInputs = [], options = {}) => {
     taxAmount: roundPrice(lines.reduce((total, line) => total + line.tax.amount, 0)),
     total: sum("total"),
   };
+  if (coupon && quote.total <= 0) {
+    throw new AppError("COUPON_ZERO_TOTAL_NOT_SUPPORTED", 409, "couponCode");
+  }
+  return quote;
 };

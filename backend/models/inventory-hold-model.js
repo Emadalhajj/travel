@@ -73,7 +73,7 @@ const programReservationSchema = new mongoose.Schema(
 
 const inventoryHoldSchema = new mongoose.Schema(
   {
-    idempotencyKey: { type: String, required: true, trim: true, index: true },
+    idempotencyKey: { type: String, required: true, trim: true },
     isActive: { type: Boolean, default: true, required: true, index: true },
     draftBooking: {
       type: mongoose.Schema.Types.ObjectId,

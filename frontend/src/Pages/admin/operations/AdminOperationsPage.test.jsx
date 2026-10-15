@@ -51,8 +51,16 @@ test("attentionRequired is displayed and filters update backend query after appl
   renderPage();
   expect(await screen.findByText("BK-1:true")).not.toBeNull();
   fireEvent.change(screen.getByLabelText("bookingStatus"), { target: { value: "confirmed" } });
+  fireEvent.change(screen.getByLabelText("fulfillmentStatus"), { target: { value: "in_progress" } });
   fireEvent.click(screen.getByText("apply"));
-  await waitFor(() => expect(apiGetBookingOperations).toHaveBeenLastCalledWith(expect.objectContaining({ bookingStatus: "confirmed" })));
+  await waitFor(() => expect(apiGetBookingOperations).toHaveBeenLastCalledWith(expect.objectContaining({
+    bookingStatus: "confirmed",
+    fulfillmentStatus: "in_progress",
+  })));
+  await waitFor(() => expect(apiGetReportsOverview).toHaveBeenLastCalledWith(expect.objectContaining({
+    bookingStatus: "confirmed",
+    fulfillmentStatus: "in_progress",
+  })));
 });
 
 test("search changes refresh operations without refetching overview", async () => {

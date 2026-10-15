@@ -5,7 +5,8 @@ import { useTranslation } from "react-i18next";
 
 import {
   upsertInventoryPeriod,
-  deleteInventory,
+  updateInventory,
+  deleteInventoryPeriod,
   setPage,
   setLimit,
   fetchInventoryPeriods,
@@ -14,10 +15,13 @@ import {
   selectInventoryListLoading,
   selectInventoryError,
 } from "../../../redux/inventory/inventorySlice";
-import { inventoryFormConfig } from "../../../Components/common/ModalForms/inventory/inventoryFormConfig";
+import {
+  INVENTORY_TYPE_OPTIONS,
+  inventoryFormConfig,
+} from "../../../Components/common/ModalForms/inventory/inventoryFormConfig";
 import { buildQuery } from "../../../Utils/buildQuery";
 import { normalizeForForm } from "../../../Utils/formData/normalize";
-import { createHandleSave } from "../../../Utils/formData/createHandleSave";
+import { extractFieldErrors } from "../../../Utils/formData/extractFieldErrors";
 import { handleApiError } from "../../../Utils/handleApiError";
 import { formatDate } from "../../../Utils/dateUtils";
 import useAdminEntityCrudState from "../../../hooks/admin/useAdminEntityCrudState";
@@ -33,10 +37,12 @@ import ConfirmDialog from "../../../Components/common/ConfirmModal";
 import StatusBadge from "../../../Components/shared/common/StatusBadge";
 import AdminPageActions from "../../../Components/layout/AdminPageActions";
 import useAdminLookups from "../../../hooks/admin/useAdminLookups";
+import { apiGetInventory } from "../../../services/api/admin/inventory";
 
 const INITIAL_INVENTORY = {
   inventoryType: "roomType",
   itemId: "",
+  date: "",
   startDate: "",
   endDate: "",
   total: 1,
@@ -45,17 +51,12 @@ const INITIAL_INVENTORY = {
   isActive: true,
 };
 const INITIAL_FILTERS = { inventoryType: "", startDate: "", endDate: "" };
-const INVENTORY_TYPE_OPTIONS = [
-  { value: "roomType", labelAr: "نوع غرفة", labelEn: "Room Type" },
-  { value: "trip", labelAr: "رحلة", labelEn: "Trip" },
-  { value: "transport", labelAr: "وسيلة نقل", labelEn: "Transport" },
-  { value: "vehicleRental", labelAr: "تأجير نقل", labelEn: "Vehicle Rental" },
-  { value: "extraService", labelAr: "خدمة إضافية", labelEn: "Extra Service" },
-  { value: "visa", labelAr: "تأشيرة", labelEn: "Visa" },
-];
 const prepareInventoryForForm = (item, formConfig) => ({
   ...normalizeForForm(item, formConfig),
   itemId: item?.itemId?._id || item?.itemId?.id || item?.itemId || "",
+  date: item?.inventoryType === "tripDeparture"
+    ? item?.date || item?.startDate || ""
+    : "",
 });
 
 export default function AdminInventoryList() {
@@ -69,6 +70,9 @@ export default function AdminInventoryList() {
   const error = useSelector(selectInventoryError);
   const { lookups, loadLookup } = useAdminLookups();
   const [filters, setFilters] = useState(INITIAL_FILTERS);
+  const [activeInventoryType, setActiveInventoryType] = useState(
+    INITIAL_INVENTORY.inventoryType,
+  );
   const crud = useAdminEntityCrudState();
   const {
     showModal, currentItem, formMode, formErrors, loadingSave, deleteModal,
@@ -77,7 +81,7 @@ export default function AdminInventoryList() {
   } = crud;
   const formConfig = useMemo(() => inventoryFormConfig({
     roomTypes: lookups.roomType || [],
-    trips: lookups.trip || [],
+    tripDepartures: lookups.tripDeparture || [],
     transports: lookups.transport || [],
     vehicleRentals: lookups.vehicleRental || [],
     extraServices: lookups.extraService || [],
@@ -93,35 +97,80 @@ export default function AdminInventoryList() {
 
   const openCreateWithLookup = async () => {
     await loadLookup(INITIAL_INVENTORY.inventoryType);
+    setActiveInventoryType(INITIAL_INVENTORY.inventoryType);
     openCreate(INITIAL_INVENTORY);
   };
   const openEditWithLookup = async (row) => {
     await loadLookup(row.inventoryType);
+    setActiveInventoryType(row.inventoryType);
     openEdit(prepareInventoryForForm(row, formConfig));
   };
   const handleInventoryFormChange = useCallback((state) => {
-    if (state?.inventoryType) loadLookup(state.inventoryType);
+    if (!state?.inventoryType) return;
+    setActiveInventoryType(state.inventoryType);
+    loadLookup(state.inventoryType);
   }, [loadLookup]);
 
-  const handleSave = createHandleSave({
-    dispatch,
-    createAction: upsertInventoryPeriod,
-    updateAction: ({ data }) => upsertInventoryPeriod(data),
-    fetchAction: refreshInventory,
-    getId: (item) => item._id,
-    formConfig,
-    toast,
-    lang,
-    closeModal: closeForm,
-    resetItem: resetForm,
-    setLoading: setLoadingSave,
-    setFormErrors,
-    useFormData: false,
-    onError: (err) => toast.error(handleApiError(err, (message) => message, lang)),
-  });
+  const handleSave = async (data) => {
+    const formState = data?.formState || data;
+    try {
+      setLoadingSave(true);
+      setFormErrors({});
+
+      if (formState.inventoryType === "tripDeparture") {
+        const response = await apiGetInventory({
+          inventoryType: "tripDeparture",
+          itemId: formState.itemId,
+          date: formState.date,
+          limit: 1,
+        });
+        const inventory = response.data?.data?.[0];
+        if (!inventory?._id) {
+          throw new Error(
+            isArabic
+              ? "لا يوجد سجل مخزون تشغيلي لهذه المغادرة"
+              : "No operational inventory record exists for this departure",
+          );
+        }
+        await dispatch(updateInventory({
+          id: inventory._id,
+          data: {
+            blocked: formState.blocked,
+            notes: formState.notes,
+          },
+        })).unwrap();
+      } else {
+        await dispatch(upsertInventoryPeriod({
+          inventoryType: formState.inventoryType,
+          itemId: formState.itemId,
+          startDate: formState.startDate,
+          endDate: formState.endDate,
+          total: formState.total,
+          blocked: formState.blocked,
+          notes: formState.notes,
+          isActive: formState.isActive,
+        })).unwrap();
+      }
+
+      toast.success(isArabic ? "تم حفظ المخزون بنجاح" : "Inventory saved successfully");
+      closeForm();
+      resetForm();
+      dispatch(refreshInventory());
+    } catch (err) {
+      const handledError = handleApiError(err, (value) => value, lang);
+      const message = typeof handledError === "string"
+        ? handledError
+        : Object.values(handledError || {})[0] ||
+          (isArabic ? "تعذر حفظ المخزون" : "Unable to save inventory");
+      setFormErrors(extractFieldErrors(err, { fallbackMessage: message }));
+      toast.error(message);
+    } finally {
+      setLoadingSave(false);
+    }
+  };
   const confirmDelete = async () => {
     try {
-      await dispatch(deleteInventory(deleteModal.id)).unwrap();
+      await dispatch(deleteInventoryPeriod(deleteModal.id)).unwrap();
       toast.success(isArabic ? "تم حذف المخزون" : "Inventory deleted");
       closeDelete();
       await dispatch(fetchInventoryPeriods(query)).unwrap();
@@ -151,7 +200,17 @@ export default function AdminInventoryList() {
     { header: isArabic ? "الحالة" : "Status", align: "center", render: (row) => <StatusBadge value={row.isActive ? "active" : "inactive"} type="user" isArabic={isArabic} /> },
     { header: isArabic ? "الإجراءات" : "Actions", align: "center", render: (row) => <div className="d-flex gap-1 justify-content-center">
       <ActionButton action="edit" onClick={() => openEditWithLookup(row)} />
-      <ActionButton action="delete" onClick={() => openDelete(row, productLabel(row))} />
+      {row.inventoryType !== "tripDeparture" && (
+        <ActionButton
+          action="delete"
+          onClick={() => openDelete({
+            inventoryType: row.inventoryType,
+            itemId: row.itemId,
+            startDate: row.startDate,
+            endDate: row.endDate,
+          }, productLabel(row))}
+        />
+      )}
     </div> },
   ];
 
@@ -164,9 +223,9 @@ export default function AdminInventoryList() {
     }} />
     <LoadingOverlay show={loading} text={isArabic ? "جارٍ تحميل المخزون..." : "Loading inventory..."} />
     <ErrorOverlay show={Boolean(error)} message={error?.message || error} />
-    <UniversalTable columns={columns} data={inventoryList} lang={lang} emptyMessage={isArabic ? "لا يوجد مخزون" : "No inventory found"} />
+    <UniversalTable columns={columns} data={inventoryList} lang={lang} getRowKey={(row) => row.rowKey} emptyMessage={isArabic ? "لا يوجد مخزون" : "No inventory found"} />
     <PaginationComponent total={pagination.total} page={pagination.page} limit={pagination.limit} totalPages={pagination.totalPages} onPageChange={(page) => dispatch(setPage(page))} onLimitChange={(limit) => dispatch(setLimit(limit))} />
-    <UniversalFormModal show={showModal} onHide={closeForm} onSave={(data) => handleSave(data, { formMode, currentItem })} config={formConfig} initialData={currentItem || INITIAL_INVENTORY} titleAr={formMode === "edit" ? "تعديل المخزون" : "إضافة مخزون لفترة"} titleEn={formMode === "edit" ? "Edit Inventory" : "Add Inventory Period"} errors={formErrors} loading={loadingSave} onFormStateChange={handleInventoryFormChange} />
+    <UniversalFormModal show={showModal} onHide={closeForm} onSave={handleSave} config={formConfig} initialData={currentItem || INITIAL_INVENTORY} titleAr={activeInventoryType === "tripDeparture" ? "إدارة مخزون مغادرة الرحلة" : formMode === "edit" ? "تعديل المخزون" : "إضافة مخزون لفترة"} titleEn={activeInventoryType === "tripDeparture" ? "Manage Trip Departure Inventory" : formMode === "edit" ? "Edit Inventory" : "Add Inventory Period"} errors={formErrors} loading={loadingSave} onFormStateChange={handleInventoryFormChange} />
     <ConfirmDialog show={deleteModal.show} onHide={closeDelete} onConfirm={confirmDelete} title={isArabic ? "حذف المخزون؟" : "Delete Inventory?"} message={isArabic ? `هل أنت متأكد من حذف مخزون ${deleteModal.name}؟` : `Are you sure you want to delete ${deleteModal.name} inventory?`} confirmText={isArabic ? "نعم، احذف" : "Yes, Delete"} cancelText={isArabic ? "إلغاء" : "Cancel"} variant="delete" />
   </div>;
 }

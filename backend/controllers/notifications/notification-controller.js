@@ -16,6 +16,7 @@ import {
   markAllNotificationsAsRead,
   markNotificationAsRead,
   retryNotificationService,
+  buildNotificationRetryPolicy,
 } from "../../services/notifications/notification-service.js";
 
 export const getMyNotifications = asyncHandler(async (req, res) => {
@@ -61,7 +62,15 @@ export const markAsRead = asyncHandler(async (req, res) => {
     throw new AppError("NOTIFICATION_NOT_FOUND", 404, "notification");
   }
   await markNotificationAsRead({ notification });
-  res.status(200).json({ success: true, message: isArabic ? "تم تعليم الإشعار كمقروء" : "Notification marked as read", data: notification });
+  res.status(200).json({
+    success: true,
+    message: isArabic ? "تم تعليم الإشعار كمقروء" : "Notification marked as read",
+    data: {
+      _id: notification._id,
+      isRead: notification.isRead,
+      readAt: notification.readAt,
+    },
+  });
 });
 
 export const getAllNotifications = asyncHandler(async (req, res) => {
@@ -93,7 +102,7 @@ export const getAllNotifications = asyncHandler(async (req, res) => {
   const { page, skip, limit } = buildPagination(req.query);
   const [notifications, total] = await Promise.all([
     Notification.find(filter)
-      .select("status channel type failedReason booking user createdBy createdAt")
+      .select("status channel type failedReason booking user createdBy createdAt retryClaimedAt")
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
@@ -103,12 +112,23 @@ export const getAllNotifications = asyncHandler(async (req, res) => {
       .lean(),
     Notification.countDocuments(filter),
   ]);
-  res.status(200).json({ success: true, total, page, limit, data: notifications });
+  const data = notifications.map(({ retryClaimedAt, ...notification }) => ({
+    ...notification,
+    ...buildNotificationRetryPolicy({
+      status: notification.status,
+      retryClaimedAt,
+    }),
+  }));
+  res.status(200).json({ success: true, total, page, limit, data });
 });
 
 export const retryNotification = asyncHandler(async (req, res) => {
   try {
-    const notification = await retryNotificationService({ notificationId: req.params.id, requestedBy: req.user._id });
+    const notification = await retryNotificationService({
+      notificationId: req.params.id,
+      requestedBy: req.user._id,
+      req,
+    });
     res.status(200).json({ success: true, data: notification });
   } catch (error) {
     if (error?.code === "NOTIFICATION_NOT_RETRYABLE") {

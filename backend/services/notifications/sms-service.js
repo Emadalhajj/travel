@@ -23,8 +23,7 @@ export const sendSMS = async ({
   void to;
   void message;
 
-  return {
-    success: true,
-    provider: "mock",
-  };
+  const error = new Error("SMS provider is not configured");
+  error.code = "SMS_PROVIDER_NOT_CONFIGURED";
+  throw error;
 };

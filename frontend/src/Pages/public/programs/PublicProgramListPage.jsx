@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
+import { PackageOpen } from "lucide-react";
 import {
   clearPublicProgramError,
   fetchPublicPrograms,
@@ -56,48 +57,51 @@ export default function PublicProgramListPage() {
 
   return (
     <PublicPageLayout>
-        {/* Header */}
-        <PageHeader
-          eyebrowAr="برامج العمرة"
-          eyebrowEn="Umrah Programs"
-          titleAr="برامج العمرة"
-          titleEn="Umrah Programs"
-          subtitleAr="اختر البرنامج المناسب لك أو قم ببناء برنامج مخصص."
-          subtitleEn="Choose a ready-made package or build your own custom package."
-          actions={
-            <PublicButton onClick={() => navigate("/custom-package")}>
-              {t("buildCustomPackage", "بناء برنامج مخصص")}
-            </PublicButton>
-          }
+      {/* Header */}
+      <PageHeader
+        eyebrowAr="برامج العمرة"
+        eyebrowEn="Umrah Programs"
+        titleAr="برامج العمرة"
+        titleEn="Umrah Programs"
+        subtitleAr="اختر البرنامج المناسب لك أو قم ببناء برنامج مخصص."
+        subtitleEn="Choose a ready-made package or build your own custom package."
+        actions={
+          <PublicButton onClick={() => navigate("/custom-package")}>
+            {t("buildCustomPackage", "بناء برنامج مخصص")}
+          </PublicButton>
+        }
+      />
+
+      {loading && <LoadingOverlay show overlay={false} size="sm" />}
+
+      <ErrorOverlay show={!loading && Boolean(error)} message={error} />
+
+      {/* Empty State */}
+      {!loading && !error && programs.length === 0 && (
+        <EmptyState
+          icon={PackageOpen}
+          title={t("noProgramsFound", "لا توجد برامج متاحة حاليًا")}
+          description={t(
+            "noProgramsFoundDesc",
+            "سيتم عرض البرامج هنا عند توفرها",
+          )}
         />
+      )}
 
-        {loading && <LoadingOverlay show overlay={false} size="sm" />}
-
-        <ErrorOverlay show={!loading && Boolean(error)} message={error} />
-
-        {/* Empty State */}
-        {!loading && !error && programs.length === 0 && (
-          <EmptyState
-            icon="🕋"
-            title={t("noProgramsFound", "لا توجد برامج متاحة حاليًا")}
-            description={t("noProgramsFoundDesc", "سيتم عرض البرامج هنا عند توفرها")}
-          />
-        )}
-
-        {/* Programs Grid */}
-        {!loading && !error && programs.length > 0 && (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {programs.map((program) => (
-              <ProgramCard
-                key={program._id}
-                program={program}
-                isArabic={isArabic}
-                t={t}
-                onViewDetails={() => navigate(`/programs/${program._id}`)}
-              />
-            ))}
-          </div>
-        )}
+      {/* Programs Grid */}
+      {!loading && !error && programs.length > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {programs.map((program) => (
+            <ProgramCard
+              key={program._id}
+              program={program}
+              isArabic={isArabic}
+              t={t}
+              onViewDetails={() => navigate(`/programs/${program._id}`)}
+            />
+          ))}
+        </div>
+      )}
     </PublicPageLayout>
   );
 }

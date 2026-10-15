@@ -5,6 +5,14 @@ import {
 } from "../../services/operations/booking-operations-service.js";
 import { updateBookingFulfillmentService } from "../../services/operations/booking-fulfillment-service.js";
 import {
+  updateComponentFulfillmentService,
+  recordCancellationCostEvidenceService,
+} from "../../services/booking/component-cancellation-foundation-service.js";
+import { calculateAndPersistCancellationDecisionService } from
+  "../../services/booking/cancellation-entitlement-service.js";
+import { executeCancellationSettlementService } from
+  "../../services/booking/cancellation-settlement-service.js";
+import {
   redeliverBookingServiceDocumentsService,
   uploadBookingServiceDocumentsService,
 } from "../../services/operations/booking-service-document-service.js";
@@ -33,6 +41,61 @@ export const updateBookingFulfillment = asyncHandler(async (req, res) => {
     req,
   });
   res.status(200).json({ success: true, data: { fulfillment } });
+});
+
+export const updateBookingComponentFulfillment = asyncHandler(async (req, res) => {
+  const componentFulfillment = await updateComponentFulfillmentService({
+    bookingId: req.params.bookingId,
+    sourceType: req.params.sourceType,
+    sourceId: req.params.sourceId,
+    nextStep: req.body?.currentStep,
+    status: req.body?.status,
+    userId: req.user?._id,
+    req,
+  });
+  res.status(200).json({ success: true, data: { componentFulfillment } });
+});
+
+export const recordCancellationCostEvidence = asyncHandler(async (req, res) => {
+  const evidence = await recordCancellationCostEvidenceService({
+    bookingId: req.params.bookingId,
+    sourceType: req.body?.sourceType,
+    sourceId: req.body?.sourceId,
+    assessmentStatus: req.body?.assessmentStatus,
+    externalFees: req.body?.externalFees,
+    supplierCosts: req.body?.supplierCosts,
+    currency: req.body?.currency,
+    evidenceReference: req.body?.evidenceReference,
+    operationKey: req.body?.operationKey,
+    userId: req.user?._id,
+    req,
+  });
+  res.status(200).json({ success: true, data: { evidence } });
+});
+
+export const calculateCancellationEntitlement = asyncHandler(async (req, res) => {
+  const cancellationDecision = await calculateAndPersistCancellationDecisionService({
+    bookingId: req.params.bookingId,
+    origin: req.body?.origin,
+    reason: req.body?.reason,
+    noShow: req.body?.noShow === true,
+    approvedResolution: req.body?.approvedResolution,
+    req,
+  });
+  res.status(200).json({ success: true, data: { cancellationDecision } });
+});
+
+export const executeCancellationSettlement = asyncHandler(async (req, res) => {
+  const data = await executeCancellationSettlementService({
+    bookingId: req.params.bookingId,
+    origin: req.body?.origin,
+    reason: req.body?.reason,
+    noShow: req.body?.noShow === true,
+    approvedResolution: req.body?.approvedResolution,
+    userId: req.user?._id,
+    req,
+  });
+  res.status(200).json({ success: true, data });
 });
 
 export const uploadBookingServiceDocuments = asyncHandler(async (req, res) => {

@@ -1,5 +1,16 @@
 import Joi from "joi";
 import { PRICING_DISCOUNT_TYPE_VALUES } from "../../../constants/pricing/pricing-constants.js";
+import { SUPPORTED_CURRENCIES } from "../../../constants/currencies.js";
+
+const COUPON_SERVICE_TYPES = [
+  "PROGRAM",
+  "ACCOMMODATION",
+  "VISA",
+  "FLIGHT",
+  "TRIP",
+  "VEHICLE_RENTAL",
+  "EXTRA_SERVICE",
+];
 
 export const couponValidation = Joi.object({
   code: Joi.string().trim().uppercase().min(2).max(50).required(),
@@ -8,6 +19,11 @@ export const couponValidation = Joi.object({
     is: "PERCENTAGE",
     then: Joi.number().max(100),
   }).required(),
+  currency: Joi.when("discountType", {
+    is: "FIXED",
+    then: Joi.string().trim().uppercase().valid(...SUPPORTED_CURRENCIES).required(),
+    otherwise: Joi.any().strip(),
+  }),
   isActive: Joi.boolean().default(true),
   startsAt: Joi.date().allow(null, "").default(null),
   expiresAt: Joi.date().allow(null, "").default(null),
@@ -16,8 +32,8 @@ export const couponValidation = Joi.object({
   perCustomerLimit: Joi.number().integer().min(1).default(1),
   applicableTo: Joi.object({
     scope: Joi.string().valid("ALL", "SELECTED").default("ALL"),
-    serviceTypes: Joi.array().items(Joi.string().trim().uppercase()).default([]),
-    productIds: Joi.array().items(Joi.string().trim()).default([]),
+    serviceTypes: Joi.array().items(Joi.string().trim().uppercase().valid(...COUPON_SERVICE_TYPES)).unique().default([]),
+    productIds: Joi.array().items(Joi.string().trim().hex().length(24)).unique().default([]),
   }).default(),
 }).custom((value, helpers) => {
   if (value.startsAt && value.expiresAt && new Date(value.expiresAt) <= new Date(value.startsAt)) {
@@ -29,6 +45,9 @@ export const couponValidation = Joi.object({
     !value.applicableTo.productIds?.length
   ) {
     return helpers.error("any.custom", { message: "selected scope requires a service type or product" });
+  }
+  if (value.applicableTo?.productIds?.length && !value.applicableTo.serviceTypes?.length) {
+    return helpers.error("any.custom", { message: "product targets require a service type" });
   }
   return value;
 });

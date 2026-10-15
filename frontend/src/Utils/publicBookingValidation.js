@@ -56,6 +56,7 @@ export const validateBookingParty = ({
       : "Add at least one traveler";
   }
 
+  const travelerIdentities = new Set();
   if (isRequirementVisible(activeRequirements.travelers))
     travelers.forEach((traveler, index) => {
       Object.entries(activeRequirements.travelerFields || {}).forEach(
@@ -188,6 +189,20 @@ export const validateBookingParty = ({
           ? "رقم التواصل يجب أن يتكون من 7 إلى 15 رقمًا"
           : "Contact number must contain 7 to 15 digits";
       }
+
+      const documentType = String(traveler.documentType || "PASSPORT")
+        .trim()
+        .toUpperCase();
+      const documentNumber = String(
+        traveler.documentNumber || traveler.passportNumber || "",
+      ).trim().toUpperCase();
+      const identity = documentNumber ? `${documentType}:${documentNumber}` : "";
+      if (identity && travelerIdentities.has(identity)) {
+        errors[`travelers.${index}.documentNumber`] = isArabic
+          ? "هذا المسافر مضاف مسبقًا"
+          : "This traveler has already been added";
+      }
+      if (identity) travelerIdentities.add(identity);
     });
 
   if (!isRequirementVisible(activeRequirements.hosts)) return errors;

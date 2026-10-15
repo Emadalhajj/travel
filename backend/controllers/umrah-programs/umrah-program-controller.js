@@ -30,13 +30,9 @@ import {
   getUmrahProgramById,
   updateUmrahProgram,
   changeUmrahProgramStatus,
-  reserveProgramSeats,
-  releaseProgramSeats,
   softDeleteUmrahProgram,
   restoreUmrahProgram,
 } from "../../services/umrah-programs/umrah-program-service.js";
-import { deleteImagesFromDisk } from "../../utils/imageManager.js";
-
 const normalizeImages = (images = []) => {
   if (!Array.isArray(images)) return [];
 
@@ -93,7 +89,7 @@ const applyUpdateImages = async ({ data, req, programId }) => {
     uploadedImages.length > 0 || deletedImages.length > 0;
 
   if (!shouldProcessImages) {
-    return data;
+    return { data, uploadedImages: [], deletedImages: [] };
   }
 
   const currentProgram = await getUmrahProgramById(programId);
@@ -103,13 +99,13 @@ const applyUpdateImages = async ({ data, req, programId }) => {
     (image) => !normalizedDelete.has(getImageUrl(image)),
   );
 
-  if (deletedImages.length > 0) {
-    await deleteImagesFromDisk(deletedImages);
-  }
-
   return {
-    ...data,
-    images: [...remainingImages, ...uploadedImages],
+    data: {
+      ...data,
+      images: [...remainingImages, ...uploadedImages],
+    },
+    uploadedImages: uploadedImages.map(getImageUrl),
+    deletedImages,
   };
 };
 
@@ -125,11 +121,13 @@ createProgram
 export const createProgram = async (req, res, next) => {
   try {
     const data = applyCreateImages(req.body, req);
+    const uploadedImages = getUploadedImages(req).map(getImageUrl);
 
     const program = await createUmrahProgram({
       data,
       userId: req.user?._id,
       req,
+      uploadedImages,
     });
 
     res.status(201).json({
@@ -236,7 +234,7 @@ updateProgram
 
 export const updateProgram = async (req, res, next) => {
   try {
-    const data = await applyUpdateImages({
+    const imageMutation = await applyUpdateImages({
       data: req.body,
       req,
       programId: req.params.id,
@@ -244,9 +242,11 @@ export const updateProgram = async (req, res, next) => {
 
     const program = await updateUmrahProgram({
       programId: req.params.id,
-      data,
+      data: imageMutation.data,
       userId: req.user?._id,
       req,
+      uploadedImages: imageMutation.uploadedImages,
+      deletedImages: imageMutation.deletedImages,
     });
 
     res.status(200).json({
@@ -280,63 +280,6 @@ export const updateProgramStatus = async (req, res, next) => {
     res.status(200).json({
       success: true,
       message: "Umrah program status updated successfully",
-      data: program,
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-/*
-=====================================================
-reserveSeats
-=====================================================
-
-حجز مقاعد من البرنامج.
-
-غالبًا يستخدم داخليًا لاحقًا مع Booking،
-لكن تركناه كمسار إداري للاختبار.
-=====================================================
-*/
-
-export const reserveSeats = async (req, res, next) => {
-  try {
-    const program = await reserveProgramSeats({
-      programId: req.params.id,
-      seats: Number(req.body.seats) || 1,
-      req,
-    });
-
-    res.status(200).json({
-      success: true,
-      message: "Seats reserved successfully",
-      data: program,
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-/*
-=====================================================
-releaseSeats
-=====================================================
-
-إرجاع مقاعد للبرنامج.
-=====================================================
-*/
-
-export const releaseSeats = async (req, res, next) => {
-  try {
-    const program = await releaseProgramSeats({
-      programId: req.params.id,
-      seats: Number(req.body.seats) || 1,
-      req,
-    });
-
-    res.status(200).json({
-      success: true,
-      message: "Seats released successfully",
       data: program,
     });
   } catch (error) {

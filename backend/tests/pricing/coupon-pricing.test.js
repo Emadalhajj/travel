@@ -28,12 +28,28 @@ test("percentage coupon is applied after admin discount and before exclusive tax
   assert.equal(quote.total, 931.5);
 });
 
-test("fixed coupon is capped at eligible amount", () => {
-  const quote = calculatePricingQuote([line()], {
-    coupon: { code: "BIG", discountType: "FIXED", value: 500 },
+test("coupon that would reduce the payable total to zero is rejected", () => {
+  assert.throws(
+    () => calculatePricingQuote([line()], {
+      coupon: { code: "BIG", discountType: "FIXED", value: 500 },
+    }),
+    (error) => error.code === "COUPON_ZERO_TOTAL_NOT_SUPPORTED",
+  );
+});
+
+test("coupon target identity includes source type as well as product id", () => {
+  const quote = calculatePricingQuote([
+    line({ sourceType: "EXTRA_SERVICE", sourceId: "same", unitPrice: 100 }),
+    line({ sourceType: "VISA", sourceId: "same", unitPrice: 100 }),
+  ], {
+    coupon: {
+      code: "EXTRAONLY",
+      discountType: "PERCENTAGE",
+      value: 50,
+      eligibleProductTargets: [{ sourceType: "EXTRA_SERVICE", sourceId: "same" }],
+    },
   });
-  assert.equal(quote.couponDiscountAmount, 100);
-  assert.equal(quote.total, 0);
+  assert.deepEqual(quote.lines.map((item) => item.couponDiscountAmount), [50, 0]);
 });
 
 test("coupon ignores ineligible lines", () => {
@@ -89,4 +105,3 @@ test("coupon product allowlist limits allocation", () => {
   assert.deepEqual(quote.lines.map((item) => item.couponDiscountAmount), [50, 0]);
   assert.equal(quote.total, 150);
 });
-

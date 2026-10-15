@@ -3,7 +3,9 @@ import { validatePassengerAge } from "../../../utils/passengers/passenger-age.js
 
 const normalize = (value) => String(value || "").trim();
 const normalizeCategory = (value) => normalize(value).toLowerCase();
-const travelerId = (traveler) => normalize(traveler?._id || traveler?.id);
+const travelerId = (traveler) => normalize(
+  traveler?.travelerId || traveler?._id || traveler?.id,
+);
 
 const resolveProviderTitle = ({ traveler, gender }) => {
   const title = normalize(traveler.title).toUpperCase();

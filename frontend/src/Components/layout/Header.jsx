@@ -8,10 +8,12 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { Link, useNavigate } from "react-router-dom";
 import { useDispatch } from "react-redux";
-import { logoutUser } from "../../redux/auth/authSlice";
+import { logoutCurrentSession } from "../../redux/auth/authSlice";
 import { useTranslation } from "react-i18next";
 import useAuthorization from "../../hooks/auth/useAuthorization";
 import { formatImagePath } from "../../Utils/imageUtils";
+import NotificationBell from "../notifications/NotificationBell";
+import { fetchUnreadCount } from "../../redux/notifications/notificationSlice";
 
 export default function Header() {
   const { user, isAdmin } = useAuthorization();
@@ -38,8 +40,12 @@ export default function Header() {
     document.documentElement.lang = savedLang;
   }, [i18n]);
 
+  useEffect(() => {
+    if (currentUser) dispatch(fetchUnreadCount());
+  }, [currentUser, dispatch]);
+
   const handleLogout = () => {
-    dispatch(logoutUser());
+    dispatch(logoutCurrentSession());
     navigate("/authpage");
   };
 
@@ -127,6 +133,8 @@ export default function Header() {
               <FontAwesomeIcon icon={faUser} className="fs-5" />
             </button>
           ) : null}
+
+          {currentUser && <NotificationBell />}
 
           {/* ShoppingCart */}
 

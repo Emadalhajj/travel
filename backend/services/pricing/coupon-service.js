@@ -4,17 +4,15 @@ import { buildAuthoritativeDraftQuote } from "./draft-pricing-service.js";
 
 const normalizeCode = (value) => String(value || "").trim().toUpperCase();
 
-const resolveCouponServiceType = (draft = {}) => {
-  const context = String(draft.bookingContext || "").toUpperCase();
-  if (context === "READY_PACKAGE") return "PROGRAM";
-
-  const serviceType = String(draft.serviceType || context).toUpperCase();
-  const aliases = {
-    HOTEL: "ACCOMMODATION",
-    UMRAH_PROGRAM: "PROGRAM",
-  };
-  return aliases[serviceType] || serviceType;
-};
+const SOURCE_TYPES_BY_SERVICE_TYPE = Object.freeze({
+  PROGRAM: ["UMRAH_PROGRAM"],
+  ACCOMMODATION: ["ROOM_TYPE"],
+  VISA: ["VISA"],
+  FLIGHT: ["TRIP_DEPARTURE"],
+  TRIP: ["TRIP_DEPARTURE"],
+  VEHICLE_RENTAL: ["VEHICLE_RENTAL"],
+  EXTRA_SERVICE: ["EXTRA_SERVICE"],
+});
 
 const validateCouponWindow = (coupon, now) => {
   if (!coupon || coupon.isDeleted || !coupon.isActive) {
@@ -36,24 +34,22 @@ const validateApplicability = ({ coupon, draft, baseQuote }) => {
   if (amount < Number(coupon.minimumAmount || 0)) {
     throw new AppError("COUPON_MINIMUM_AMOUNT_NOT_MET", 400, "couponCode");
   }
-  const serviceType = resolveCouponServiceType(draft);
   const applicable = coupon.applicableTo || {};
-  if (
-    applicable.scope === "SELECTED" &&
-    applicable.serviceTypes?.length &&
-    !applicable.serviceTypes.map((value) => String(value).toUpperCase()).includes(serviceType)
-  ) {
-    throw new AppError("COUPON_NOT_APPLICABLE", 400, "couponCode");
-  }
+  const selectedSourceTypes = new Set((applicable.serviceTypes || [])
+    .flatMap((value) => SOURCE_TYPES_BY_SERVICE_TYPE[String(value).toUpperCase()] || []));
   const selectedProductIds = new Set((applicable.productIds || []).map(String));
   const eligibleLines = baseQuote.lines.filter((line) =>
     line.couponEligible &&
+    (applicable.scope !== "SELECTED" || !selectedSourceTypes.size || selectedSourceTypes.has(line.sourceType)) &&
     (!selectedProductIds.size || selectedProductIds.has(String(line.sourceId))),
   );
   if (!eligibleLines.length) {
     throw new AppError("COUPON_NOT_APPLICABLE", 400, "couponCode");
   }
-  return eligibleLines.map((line) => String(line.sourceId));
+  return eligibleLines.map((line) => ({
+    sourceType: line.sourceType,
+    sourceId: String(line.sourceId),
+  }));
 };
 
 export const resolveCouponForDraft = async ({ code, draft, userId, now = new Date() }) => {
@@ -68,8 +64,16 @@ export const resolveCouponForDraft = async ({ code, draft, userId, now = new Dat
     throw new AppError("COUPON_CUSTOMER_LIMIT_REACHED", 400, "couponCode");
   }
   const baseQuote = await buildAuthoritativeDraftQuote({ draft, now });
-  const eligibleProductIds = validateApplicability({ coupon, draft, baseQuote });
-  return { ...coupon, eligibleProductIds };
+  if (coupon.discountType === "FIXED") {
+    if (!coupon.currency) {
+      throw new AppError("COUPON_CURRENCY_REQUIRED", 409, "couponCode");
+    }
+    if (String(coupon.currency).toUpperCase() !== baseQuote.currency) {
+      throw new AppError("COUPON_CURRENCY_MISMATCH", 400, "couponCode");
+    }
+  }
+  const eligibleProductTargets = validateApplicability({ coupon, draft, baseQuote });
+  return { ...coupon, eligibleProductTargets };
 };
 
 export const applyCouponToDraft = async ({ draft, code, userId, now = new Date() }) => {
@@ -87,47 +91,178 @@ export const removeCouponFromDraft = async ({ draft }) => {
   return quote;
 };
 
-export const consumeDraftCoupon = async ({ draft, userId, paymentTransactionId, bookingId }) => {
-  const couponId = draft.pricing?.coupon?.couponId;
-  if (!couponId || !paymentTransactionId) return null;
+export const commitCouponClaim = async ({ couponId = null, draftId = null, userId, paymentTransactionId, bookingId }) => {
+  if (!paymentTransactionId) return null;
+  const couponFilter = couponId ? { _id: couponId } : {};
 
   const existing = await Coupon.findOne({
-    _id: couponId,
+    ...couponFilter,
     "usageRecords.paymentTransaction": paymentTransactionId,
-  });
-  if (existing) return existing;
+  }).select("+usageRecords");
+  if (!existing) return null;
+  const existingRecord = existing?.usageRecords?.find(
+    (record) => String(record.paymentTransaction) === String(paymentTransactionId),
+  );
+  if (existingRecord?.state === "COMMITTED" || (!existingRecord?.state && existingRecord)) {
+    return existing;
+  }
 
   const coupon = await Coupon.findOneAndUpdate({
-    _id: couponId,
-    isActive: true,
-    isDeleted: false,
-    "usageRecords.paymentTransaction": { $ne: paymentTransactionId },
-    $expr: {
-      $and: [
-        { $or: [{ $eq: ["$usageLimit", null] }, { $lt: ["$usageCount", "$usageLimit"] }] },
-        {
-          $lt: [
-            { $size: { $filter: { input: "$usageRecords", as: "record", cond: { $eq: ["$$record.user", userId] } } } },
-            "$perCustomerLimit",
-          ],
-        },
-      ],
+    ...couponFilter,
+    usageRecords: {
+      $elemMatch: {
+        paymentTransaction: paymentTransactionId,
+        state: "CLAIMED",
+        user: userId,
+        ...(draftId ? { draftBooking: draftId } : {}),
+      },
     },
   }, {
     $inc: { usageCount: 1 },
-    $push: { usageRecords: { user: userId, paymentTransaction: paymentTransactionId, booking: bookingId } },
-  }, { new: true });
+    $set: {
+      "usageRecords.$[claim].state": "COMMITTED",
+      "usageRecords.$[claim].booking": bookingId || null,
+      "usageRecords.$[claim].committedAt": new Date(),
+      "usageRecords.$[claim].consumedAt": new Date(),
+    },
+  }, {
+    new: true,
+    arrayFilters: [{
+      "claim.paymentTransaction": paymentTransactionId,
+      "claim.state": "CLAIMED",
+    }],
+  });
 
   if (!coupon) {
     // A concurrent callback may have consumed this exact transaction between
     // the preliminary lookup and the guarded update. Treat that as the same
     // idempotent success, while preserving a real limit failure.
     const concurrentlyConsumed = await Coupon.findOne({
-      _id: couponId,
-      "usageRecords.paymentTransaction": paymentTransactionId,
+      ...couponFilter,
+      usageRecords: {
+        $elemMatch: { paymentTransaction: paymentTransactionId, state: "COMMITTED" },
+      },
     });
     if (concurrentlyConsumed) return concurrentlyConsumed;
-    throw new AppError("COUPON_USAGE_LIMIT_REACHED", 409, "couponCode");
+    throw new AppError("COUPON_CLAIM_INVALID", 409, "couponCode");
   }
   return coupon;
+};
+
+export const consumeDraftCoupon = ({ draft, userId, paymentTransactionId, bookingId }) =>
+  commitCouponClaim({
+    couponId: draft.pricing?.coupon?.couponId,
+    draftId: draft._id,
+    userId,
+    paymentTransactionId,
+    bookingId,
+  });
+
+const activeClaimExpression = () => ({
+  $size: {
+    $filter: {
+      input: { $ifNull: ["$usageRecords", []] },
+      as: "record",
+      cond: { $eq: ["$$record.state", "CLAIMED"] },
+    },
+  },
+});
+
+const customerActiveClaimExpression = (userId) => ({
+  $size: {
+    $filter: {
+      input: { $ifNull: ["$usageRecords", []] },
+      as: "record",
+      cond: {
+        $and: [
+          { $eq: ["$$record.user", userId] },
+          { $ne: [{ $ifNull: ["$$record.state", "COMMITTED"] }, "RELEASED"] },
+        ],
+      },
+    },
+  },
+});
+
+export const claimDraftCoupon = async ({ draft, userId, paymentTransactionId, now = new Date() }) => {
+  const couponId = draft.pricing?.coupon?.couponId;
+  if (!couponId) return null;
+
+  const existing = await Coupon.findOne({
+    _id: couponId,
+    "usageRecords.paymentTransaction": paymentTransactionId,
+  }).select("+usageRecords");
+  const record = existing?.usageRecords?.find(
+    (item) => String(item.paymentTransaction) === String(paymentTransactionId),
+  );
+  if (record) {
+    if (String(record.user) !== String(userId) || String(record.draftBooking) !== String(draft._id)) {
+      throw new AppError("COUPON_CLAIM_OWNERSHIP_MISMATCH", 409, "couponCode");
+    }
+    if (record.state !== "RELEASED") return existing;
+    throw new AppError("COUPON_CLAIM_RELEASED", 409, "couponCode");
+  }
+
+  const claim = {
+    user: userId,
+    paymentTransaction: paymentTransactionId,
+    draftBooking: draft._id,
+    state: "CLAIMED",
+    claimedAt: now,
+    consumedAt: now,
+    pricingSnapshot: {
+      code: draft.pricing.coupon.code,
+      discountType: draft.pricing.coupon.discountType,
+      value: draft.pricing.coupon.value,
+      currency: draft.pricing.currency,
+      discountAmount: draft.pricing.couponDiscountAmount,
+      payableTotal: draft.pricing.total,
+    },
+  };
+  const coupon = await Coupon.findOneAndUpdate({
+    _id: couponId,
+    isActive: true,
+    isDeleted: false,
+    $and: [
+      { $or: [{ startsAt: null }, { startsAt: { $lte: now } }] },
+      { $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
+    ],
+    "usageRecords.paymentTransaction": { $ne: paymentTransactionId },
+    $expr: {
+      $and: [
+        {
+          $or: [
+            { $eq: ["$usageLimit", null] },
+            {
+              $lt: [
+                { $add: [{ $ifNull: ["$usageCount", 0] }, activeClaimExpression()] },
+                "$usageLimit",
+              ],
+            },
+          ],
+        },
+        { $lt: [customerActiveClaimExpression(userId), "$perCustomerLimit"] },
+      ],
+    },
+  }, { $push: { usageRecords: claim } }, { new: true });
+  if (!coupon) throw new AppError("COUPON_CLAIM_UNAVAILABLE", 409, "couponCode");
+  return coupon;
+};
+
+export const releaseDraftCouponClaim = async ({ couponId, paymentTransactionId, now = new Date() }) => {
+  if (!paymentTransactionId) return null;
+  const couponFilter = couponId ? { _id: couponId } : {};
+  const released = await Coupon.findOneAndUpdate({
+    ...couponFilter,
+    usageRecords: { $elemMatch: { paymentTransaction: paymentTransactionId, state: "CLAIMED" } },
+  }, {
+    $set: {
+      "usageRecords.$[claim].state": "RELEASED",
+      "usageRecords.$[claim].releasedAt": now,
+    },
+  }, {
+    new: true,
+    arrayFilters: [{ "claim.paymentTransaction": paymentTransactionId, "claim.state": "CLAIMED" }],
+  });
+  if (released) return released;
+  return Coupon.findOne({ ...couponFilter, "usageRecords.paymentTransaction": paymentTransactionId });
 };

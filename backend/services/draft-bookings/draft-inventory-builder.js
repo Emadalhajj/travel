@@ -54,6 +54,34 @@ const addSingleReservation = (reservations, {
   });
 };
 
+const mergeInventoryReservations = (reservations) => {
+  const merged = new Map();
+
+  for (const reservation of reservations) {
+    const key = [
+      reservation.inventoryType,
+      reservation.reservationMode,
+      String(reservation.itemId),
+      reservation.date ? new Date(reservation.date).toISOString() : "",
+      reservation.startDate ? new Date(reservation.startDate).toISOString() : "",
+      reservation.endDate ? new Date(reservation.endDate).toISOString() : "",
+    ].join(":");
+    const existing = merged.get(key);
+
+    if (existing) {
+      existing.quantity += reservation.quantity;
+      existing.defaultTotal = Math.max(
+        existing.defaultTotal,
+        reservation.defaultTotal,
+      );
+    } else {
+      merged.set(key, { ...reservation });
+    }
+  }
+
+  return [...merged.values()];
+};
+
 /*
 ترجمة نقية من شكل DraftBooking إلى متطلبات المخزون.
 لا تحجز موارد ولا تعرف أي شيء عن InventoryHold أو Payment.
@@ -67,6 +95,12 @@ export const buildInventoryRequirementsFromDraft = ({ draft }) => {
       : 0,
   );
   const bookingItems = buildBookingItemsFromDraft(safeDraft);
+  const readyComposition = Array.isArray(safeDraft.readyPackageComposition)
+    ? safeDraft.readyPackageComposition
+    : [];
+  const readyComponent = (type) => readyComposition.find(
+    (item) => item?.componentType === type,
+  );
   const inventoryReservations = [];
 
   const room = bookingItems?.room;
@@ -105,28 +139,83 @@ export const buildInventoryRequirementsFromDraft = ({ draft }) => {
   }
 
   const transport = bookingItems?.transport;
-  addPeriodReservation(inventoryReservations, {
-    inventoryType: INVENTORY_TYPES.TRANSPORT,
-    itemId: transport?.transportId,
-    startDate: transport?.startDate,
-    endDate: transport?.endDate,
-    quantity:
-      transport?.chargeType === "PER_TRAVELER"
-        ? travelersCount
-        : transport?.quantity,
-  });
+  if (readyComponent("TRANSPORT")?.isAlwaysAvailable !== true) {
+    addPeriodReservation(inventoryReservations, {
+      inventoryType: INVENTORY_TYPES.TRANSPORT,
+      itemId: transport?.transportId,
+      startDate: transport?.startDate,
+      endDate: transport?.endDate,
+      quantity:
+        transport?.chargeType === "PER_TRAVELER"
+          ? travelersCount
+          : transport?.quantity,
+    });
+  }
+
+  const vehicleRental = bookingItems?.vehicleRental;
+  if (readyComponent("VEHICLE_RENTAL")?.isAlwaysAvailable !== true) {
+    addPeriodReservation(inventoryReservations, {
+      inventoryType: INVENTORY_TYPES.VEHICLE_RENTAL,
+      itemId: vehicleRental?.vehicleRentalId,
+      startDate: vehicleRental?.startDate,
+      endDate: vehicleRental?.endDate,
+      quantity: vehicleRental?.quantity,
+    });
+  }
 
   const visa = bookingItems?.visa;
-  addPeriodReservation(inventoryReservations, {
-    inventoryType: INVENTORY_TYPES.VISA,
-    itemId: visa?.visaId,
-    startDate: safeDraft.program?.startDate,
-    endDate: safeDraft.program?.endDate,
-    quantity:
-      visa?.chargeType === "PER_UNIT"
-        ? visa?.quantity
-        : travelersCount,
-  });
+  if (readyComponent("VISA")?.isAlwaysAvailable !== true) {
+    addPeriodReservation(inventoryReservations, {
+      inventoryType: INVENTORY_TYPES.VISA,
+      itemId: visa?.visaId,
+      startDate: safeDraft.program?.startDate,
+      endDate: safeDraft.program?.endDate,
+      quantity:
+        visa?.chargeType === "PER_UNIT"
+          ? visa?.quantity
+          : travelersCount,
+    });
+  }
+
+  for (const service of readyComposition.filter(
+    (item) => item?.componentType === "EXTRA_SERVICE" && item.isAlwaysAvailable !== true,
+  )) {
+    addPeriodReservation(inventoryReservations, {
+      inventoryType: INVENTORY_TYPES.EXTRA_SERVICE,
+      itemId: service.extraServiceId,
+      startDate: service.startDate,
+      endDate: service.endDate,
+      quantity: service.quantity,
+    });
+  }
+
+  for (const line of safeDraft.pricing?.lines || []) {
+    if (String(line?.sourceType || "").toUpperCase() !== "EXTRA_SERVICE") continue;
+    if (line.breakdown?.type !== "EXTRA_SERVICE") {
+      throw new AppError(
+        "EXTRA_SERVICE_INVENTORY_POLICY_REQUIRED",
+        409,
+        "pricing.lines",
+      );
+    }
+    if (line.breakdown.isAlwaysAvailable === true) continue;
+    const startDate = safeDraft.program?.startDate || safeDraft.data?.searchCriteria?.startDate;
+    const endDate = safeDraft.program?.endDate || safeDraft.data?.searchCriteria?.endDate;
+    if (!startDate || !endDate || new Date(endDate) <= new Date(startDate)) {
+      throw new AppError(
+        "EXTRA_SERVICE_INVENTORY_PERIOD_REQUIRED",
+        400,
+        "program",
+      );
+    }
+    addPeriodReservation(inventoryReservations, {
+      inventoryType: INVENTORY_TYPES.EXTRA_SERVICE,
+      itemId: line.sourceId,
+      startDate,
+      endDate,
+      quantity: line.quantity,
+    });
+  }
 
   return {
     programReservation: safeDraft.program?.programId
@@ -135,6 +224,6 @@ export const buildInventoryRequirementsFromDraft = ({ draft }) => {
           seats: travelersCount,
         }
       : null,
-    inventoryReservations,
+    inventoryReservations: mergeInventoryReservations(inventoryReservations),
   };
 };

@@ -11,6 +11,17 @@
  */
 import mongoose from "mongoose";
 import { pricingQuoteSchema } from "../shared/pricing-quote-schema.js";
+import { componentPricingSnapshotSchema } from "../shared/component-pricing-snapshot-schema.js";
+import {
+  componentFulfillmentStateSchema,
+  cancellationCostEvidenceSchema,
+} from "../shared/component-cancellation-foundation-schemas.js";
+import {
+  cancellationPolicySnapshotSchema,
+  componentCancellationPolicySnapshotSchema,
+  termsAcceptanceSchema,
+} from "../shared/cancellation-policy-schemas.js";
+import { cancellationDecisionSchema } from "../shared/cancellation-decision-schema.js";
 
 import {
   BOOKING_STATUS_LIST,
@@ -35,6 +46,7 @@ import {
 
 const pilgrimSchema = new mongoose.Schema(
   {
+    travelerId: { type: String, required: true, trim: true },
     title: { type: String, trim: true, default: "" },
     firstName: { type: String, trim: true, default: "" },
     middleName: { type: String, trim: true, default: "" },
@@ -43,6 +55,7 @@ const pilgrimSchema = new mongoose.Schema(
     documentNumber: { type: String, trim: true, default: "" },
     documentIssuingCountry: { type: String, trim: true, default: "" },
     passengerCategory: { type: String, trim: true, default: "adult" },
+    responsibleAdultTravelerId: { type: String, trim: true, default: "" },
     passportNumber: {
       type: String,
       required: true,
@@ -249,6 +262,27 @@ const bookingProgramSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const bookingExtraServiceSchema = new mongoose.Schema(
+  {
+    extraServiceId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "ExtraService",
+      required: true,
+    },
+    nameAr: { type: String, default: "" },
+    nameEn: { type: String, default: "" },
+    quantity: { type: Number, min: 1, required: true },
+    chargeType: {
+      type: String,
+      enum: ["PER_TRAVELER"],
+      default: "PER_TRAVELER",
+    },
+    unitPrice: { type: Number, min: 0, required: true },
+    price: { type: Number, min: 0, required: true },
+  },
+  { _id: false },
+);
+
 const bookingItemSchema = new mongoose.Schema(
   {
     room: {
@@ -443,6 +477,29 @@ const bookingItemSchema = new mongoose.Schema(
         min: 0,
       },
     },
+
+    vehicleRental: {
+      itemId: { type: mongoose.Schema.Types.ObjectId, ref: "VehicleRental" },
+      vehicleRentalId: { type: mongoose.Schema.Types.ObjectId, ref: "VehicleRental" },
+      transportId: { type: mongoose.Schema.Types.ObjectId, ref: "Transport" },
+      nameAr: { type: String, default: "" },
+      nameEn: { type: String, default: "" },
+      rentalType: {
+        type: String,
+        enum: ["hourly", "daily", "monthly", "yearly", "trip"],
+      },
+      startDate: { type: Date, default: null },
+      endDate: { type: Date, default: null },
+      quantity: { type: Number, min: 1, default: 1 },
+      passengerCapacityPerUnit: { type: Number, min: 1 },
+      chargeType: { type: String, enum: ["PER_UNIT"], default: "PER_UNIT" },
+      unitPrice: { type: Number, min: 0, default: 0 },
+      price: { type: Number, min: 0, default: 0 },
+    },
+    extraServices: {
+      type: [bookingExtraServiceSchema],
+      default: undefined,
+    },
   },
   { _id: false },
 );
@@ -479,6 +536,11 @@ const serviceDocumentSchema = new mongoose.Schema({
 
 const bookingSchema = new mongoose.Schema(
   {
+    sourceDraft: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "DraftBooking",
+      default: null,
+    },
     bookingNumber: {
       type: String,
       unique: true,
@@ -582,6 +644,39 @@ Soft Delete Fields
      */
 
     pricing: { type: pricingQuoteSchema, default: () => ({}) },
+    componentPricingSnapshots: {
+      type: [componentPricingSnapshotSchema],
+      default: [],
+      immutable: true,
+    },
+    componentFulfillmentStates: {
+      type: [componentFulfillmentStateSchema],
+      default: [],
+    },
+    cancellationCostEvidence: {
+      type: [cancellationCostEvidenceSchema],
+      default: [],
+    },
+    cancellationDecision: {
+      type: cancellationDecisionSchema,
+      default: null,
+    },
+
+    cancellationPolicySnapshot: {
+      type: cancellationPolicySnapshotSchema,
+      default: null,
+      immutable: true,
+    },
+    componentCancellationPolicies: {
+      type: [componentCancellationPolicySnapshotSchema],
+      default: [],
+      immutable: true,
+    },
+    termsAcceptance: {
+      type: termsAcceptanceSchema,
+      default: () => ({ accepted: false }),
+      immutable: true,
+    },
 
     /*
      * payment
@@ -728,6 +823,8 @@ Soft Delete Fields
 bookingSchema.virtual("isPaid").get(function () {
   return this.paymentStatus === "paid";
 });
+
+bookingSchema.index({ sourceDraft: 1 }, { unique: true, sparse: true });
 
 bookingSchema.virtual("isConfirmed").get(function () {
   return this.bookingStatus === "confirmed";

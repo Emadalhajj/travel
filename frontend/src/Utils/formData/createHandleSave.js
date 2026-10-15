@@ -1,5 +1,6 @@
 import { buildFormData } from "./buildFormData";
 import { serializeForApi } from "./serialize";
+import { extractFieldErrors } from "./extractFieldErrors";
 
 const getConfiguredFieldNames = (formConfig = {}) => {
   const fieldNames = new Set();
@@ -27,17 +28,6 @@ const getConfiguredFieldNames = (formConfig = {}) => {
   return fieldNames;
 };
 
-const toErrorMessage = (value) => {
-  if (!value) return "";
-  if (typeof value === "string") return value;
-  if (Array.isArray(value)) return value.map(toErrorMessage).filter(Boolean).join("\n");
-  if (typeof value === "object") return value.message || value.messageAr || value.messageEn || "";
-  return String(value);
-};
-
-const normalizeErrorPath = (path) =>
-  String(path || "").replace(/\[(\d+)\]/g, ".$1");
-
 const getGeneralErrorField = (message, formConfig) => {
   const fieldNames = getConfiguredFieldNames(formConfig);
 
@@ -49,80 +39,6 @@ const getGeneralErrorField = (message, formConfig) => {
   }
 
   return "_form";
-};
-
-const normalizeBackendErrors = (err, formConfig, fallbackMessage) => {
-  const rawErrors =
-    err?.errors ||
-    err?.payload?.errors ||
-    err?.data?.errors ||
-    err?.response?.data?.errors;
-
-  const rawMessage =
-    fallbackMessage ||
-    (typeof err === "string" ? err : "") ||
-    err?.message ||
-    err?.payload?.message ||
-    err?.data?.message ||
-    err?.response?.data?.message;
-
-  const rawField =
-    err?.field ||
-    err?.payload?.field ||
-    err?.data?.field ||
-    err?.response?.data?.field;
-
-  if (rawField && rawMessage) {
-    return { [normalizeErrorPath(rawField)]: rawMessage };
-  }
-
-  if (Array.isArray(rawErrors)) {
-    const message = rawErrors.map(toErrorMessage).filter(Boolean).join("\n");
-    return {
-      [getGeneralErrorField(`${rawMessage || ""} ${message}`, formConfig)]:
-        message || rawMessage,
-    };
-  }
-
-  if (rawErrors && typeof rawErrors === "object") {
-    return Object.fromEntries(
-      Object.entries(rawErrors).map(([key, value]) => [
-        normalizeErrorPath(key),
-        toErrorMessage(value),
-      ]),
-    );
-  }
-
-  if (err && typeof err === "object" && !Array.isArray(err)) {
-    const entries = Object.entries(err).filter(([, value]) => value);
-    const isIndexedErrorObject =
-      entries.length > 0 && entries.every(([key]) => /^\d+$/.test(key));
-
-    if (isIndexedErrorObject) {
-      const message = entries.map(([, value]) => toErrorMessage(value)).join("\n");
-      return {
-        [getGeneralErrorField(`${rawMessage || ""} ${message}`, formConfig)]:
-          message || rawMessage,
-      };
-    }
-
-    if (entries.length > 0 && !("message" in err)) {
-      return Object.fromEntries(
-        entries.map(([key, value]) => [
-          normalizeErrorPath(key),
-          toErrorMessage(value),
-        ]),
-      );
-    }
-  }
-
-  if (rawMessage) {
-    return {
-      [getGeneralErrorField(rawMessage, formConfig)]: rawMessage,
-    };
-  }
-
-  return {};
 };
 
 export const createHandleSave = ({
@@ -221,7 +137,20 @@ export const createHandleSave = ({
         err?.response?.data?.message ||
         "حدث خطأ";
 
-      const backendErrors = normalizeBackendErrors(err, formConfig, message);
+      let backendErrors = extractFieldErrors(err, { fallbackMessage: message });
+      const generalMessage = backendErrors._form;
+      const generalErrorField = getGeneralErrorField(
+        `${message || ""} ${generalMessage || ""}`,
+        formConfig,
+      );
+
+      if (generalMessage && generalErrorField !== "_form") {
+        backendErrors = {
+          ...backendErrors,
+          [generalErrorField]: generalMessage,
+        };
+        delete backendErrors._form;
+      }
 
       setFormErrors?.(backendErrors);
       onError?.(err);
