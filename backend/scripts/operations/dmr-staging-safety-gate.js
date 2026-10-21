@@ -43,11 +43,12 @@ export const parseProductionDatabaseDenylist = (raw) => {
   return entries;
 };
 
-export const assertDmrStagingLocalGate = ({
-  env = process.env,
-  args = process.argv.slice(2),
-} = {}) => {
-  for (const [key, expected] of Object.entries(REQUIRED_EXACT)) {
+export const assertStagingIdentity = ({ env = process.env } = {}) => {
+  for (const [key, expected] of Object.entries({
+    NODE_ENV: "production",
+    APP_ENV: "staging",
+    DB_ENVIRONMENT_ID: "staging",
+  })) {
     if (value(env, key) !== expected) throw new Error(`${key} must equal ${expected}`);
   }
 
@@ -61,6 +62,17 @@ export const assertDmrStagingLocalGate = ({
   if (productionNames.some((name) => name.toLowerCase() === dbName.toLowerCase())) {
     throw new Error("DB_NAME is prohibited by PRODUCTION_DB_NAMES");
   }
+  return Object.freeze({ dbName, environment: "staging" });
+};
+
+export const assertDmrStagingLocalGate = ({
+  env = process.env,
+  args = process.argv.slice(2),
+} = {}) => {
+  for (const [key, expected] of Object.entries(REQUIRED_EXACT)) {
+    if (value(env, key) !== expected) throw new Error(`${key} must equal ${expected}`);
+  }
+  const { dbName } = assertStagingIdentity({ env });
   if (value(env, "DATA_OPERATION_CONFIRM")) {
     throw new Error("DATA_OPERATION_CONFIRM must be empty in read-only mode");
   }

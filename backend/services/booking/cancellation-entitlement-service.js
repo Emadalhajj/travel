@@ -222,6 +222,9 @@ export const calculateAndPersistCancellationDecisionService = async ({ bookingId
   };
   const booking = await deps.findBooking({ _id: bookingId, isDeleted: false });
   if (!booking) throw new AppError("BOOKING_NOT_FOUND", 404, "bookingId");
+  if (["PENDING_REVIEW", "APPROVED"].includes(booking.cancellationDecision?.reviewStatus)) {
+    throw new AppError("CANCELLATION_REQUEST_ACTIVE", 409, "cancellationDecision.reviewStatus");
+  }
   const payments = await deps.findPayments({ booking: booking._id, isDeleted: false });
   const now = deps.now();
   const decision = calculateCancellationEntitlement({ booking, paymentTransactions: payments,

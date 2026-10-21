@@ -44,6 +44,7 @@ import {
   markPaymentTransactionFailedService,
   recordBookingConversionFailureService,
   recordPaymentTransactionEventService,
+  reconcileVerifiedProviderReferenceService,
   releasePaymentBookingConversionLockService,
   updatePaymentTransactionStatusService,
 } from "./paymentTransaction-service.js";
@@ -353,6 +354,16 @@ export const completeProviderPaymentService = async ({
     return buildSafePaymentCompletionResult({
       transaction,
       verificationStatus: "FAILED",
+    });
+  }
+
+  if (
+    String(transaction.providerCode || provider.code || "").toUpperCase() ===
+    "STRIPE"
+  ) {
+    transaction = await reconcileVerifiedProviderReferenceService({
+      transactionId: transaction._id,
+      providerReference: verification.providerReference,
     });
   }
 

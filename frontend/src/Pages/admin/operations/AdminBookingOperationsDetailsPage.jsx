@@ -19,15 +19,31 @@ import {
 import {
   apiDeliverBookingServiceDocuments,
   apiGetBookingOperationsDetails,
+  apiRecordCancellationCostEvidence,
+  apiRecalculatePendingCancellationEntitlement,
   apiUpdateBookingFulfillment,
   apiUploadBookingServiceDocuments,
 } from "../../../services/api/admin/operations";
 import FileAttachmentUploader from "../../../Components/common/FileAttachmentUploader";
 import AttachmentPreviewCard from "../../../Components/shared/attachments/AttachmentPreviewCard";
+import UniversalFormModal from "../../../Components/forms/UniversalFormModal";
+import { apiApproveCancellationReview, apiRejectCancellationReview } from "../../../services/api/admin/operations";
+import ConfirmDialog from "../../../Components/common/ConfirmModal";
 
 const formatDate = (value, lang) => value ? new Date(value).toLocaleString(lang === "ar" ? "en-US" : "en-US") : "—";
 const actorName = (actor) => actor ? [actor.firstName, actor.lastName].filter(Boolean).join(" ") || actor.username || actor.email || "—" : "—";
 const safeJson = (value) => value == null ? "—" : JSON.stringify(value, null, 2);
+const costServiceLabel = (serviceType, isArabic) => ({
+  VISA: isArabic ? "التأشيرة" : "Visa",
+  EXTRA_SERVICE: isArabic ? "الخدمة الإضافية" : "Extra service",
+  HOTEL: isArabic ? "الفندق" : "Hotel",
+  TRIP: isArabic ? "الرحلة" : "Trip",
+}[serviceType] || serviceType || "—");
+export const cancellationCostOperationKey = (bookingId, component) =>
+  `cancellation:${bookingId}:cost:${component.sourceType}:${component.sourceId}`;
+export const isCancellationApprovalAllowed = (decision) => Boolean(decision?.eligible && !decision?.blockedReason);
+export const hasExplicitNonNegativeCosts = (form = {}) => [form.externalFees, form.supplierCosts]
+  .every((value) => value !== "" && value != null && Number.isFinite(Number(value)) && Number(value) >= 0);
 
 export default function AdminBookingOperationsDetailsPage() {
   const { bookingId } = useParams();
@@ -39,12 +55,18 @@ export default function AdminBookingOperationsDetailsPage() {
   const [error, setError] = useState("");
   const [fulfillmentSaving, setFulfillmentSaving] = useState(false);
   const [fulfillmentReason, setFulfillmentReason] = useState("");
+  const [showFailureConfirmation, setShowFailureConfirmation] = useState(false);
   const [serviceDocumentForm, setServiceDocumentForm] = useState({
     documents: [], documentType: "ticket", titleAr: "", titleEn: "", note: "",
     sendEmail: true, sendWhatsapp: false,
   });
   const [documentSaving, setDocumentSaving] = useState(false);
   const [deliveryMessage, setDeliveryMessage] = useState("");
+  const [cancellationAction, setCancellationAction] = useState("");
+  const [cancellationSaving, setCancellationSaving] = useState(false);
+  const [costEvidenceTarget, setCostEvidenceTarget] = useState(null);
+  const [costEvidenceSaving, setCostEvidenceSaving] = useState(false);
+  const [costEvidenceMessage, setCostEvidenceMessage] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -86,6 +108,13 @@ export default function AdminBookingOperationsDetailsPage() {
   const fulfillmentIndex = fulfillmentSteps.indexOf(booking?.fulfillment?.currentStep);
   const nextFulfillmentStep = fulfillmentSteps[Math.min(Math.max(fulfillmentIndex + 1, 0), fulfillmentSteps.length - 1)];
   const fulfillmentTerminal = isTerminalFulfillmentStatus(booking?.fulfillment?.status);
+  const cancellationDecision = booking?.cancellationDecision;
+  const blockedCostComponents = cancellationDecision?.reviewStatus === "PENDING_REVIEW"
+    ? (cancellationDecision.breakdown || []).filter((item) => item.blockedReason === "COST_ASSESSMENT_REQUIRED"
+      && ["VISA", "EXTRA_SERVICE"].includes(item.serviceType)) : [];
+  const evidenceFor = (component) => (booking?.cancellationCostEvidence || []).find((item) =>
+    String(item.sourceType) === String(component.sourceType) && String(item.sourceId) === String(component.sourceId));
+  const approvalAllowed = isCancellationApprovalAllowed(cancellationDecision);
   const updateFulfillment = async ({ currentStep, status = "in_progress" }) => {
     setFulfillmentSaving(true);
     setError("");
@@ -175,6 +204,26 @@ export default function AdminBookingOperationsDetailsPage() {
           />
         </PublicSectionCard>
 
+        {booking.cancellationDecision && <PublicSectionCard title={isArabic ? "مراجعة طلب الإلغاء" : "Cancellation review"}>
+          <div className="grid gap-3 md:grid-cols-3">
+            <div><b>{isArabic ? "حالة المراجعة" : "Review status"}</b><p>{booking.cancellationDecision.reviewStatus || "—"}</p></div>
+            <div><b>{isArabic ? "المبلغ المدفوع" : "Paid"}</b><p>{booking.cancellationDecision.grossPaid} {booking.cancellationDecision.currency}</p></div>
+            <div><b>{isArabic ? "الاسترداد المحسوب" : "Calculated refund"}</b><p>{booking.cancellationDecision.calculatedRefundAmount ?? booking.cancellationDecision.refundNow} {booking.cancellationDecision.currency}</p></div>
+            <div><b>{isArabic ? "الغرامات" : "Penalties"}</b><p>{booking.cancellationDecision.penalties}</p></div>
+            <div><b>{isArabic ? "الرسوم الخارجية" : "External fees"}</b><p>{booking.cancellationDecision.externalFees}</p></div>
+            <div><b>{isArabic ? "تكاليف المورد" : "Supplier costs"}</b><p>{booking.cancellationDecision.supplierCosts}</p></div>
+            <div><b>{isArabic ? "المبلغ المحتجز" : "Retained amount"}</b><p>{booking.cancellationDecision.retainedAmount} {booking.cancellationDecision.currency}</p></div>
+            <div><b>{isArabic ? "الأهلية" : "Eligibility"}</b><p>{booking.cancellationDecision.eligible ? (isArabic ? "مؤهل" : "Eligible") : (isArabic ? "غير مؤهل" : "Not eligible")}</p></div>
+            <div><b>{isArabic ? "سبب الحجب" : "Blocking reason"}</b><p>{booking.cancellationDecision.blockedReason || "—"}</p></div>
+          </div>
+          <p className="mt-3"><b>{isArabic ? "سبب العميل" : "Customer reason"}:</b> {booking.cancellationDecision.reason || "—"}</p>
+          <div className="mt-3 overflow-x-auto"><table className="min-w-full text-sm"><thead><tr className="border-b"><th className="p-2">{isArabic ? "المكون" : "Component"}</th><th className="p-2">{isArabic ? "المدفوع" : "Paid"}</th><th className="p-2">{isArabic ? "الاسترداد" : "Refund"}</th><th className="p-2">{isArabic ? "المحتجز" : "Retained"}</th><th className="p-2">{isArabic ? "الحالة" : "Status"}</th></tr></thead><tbody>{(booking.cancellationDecision.breakdown || []).map((item) => <tr className="border-b" key={`${item.sourceType}-${item.sourceId}`}><td className="p-2">{costServiceLabel(item.serviceType, isArabic)}<small className="block text-slate-500">{item.sourceType}</small></td><td className="p-2">{item.grossPaid} {item.currency}</td><td className="p-2">{item.refundableAmount} {item.currency}</td><td className="p-2">{item.retainedAmount} {item.currency}</td><td className="p-2">{item.blockedReason || (item.eligible ? (isArabic ? "مؤهل" : "Eligible") : (isArabic ? "غير مؤهل" : "Not eligible"))}</td></tr>)}</tbody></table></div>
+          {blockedCostComponents.length > 0 && <section className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4"><h3 className="font-bold text-amber-950">{isArabic ? "تقييم تكاليف الإلغاء مطلوب" : "Cancellation cost assessment required"}</h3><p className="mt-1 text-sm text-amber-900">{isArabic ? "يتطلب حساب مبلغ الاسترداد النهائي تأكيد الرسوم أو تكاليف المورد لهذا المكون." : "The final refund calculation requires confirmed external fees or supplier costs for this component."}</p><div className="mt-3 grid gap-3 md:grid-cols-2">{blockedCostComponents.map((component) => { const evidence = evidenceFor(component); return <article key={`${component.sourceType}-${component.sourceId}`} className="rounded-lg border border-amber-200 bg-white p-3"><h4 className="font-bold">{costServiceLabel(component.serviceType, isArabic)}</h4><p className="text-xs text-slate-500">{component.sourceType} · {component.sourceId}</p><p className="mt-2 text-sm">{isArabic ? "التخصيص المدفوع" : "Gross paid allocation"}: <b>{component.grossPaid} {component.currency}</b></p><p className="text-sm">{isArabic ? "حالة التقييم" : "Assessment status"}: <b>{evidence?.assessmentStatus || (isArabic ? "غير مسجل" : "Not recorded")}</b></p>{evidence?.assessmentStatus === "CONFIRMED" && Number(evidence.externalFees) === 0 && Number(evidence.supplierCosts) === 0 && <p className="mt-2 text-sm font-semibold text-emerald-700">{isArabic ? "تم التحقق من عدم وجود رسوم أو تكاليف مستحقة." : "No payable fees or costs were verified."}</p>}<div className="mt-3"><ActionButton action="edit" showLabel label={isArabic ? "تسجيل تقييم التكلفة" : "Record cost assessment"} onClick={() => setCostEvidenceTarget(component)} /></div></article>; })}</div></section>}
+          {costEvidenceMessage && <p className="mt-3 rounded-lg bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">{costEvidenceMessage}</p>}
+          {booking.cancellationDecision.reviewStatus === "PENDING_REVIEW" && <div className="mt-4 flex gap-2"><ActionButton action="complete" showLabel disabled={!approvalAllowed} label={isArabic ? "موافقة" : "Approve"} onClick={() => approvalAllowed && setCancellationAction("approve")} /><ActionButton action="cancel" showLabel label={isArabic ? "رفض" : "Reject"} onClick={() => setCancellationAction("reject")} /></div>}
+          {booking.cancellationDecision.reviewStatus === "APPROVED" && ["REFUND_PENDING", "REFUND_FAILED"].includes(booking.cancellationDecision.settlementStatus) && <div className="mt-4"><ActionButton action="refresh" showLabel label={isArabic ? "استئناف التسوية" : "Resume settlement"} onClick={async () => { setCancellationSaving(true); try { await apiApproveCancellationReview(bookingId, {}); await reloadDetails(); } catch (requestError) { setError(requestError.response?.data?.message || requestError.message); } finally { setCancellationSaving(false); } }} /></div>}
+        </PublicSectionCard>}
+
         <PublicSectionCard title={isArabic ? "تنفيذ الخدمة" : "Service fulfillment"}>
           <BookingFulfillmentTimeline
             fulfillment={booking.fulfillment}
@@ -251,9 +300,9 @@ export default function AdminBookingOperationsDetailsPage() {
             <button
               type="button"
               disabled={fulfillmentSaving || fulfillmentTerminal || !fulfillmentReason.trim()}
-              onClick={() => updateFulfillment({ currentStep: booking.fulfillment?.currentStep, status: "failed" })}
+              onClick={() => setShowFailureConfirmation(true)}
               className="rounded-lg bg-rose-600 px-4 py-2 font-bold text-white disabled:opacity-50"
-            >{isArabic ? "تسجيل فشل التنفيذ" : "Mark fulfillment failed"}</button>
+            >{isArabic ? "تسجيل تعذر تنفيذ الخدمة" : "Mark service fulfillment failed"}</button>
           </div>
         </PublicSectionCard>
 
@@ -375,7 +424,66 @@ export default function AdminBookingOperationsDetailsPage() {
           </div>
         </PublicSectionCard>
       </>}
+      <UniversalFormModal show={Boolean(costEvidenceTarget)} onHide={() => setCostEvidenceTarget(null)}
+        titleAr="تسجيل تقييم تكلفة الإلغاء" titleEn="Record cancellation cost assessment"
+        config={{ commonFields: [
+          { name: "assessmentStatus", type: "select", required: true, labelAr: "حالة التقييم", labelEn: "Assessment status", col: 12, options: [{ value: "CONFIRMED", labelAr: "مؤكد", labelEn: "Confirmed" }, { value: "PENDING", labelAr: "قيد التقييم", labelEn: "Pending" }] },
+          { name: "externalFees", type: "number", required: true, min: 0, labelAr: "الرسوم الخارجية", labelEn: "External fees", helpTextAr: costEvidenceTarget?.serviceType === "VISA" ? "الرسوم الخارجية الفعلية مثل رسوم التأشيرة غير القابلة للاسترداد." : "أدخل صفرًا صراحةً عند عدم وجود رسوم خارجية.", helpTextEn: costEvidenceTarget?.serviceType === "VISA" ? "Actual external fees such as non-refundable visa fees." : "Enter zero explicitly when there are no external fees.", col: 6 },
+          { name: "supplierCosts", type: "number", required: true, min: 0, labelAr: "تكاليف المورد", labelEn: "Supplier costs", helpTextAr: costEvidenceTarget?.serviceType === "EXTRA_SERVICE" ? "تكلفة المورد الفعلية التي لا يمكن استردادها." : "أدخل صفرًا صراحةً عند عدم وجود تكاليف مورد.", helpTextEn: costEvidenceTarget?.serviceType === "EXTRA_SERVICE" ? "Actual irreversible supplier cost." : "Enter zero explicitly when there are no supplier costs.", col: 6 },
+          { name: "currency", type: "text", required: true, readOnly: true, labelAr: "العملة", labelEn: "Currency", col: 4 },
+          { name: "evidenceReference", type: "textarea", labelAr: "مرجع الدليل", labelEn: "Evidence reference", col: 8 },
+        ], conditionalFields: {} }}
+        initialData={{ assessmentStatus: "CONFIRMED", externalFees: 0, supplierCosts: 0,
+          currency: costEvidenceTarget?.currency || booking?.cancellationDecision?.currency || "SAR", evidenceReference: "" }}
+        loading={costEvidenceSaving}
+        onSave={async (form) => {
+          if (!hasExplicitNonNegativeCosts(form)) {
+            setError(isArabic ? "يجب إدخال الرسوم الخارجية وتكاليف المورد صراحةً، والصفر قيمة صحيحة." : "External fees and supplier costs must be explicit; zero is valid.");
+            return;
+          }
+          setCostEvidenceSaving(true); setError(""); setCostEvidenceMessage("");
+          try {
+            await apiRecordCancellationCostEvidence(bookingId, {
+              sourceType: costEvidenceTarget.sourceType, sourceId: costEvidenceTarget.sourceId,
+              assessmentStatus: form.assessmentStatus, externalFees: Number(form.externalFees),
+              supplierCosts: Number(form.supplierCosts), currency: costEvidenceTarget.currency,
+              evidenceReference: form.evidenceReference || "",
+              operationKey: cancellationCostOperationKey(bookingId, costEvidenceTarget),
+            });
+            if (form.assessmentStatus === "CONFIRMED") await apiRecalculatePendingCancellationEntitlement(bookingId);
+            setCostEvidenceTarget(null);
+            await reloadDetails();
+            setCostEvidenceMessage(form.assessmentStatus === "CONFIRMED" && Number(form.externalFees) === 0 && Number(form.supplierCosts) === 0
+              ? (isArabic ? "تم التحقق من عدم وجود رسوم أو تكاليف مستحقة." : "No payable fees or costs were verified.")
+              : (isArabic ? "تم حفظ تقييم التكلفة وإعادة حساب الاستحقاق." : "Cost assessment saved and entitlement recalculated."));
+          } catch (requestError) { setError(requestError.response?.data?.message || requestError.message); }
+          finally { setCostEvidenceSaving(false); }
+        }} />
+      <UniversalFormModal show={cancellationAction === "approve"} onHide={() => setCancellationAction("")} titleAr="اعتماد طلب الإلغاء" titleEn="Approve cancellation request"
+        config={{ commonFields: [{ name: "approvedRefundAmount", type: "number", labelAr: "مبلغ الاسترداد المعتمد (اتركه فارغًا لاعتماد المحسوب)", labelEn: "Approved refund (leave empty for calculated)", col: 12 }, { name: "overrideReason", type: "textarea", labelAr: "سبب التجاوز عند اختلاف المبلغ", labelEn: "Override reason when amount differs", col: 12 }, { name: "reviewNote", type: "textarea", labelAr: "ملاحظة المراجعة", labelEn: "Review note", col: 12 }], conditionalFields: {} }} initialData={{ approvedRefundAmount: "", overrideReason: "", reviewNote: "" }} loading={cancellationSaving}
+        onSave={async (form) => { setCancellationSaving(true); setError(""); try { const payload = { ...form }; if (payload.approvedRefundAmount === "" || payload.approvedRefundAmount == null) delete payload.approvedRefundAmount; else payload.approvedRefundAmount = Number(payload.approvedRefundAmount); await apiApproveCancellationReview(bookingId, payload); setCancellationAction(""); await reloadDetails(); } catch (requestError) { setError(requestError.response?.data?.message || requestError.message); } finally { setCancellationSaving(false); } }} />
+      <UniversalFormModal show={cancellationAction === "reject"} onHide={() => setCancellationAction("")} titleAr="رفض طلب الإلغاء" titleEn="Reject cancellation request"
+        config={{ commonFields: [{ name: "reviewNote", type: "textarea", required: true, labelAr: "سبب الرفض", labelEn: "Rejection reason", col: 12 }], conditionalFields: {} }} initialData={{ reviewNote: "" }} loading={cancellationSaving}
+        onSave={async (form) => { setCancellationSaving(true); setError(""); try { await apiRejectCancellationReview(bookingId, form); setCancellationAction(""); await reloadDetails(); } catch (requestError) { setError(requestError.response?.data?.message || requestError.message); } finally { setCancellationSaving(false); } }} />
+      <ConfirmDialog
+        show={showFailureConfirmation}
+        onHide={() => setShowFailureConfirmation(false)}
+        onConfirm={async () => {
+          await updateFulfillment({
+            currentStep: booking.fulfillment?.currentStep,
+            status: "failed",
+          });
+          setShowFailureConfirmation(false);
+        }}
+        title={isArabic ? "تأكيد تعذر تنفيذ الخدمة" : "Confirm service fulfillment failure"}
+        message={isArabic
+          ? "سيتم تسجيل تعذر تنفيذ هذه الخدمة كحالة تشغيلية نهائية. هذا الإجراء لا يلغي الحجز ولا ينفذ استردادًا ماليًا تلقائيًا. هل تريد المتابعة؟"
+          : "This will mark service fulfillment as a final operational failure. It will not cancel the booking or issue an automatic refund. Do you want to continue?"}
+        confirmText={isArabic ? "تأكيد" : "Confirm"}
+        cancelText={isArabic ? "تراجع" : "Cancel"}
+        variant="warning"
+        loading={fulfillmentSaving}
+      />
     </div>
   );
 }
-

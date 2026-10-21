@@ -1,6 +1,7 @@
 import Stripe from "stripe";
 
 import AppError from "../../utils/AppError.js";
+import { operationalLogger } from "../../utils/operational-logger.js";
 
 const STRIPE_CARD_METHOD_CODES = new Set([
   "CARD",
@@ -141,7 +142,7 @@ export const createStripeCheckoutSession = async ({
     const session = await stripe.checkout.sessions.create(
       {
         mode: "payment",
-        ui_mode: "embedded",
+        ui_mode: "embedded_page",
         redirect_on_completion: "if_required",
         payment_method_types: ["card"],
         line_items: [
@@ -218,6 +219,10 @@ export const createStripeCheckoutSession = async ({
       },
     };
   } catch (error) {
+    operationalLogger.error(
+      "stripe_provider_request_failed",
+      buildStripeSafeErrorContext(error, "checkout_session_create"),
+    );
     throw normalizeStripeError(error, "تعذر إنشاء جلسة Stripe");
   }
 };
@@ -547,6 +552,22 @@ export const cancelStripePayment = async ({
     throw normalizeStripeError(error, "تعذر إلغاء دفعة Stripe");
   }
 };
+
+export const buildStripeSafeErrorContext = (error, operation) => ({
+  provider: "STRIPE",
+  operation: String(operation || "request").slice(0, 80),
+  errorType: String(error?.type || error?.name || "StripeError").slice(0, 80),
+  errorCode: String(error?.code || "STRIPE_REQUEST_FAILED").slice(0, 80),
+  statusCode: Number(error?.statusCode || error?.status || 0) || undefined,
+  requestId:
+    String(
+      error?.requestId ||
+        error?.request_id ||
+        error?.raw?.requestId ||
+        error?.headers?.["request-id"] ||
+        "",
+    ).slice(0, 120) || undefined,
+});
 
 export const verifyStripeFinancialOperation = async ({
   operationType,

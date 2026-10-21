@@ -10,6 +10,9 @@ import {
   recordCancellationCostEvidence,
   calculateCancellationEntitlement,
   executeCancellationSettlement,
+  approveCancellationReview,
+  rejectCancellationReview,
+  recalculatePendingCancellationEntitlement,
   uploadBookingServiceDocuments,
   redeliverBookingServiceDocuments,
 } from "../../controllers/operations/booking-operations-controller.js";
@@ -49,6 +52,13 @@ bookingOperationsRoute.post(
   authorize(OPERATIONS_READ_ROLES),
   recordCancellationCostEvidence,
 );
+
+bookingOperationsRoute.post("/operations/bookings/:bookingId/cancellation-review/approve",
+  protect, authorize(OPERATIONS_READ_ROLES), approveCancellationReview);
+bookingOperationsRoute.post("/operations/bookings/:bookingId/cancellation-review/reject",
+  protect, authorize(OPERATIONS_READ_ROLES), rejectCancellationReview);
+bookingOperationsRoute.post("/operations/bookings/:bookingId/cancellation-review/recalculate",
+  protect, authorize(OPERATIONS_READ_ROLES), recalculatePendingCancellationEntitlement);
 
 bookingOperationsRoute.post(
   "/operations/bookings/:bookingId/cancellation-entitlement",

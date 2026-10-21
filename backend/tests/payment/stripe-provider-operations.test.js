@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildStripeSafeErrorContext,
   cancelStripePayment,
   captureStripePayment,
   createStripeCheckoutSession,
@@ -46,7 +47,7 @@ test("Stripe Embedded Checkout uses manual capture", async () => {
     },
   });
 
-  assert.equal(receivedPayload.ui_mode, "embedded");
+  assert.equal(receivedPayload.ui_mode, "embedded_page");
   assert.equal(receivedPayload.payment_intent_data.capture_method, "manual");
   assert.equal(receivedPayload.redirect_on_completion, "if_required");
   assert.equal(
@@ -61,6 +62,31 @@ test("Stripe Embedded Checkout uses manual capture", async () => {
   assert.equal(result.redirectUrl, "");
   assert.equal(result.clientSecret, "cs_test_1_secret_test");
   assert.equal(result.publishableKey, "pk_test_123");
+});
+
+test("Stripe provider diagnostics expose only bounded safe fields", () => {
+  const context = buildStripeSafeErrorContext(
+    {
+      type: "StripeInvalidRequestError",
+      code: "parameter_invalid_enum",
+      statusCode: 400,
+      requestId: "req_test_1",
+      message: "secret sk_test_hidden client_secret cs_test_hidden",
+      raw: { requestBody: { card: "4242424242424242" } },
+    },
+    "checkout_session_create",
+  );
+
+  assert.deepEqual(context, {
+    provider: "STRIPE",
+    operation: "checkout_session_create",
+    errorType: "StripeInvalidRequestError",
+    errorCode: "parameter_invalid_enum",
+    statusCode: 400,
+    requestId: "req_test_1",
+  });
+  assert.equal(JSON.stringify(context).includes("sk_test_hidden"), false);
+  assert.equal(JSON.stringify(context).includes("4242424242424242"), false);
 });
 
 test("Stripe requires_capture normalizes to PA authorization", async () => {

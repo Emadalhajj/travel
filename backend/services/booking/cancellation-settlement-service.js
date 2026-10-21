@@ -8,7 +8,6 @@ import { PAYMENT_TRANSACTION_STATUSES } from "../../constants/payments/payment-t
 import { BOOKING_STATUS } from "../../constants/booking/booking-status.js";
 import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
 import { AUDIT_ENTITIES } from "../../constants/audit/audit-entities.js";
-import { calculateAndPersistCancellationDecisionService } from "./cancellation-entitlement-service.js";
 import { refundPaymentTransactionAdminService } from "../payment/payment-transaction-admin-service.js";
 import { transitionBookingStatusService } from "./booking-lifecycle-service.js";
 import { createAuditLog } from "../audit/audit-log-service.js";
@@ -29,8 +28,7 @@ const totals = (transactions, currency) => {
   return { captured: round(captured), refunded: round(refunded) };
 };
 
-export const executeCancellationSettlementService = async ({ bookingId, origin = "CUSTOMER",
-  reason = "", noShow = false, approvedResolution = "", userId = null, req = null,
+export const executeCancellationSettlementService = async ({ bookingId, userId = null, req = null,
   dependencies = {} }) => {
   if (!mongoose.Types.ObjectId.isValid(bookingId)) throw new AppError("INVALID_BOOKING_ID", 400, "bookingId");
   const deps = {
@@ -44,7 +42,6 @@ export const executeCancellationSettlementService = async ({ bookingId, origin =
     finalizeDecision: (id, cancelledAt) => Booking.updateOne({ _id: id }, { $set: {
       "cancellationDecision.cancelledAt": cancelledAt,
     } }),
-    calculateDecision: calculateAndPersistCancellationDecisionService,
     refundPayment: refundPaymentTransactionAdminService,
     cancelBooking: transitionBookingStatusService,
     createAudit: createAuditLog,
@@ -58,31 +55,22 @@ export const executeCancellationSettlementService = async ({ bookingId, origin =
   if (booking.bookingStatus === BOOKING_STATUS.CANCELLED) return {
     cancellationDecision: booking.cancellationDecision, booking, idempotent: true,
   };
-
-  const decision = await deps.calculateDecision({ bookingId: booking._id, origin, reason,
-    noShow, approvedResolution, req });
-  booking = await deps.findBooking({ _id: booking._id, isDeleted: false });
-
-  if (!decision.eligible) {
-    const resolution = decision.blockedReason === "ALTERNATIVE_RESOLUTION_APPLIED";
-    await deps.updateDecision({ _id: booking._id, __v: booking.__v }, {
-      requiredRefundAmount: 0,
-      confirmedRefundAmount: decision.alreadyRefunded,
-      settlementStatus: resolution ? "RESOLUTION_PRESERVED" : "BLOCKED",
-    });
-    await deps.createAudit({ req,
-      action: AUDIT_ACTIONS.CANCELLATION_REJECTED,
-      entity: AUDIT_ENTITIES.BOOKING, entityId: booking._id,
-      metadata: { blockedReason: decision.blockedReason } });
-    return { cancellationDecision: { ...decision,
-      settlementStatus: resolution ? "RESOLUTION_PRESERVED" : "BLOCKED" },
-      booking, blockedReason: decision.blockedReason };
+  const decision = booking.cancellationDecision?.toObject?.() || booking.cancellationDecision;
+  if (!decision || decision.reviewStatus !== "APPROVED") {
+    throw new AppError("CANCELLATION_REVIEW_REQUIRED", 409, "cancellationDecision");
   }
+  if (decision.blockedReason === "ALTERNATIVE_RESOLUTION_APPLIED") {
+    const updated = await deps.updateDecision({ _id: booking._id, __v: booking.__v }, { requiredRefundAmount: 0, confirmedRefundAmount: decision.alreadyRefunded, settlementStatus: "RESOLUTION_PRESERVED" });
+    return { cancellationDecision: updated?.cancellationDecision || { ...decision, settlementStatus: "RESOLUTION_PRESERVED" }, booking: updated || booking };
+  }
+  if (!decision.eligible) throw new AppError("CANCELLATION_NOT_ELIGIBLE", 409, "cancellationDecision");
+  if (decision.settlementStatus === "SETTLED") return { cancellationDecision: decision, booking, idempotent: true };
 
-  const requiredRefundAmount = round(decision.alreadyRefunded + decision.refundNow);
+  const requiredRefundAmount = round(decision.alreadyRefunded + decision.approvedRefundAmount);
   const operationReferences = [];
-  let remaining = decision.refundNow;
   let payments = await deps.findPayments({ booking: booking._id, isDeleted: false });
+  const beforeTotals = totals(payments, decision.currency);
+  let remaining = round(Math.max(0, requiredRefundAmount - beforeTotals.refunded));
   try {
     for (const transaction of payments) {
       if (remaining <= 0) break;
@@ -93,7 +81,7 @@ export const executeCancellationSettlementService = async ({ bookingId, origin =
       const operationKey = `cancellation:${booking._id}:refund:${transaction._id}`;
       operationReferences.push(operationKey);
       const result = await deps.refundPayment({ transactionId: transaction._id,
-        amount, operationKey, reason: `Cancellation settlement: ${reason}`,
+        amount, operationKey, reason: `Approved cancellation settlement: ${decision.reason || ""}`,
         userId, req });
       if (result.status === PAYMENT_TRANSACTION_STATUSES.REFUND_PENDING || activeOperation(result)) break;
       remaining = round(remaining - amount);
@@ -128,9 +116,6 @@ export const executeCancellationSettlementService = async ({ bookingId, origin =
   if (!settled) return { cancellationDecision: updated.cancellationDecision,
     booking: updated, blockedReason: "CANCELLATION_REFUND_PENDING" };
 
-  await deps.createAudit({ req, action: AUDIT_ACTIONS.CANCELLATION_APPROVED,
-    entity: AUDIT_ENTITIES.BOOKING, entityId: booking._id,
-    metadata: { requiredRefundAmount, currency: decision.currency } });
   await deps.createAudit({ req, action: AUDIT_ACTIONS.REFUND_ENTITLEMENT_CONFIRMED,
     entity: AUDIT_ENTITIES.BOOKING, entityId: booking._id,
     metadata: { confirmedRefundAmount: current.refunded, retainedAmount: retained,

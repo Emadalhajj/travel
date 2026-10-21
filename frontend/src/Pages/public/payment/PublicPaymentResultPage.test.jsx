@@ -286,6 +286,67 @@ test.each(["PENDING_VERIFICATION", "PENDING_REVIEW"])(
   },
 );
 
+test.each([
+  {
+    language: "en",
+    title: "Payment authorized successfully",
+    body: "Your payment method was verified and the amount is temporarily authorized. The booking will be confirmed after payment capture is approved.",
+    refresh: "Refresh status",
+    drafts: "Back to my drafts",
+  },
+  {
+    language: "ar",
+    title: "تم تفويض عملية الدفع بنجاح",
+    body: "تم التحقق من وسيلة الدفع وحجز المبلغ مؤقتًا. سيتم تأكيد الحجز بعد اعتماد عملية التحصيل.",
+    refresh: "تحديث الحالة",
+    drafts: "العودة إلى مسوداتي",
+  },
+])("renders AUTHORIZED as a dedicated stable state in $language", async ({
+  language,
+  title,
+  body,
+  refresh,
+  drafts,
+}) => {
+  jest.useFakeTimers();
+  apiGetPaymentStatus.mockResolvedValue({ status: "AUTHORIZED" });
+  renderPage({ language });
+
+  expect(await screen.findByText(title)).toBeInTheDocument();
+  expect(screen.getByText(body)).toBeInTheDocument();
+  expect(screen.getByText("AUTHORIZED")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: refresh })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: drafts })).toBeInTheDocument();
+  expect(
+    screen.queryByText("Payment is being verified or processed"),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: /Try again|إعادة المحاولة/ }),
+  ).not.toBeInTheDocument();
+
+  await advanceTimers(9000);
+  expect(apiGetPaymentStatus).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(screen.getByRole("button", { name: refresh }));
+  await waitFor(() => expect(apiGetPaymentStatus).toHaveBeenCalledTimes(2));
+  await advanceTimers(9000);
+  expect(apiGetPaymentStatus).toHaveBeenCalledTimes(2);
+});
+
+test("manual AUTHORIZED refresh continues into the existing captured flow", async () => {
+  apiGetPaymentStatus
+    .mockResolvedValueOnce({ status: "AUTHORIZED" })
+    .mockResolvedValue({ status: "CAPTURED" });
+  renderPage();
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Refresh status" }),
+  );
+  expect(
+    await screen.findByText("Payment is being verified or processed"),
+  ).toBeInTheDocument();
+});
+
 test.each(["SUCCESS", "PAID"])(
   "polls while %s has no bookingId, then offers booking navigation without auto-navigation",
   async (status) => {

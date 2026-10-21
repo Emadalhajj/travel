@@ -12,34 +12,34 @@ const BOOKING_ID = new mongoose.Types.ObjectId();
 const TX_ID = new mongoose.Types.ObjectId();
 const now = new Date("2026-12-20T12:00:00.000Z");
 
-const decision = (overrides = {}) => ({
+const decision = (overrides = {}) => {
+  const value = ({
   requestedAt: now, origin: "CUSTOMER", reason: "", noShow: false,
   eligible: true, blockedReason: "", grossPaid: 1000,
   refundableBeforeDeductions: 1000, penalties: 0, externalFees: 0,
   supplierCosts: 0, alreadyRefunded: 0, refundableAmount: 1000,
   refundNow: 1000, retainedAmount: 0, currency: "SAR", breakdown: [],
   policyVersions: ["TRIP_STANDARD@2026-01"], calculatedAt: now,
-  ...overrides,
-});
+  reviewStatus: "APPROVED", calculatedRefundAmount: 1000, approvedRefundAmount: 1000,
+    ...overrides,
+  });
+  if (!("approvedRefundAmount" in overrides)) value.approvedRefundAmount = value.refundNow;
+  if (!("calculatedRefundAmount" in overrides)) value.calculatedRefundAmount = value.refundNow;
+  return value;
+};
 
 const harness = ({ authoritative = decision(), paymentEvents, provider = "confirmed" } = {}) => {
   const state = {
     booking: { _id: BOOKING_ID, __v: 0, bookingStatus: "confirmed",
-      coupon: { status: "COMMITTED" }, cancellationDecision: decision({ refundNow: 50 }) },
+      coupon: { status: "COMMITTED" }, cancellationDecision: structuredClone(authoritative) },
     payments: [{ _id: TX_ID, status: "captured", currency: "SAR",
       financialEvents: paymentEvents || [{ type: "CAPTURE", amount: 1000, currency: "SAR" }],
       financialOperation: undefined }],
-    calls: { calculate: 0, refund: [], cancel: 0, release: 0, audits: [], notify: 0 },
+    calls: { refund: [], cancel: 0, release: 0, audits: [], notify: 0 },
   };
   const dependencies = {
     findBooking: async () => state.booking,
     findPayments: async () => state.payments,
-    calculateDecision: async () => {
-      state.calls.calculate += 1;
-      state.booking.cancellationDecision = structuredClone(authoritative);
-      state.booking.__v += 1;
-      return structuredClone(authoritative);
-    },
     updateDecision: async (filter, fields) => {
       if (filter.__v !== state.booking.__v) return null;
       Object.assign(state.booking.cancellationDecision, structuredClone(fields));
@@ -88,7 +88,6 @@ const execute = (setup, extra = {}) => executeCancellationSettlementService({
 test("full refund confirms settlement then cancels and releases once", async () => {
   const setup = harness();
   const result = await execute(setup);
-  assert.equal(setup.state.calls.calculate, 1);
   assert.deepEqual(setup.state.calls.refund.map((item) => item.amount), [1000]);
   assert.equal(result.booking.bookingStatus, "cancelled");
   assert.equal(setup.state.calls.release, 1);
@@ -117,8 +116,7 @@ test("blocked Visa neither refunds nor cancels", async () => {
   const setup = harness({ authoritative: decision({ eligible: false,
     blockedReason: "VISA_ALREADY_ISSUED", refundNow: 0, refundableAmount: 0,
     retainedAmount: 1000 }) });
-  const result = await execute(setup);
-  assert.equal(result.blockedReason, "VISA_ALREADY_ISSUED");
+  await assert.rejects(execute(setup), (error) => error.code === "CANCELLATION_NOT_ELIGIBLE");
   assert.equal(setup.state.calls.refund.length, 0);
   assert.equal(setup.state.calls.cancel, 0);
 });
@@ -160,13 +158,12 @@ test("previous partial refund executes only the remaining entitlement", async ()
   assert.equal(setup.state.booking.cancellationDecision.requiredRefundAmount, 1000);
 });
 
-test("stale stored decision is ignored in favor of immediate recalculation", async () => {
+test("approved settlement uses the frozen stored decision without current-time recalculation", async () => {
   const setup = harness({ authoritative: decision({ refundableBeforeDeductions: 500,
     penalties: 500, refundNow: 500, refundableAmount: 500, retainedAmount: 500 }) });
-  setup.state.booking.cancellationDecision = decision({ refundNow: 1000, retainedAmount: 0 });
+  setup.state.booking.cancellationDecision = decision({ refundNow: 1000, approvedRefundAmount: 1000, retainedAmount: 0 });
   await execute(setup);
-  assert.equal(setup.state.calls.calculate, 1);
-  assert.equal(setup.state.calls.refund[0].amount, 500);
+  assert.equal(setup.state.calls.refund[0].amount, 1000);
 });
 
 test("settlement preserves COMMITTED coupon usage", async () => {

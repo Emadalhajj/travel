@@ -418,6 +418,69 @@ export default function PublicPaymentResultPage() {
 
   /*
   =======================================================
+  Authorized
+  =======================================================
+
+  التفويض حالة صحيحة مستقرة تنتظر Capture معتمدًا، وليست
+  معالجة لحظية تستدعي polling تلقائيًا أو إعادة الدفع.
+  =======================================================
+  */
+
+  if (normalizedStatus === "AUTHORIZED") {
+    return (
+      <div className="container py-5" dir={isArabic ? "rtl" : "ltr"}>
+        <Alert variant="success">
+          <div className="fw-bold">
+            {isArabic
+              ? "تم تفويض عملية الدفع بنجاح"
+              : "Payment authorized successfully"}
+          </div>
+
+          <div className="mt-2">
+            {isArabic
+              ? "تم التحقق من وسيلة الدفع وحجز المبلغ مؤقتًا. سيتم تأكيد الحجز بعد اعتماد عملية التحصيل."
+              : "Your payment method was verified and the amount is temporarily authorized. The booking will be confirmed after payment capture is approved."}
+          </div>
+
+          <div className="mt-2 text-muted">
+            {isArabic
+              ? "لا يلزم إعادة الدفع أو إدخال بيانات البطاقة مرة أخرى."
+              : "You do not need to pay again or re-enter your card details."}
+          </div>
+        </Alert>
+
+        <div className="text-muted mb-3">
+          {isArabic ? "الحالة الحالية:" : "Current status:"}{" "}
+          <strong>AUTHORIZED</strong>
+        </div>
+
+        <div className="d-flex flex-wrap gap-2">
+          <Button
+            variant="outline-primary"
+            onClick={() => navigate("/my-draft-bookings")}
+          >
+            {isArabic ? "العودة إلى مسوداتي" : "Back to my drafts"}
+          </Button>
+
+          <Button
+            variant="outline-secondary"
+            disabled={statusLoading}
+            onClick={() =>
+              restartPollingRef.current?.({ resetAttempts: true })
+            }
+          >
+            {statusLoading && (
+              <Spinner animation="border" size="sm" className="me-2" />
+            )}
+            {isArabic ? "تحديث الحالة" : "Refresh status"}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  /*
+  =======================================================
   Success
   =======================================================
   */

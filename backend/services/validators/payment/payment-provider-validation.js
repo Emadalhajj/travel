@@ -314,6 +314,8 @@ const providerCredentialRequirements =
     ],
 
     STRIPE: [
+      "publishableKey",
+
       "secretKey",
 
       "webhookSecret",
@@ -414,6 +416,9 @@ const validateProviderCredentials =
       const webhookSecret = String(
         credentials.webhookSecret || "",
       ).trim();
+      const publishableKey = String(
+        credentials.publishableKey || "",
+      ).trim();
       const environment = String(
         data.environment || "TEST",
       ).toUpperCase();
@@ -438,6 +443,23 @@ const validateProviderCredentials =
       if (!webhookSecret.startsWith("whsec_")) {
         invalidFields["credentials.webhookSecret"] =
           "Webhook Secret غير صالح؛ يجب أن يبدأ بـ whsec_";
+      }
+
+      if (!/^pk_(test|live)_/.test(publishableKey)) {
+        invalidFields["credentials.publishableKey"] =
+          "Publishable Key غير صالح؛ يجب أن يبدأ بـ pk_test_ أو pk_live_";
+      } else if (
+        environment === "TEST" &&
+        !publishableKey.startsWith("pk_test_")
+      ) {
+        invalidFields["credentials.publishableKey"] =
+          "بيئة TEST تتطلب Publishable Key يبدأ بـ pk_test_";
+      } else if (
+        environment === "LIVE" &&
+        !publishableKey.startsWith("pk_live_")
+      ) {
+        invalidFields["credentials.publishableKey"] =
+          "بيئة LIVE تتطلب Publishable Key يبدأ بـ pk_live_";
       }
     }
 

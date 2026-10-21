@@ -34,7 +34,6 @@ import {
   LEGACY_PAYMENT_TRANSACTION_STATUSES,
   PAYMENT_TRANSACTION_STATUSES,
   REUSABLE_PAYMENT_TRANSACTION_STATUSES,
-  SETTLED_PAYMENT_TRANSACTION_STATUSES,
 } from "../../constants/payments/payment-transaction-statuses.js";
 
 import {
@@ -51,6 +50,7 @@ import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
 import { recordPaymentTransactionAuditService } from "../audit/payment-transaction-audit-service.js";
 import { EXTERNAL_FULFILLMENT_STATUSES } from "../../constants/payments/external-fulfillment-statuses.js";
 import { operationalLogger, safeErrorContext } from "../../utils/operational-logger.js";
+import { summarizeConfirmedFinancialEvents } from "./payment-financial-event-service.js";
 
 const BLOCKING_PUBLIC_PAYMENT_STATUSES = Object.freeze([
   ...REUSABLE_PAYMENT_TRANSACTION_STATUSES,
@@ -223,7 +223,9 @@ export const findBlockingPublicPaymentForDraftService = async ({
     status: { $in: BLOCKING_PUBLIC_PAYMENT_STATUSES },
     isDeleted: { $ne: true },
   })
-    .select("status methodCode providerCode booking updatedAt")
+    .select(
+      "status methodCode providerCode paymentConfigurationId booking updatedAt",
+    )
     .sort({ updatedAt: -1 })
     .lean();
 };
@@ -852,6 +854,108 @@ export const updatePaymentTransactionStatusService = async ({
   return updatedTransaction;
 };
 
+export const classifyVerifiedProviderReference = ({
+  currentReference = "",
+  verifiedReference = "",
+  checkoutId = "",
+} = {}) => {
+  const current = String(currentReference || "").trim();
+  const verified = String(verifiedReference || "").trim();
+  const checkout = String(checkoutId || "").trim();
+
+  if (!verified) return "MISSING_VERIFIED_REFERENCE";
+  if (!current) return "SET";
+  if (current === verified) return "NOOP";
+  if (checkout && current === checkout) return "PROMOTE";
+  return "CONFLICT";
+};
+
+/*
+يحفظ المرجع المالي الموثق مستقلاً عن انتقال الحالة. هذا ضروري عند
+إعادة التحقق من معاملة AUTHORIZED، ويمنع إنشاء Timeline مكرر لمجرد
+إثراء المرجع.
+*/
+export const reconcileVerifiedProviderReferenceService = async ({
+  transactionId,
+  providerReference,
+}) => {
+  validateObjectId(transactionId, "transactionId");
+
+  const transaction = await PaymentTransaction.findOne({
+    _id: transactionId,
+    isDeleted: false,
+  });
+
+  if (!transaction) {
+    throw new AppError("PAYMENT_TRANSACTION_NOT_FOUND", 404, "transactionId");
+  }
+
+  const classification = classifyVerifiedProviderReference({
+    currentReference: transaction.providerReference,
+    verifiedReference: providerReference,
+    checkoutId: transaction.checkoutId,
+  });
+
+  if (classification === "MISSING_VERIFIED_REFERENCE") {
+    throw new AppError(
+      "PROVIDER_REFERENCE_ABSENT",
+      502,
+      "providerReference",
+    );
+  }
+
+  if (classification === "CONFLICT") {
+    throw new AppError(
+      "PAYMENT_PROVIDER_REFERENCE_CONFLICT",
+      409,
+      "providerReference",
+    );
+  }
+
+  if (classification === "NOOP") return transaction;
+
+  const currentReference = String(transaction.providerReference || "").trim();
+  const verifiedReference = String(providerReference).trim();
+  const referenceFilter = currentReference
+    ? { providerReference: currentReference }
+    : {
+        $or: [
+          { providerReference: "" },
+          { providerReference: null },
+          { providerReference: { $exists: false } },
+        ],
+      };
+  const updated = await PaymentTransaction.findOneAndUpdate(
+    {
+      _id: transactionId,
+      isDeleted: false,
+      ...referenceFilter,
+    },
+    { $set: { providerReference: verifiedReference } },
+    { new: true, runValidators: true },
+  );
+
+  if (updated) return updated;
+
+  const current = await PaymentTransaction.findOne({
+    _id: transactionId,
+    isDeleted: false,
+  });
+  const concurrentClassification = classifyVerifiedProviderReference({
+    currentReference: current?.providerReference,
+    verifiedReference,
+    checkoutId: current?.checkoutId,
+  });
+
+  if (concurrentClassification === "NOOP") return current;
+
+  throw new AppError(
+    "PAYMENT_PROVIDER_REFERENCE_CONFLICT",
+    409,
+    "providerReference",
+  );
+};
+
 export const markProviderHandoffStartedService = ({ transactionId, now = new Date() }) =>
   PaymentTransaction.findOneAndUpdate(
     { _id: transactionId, providerHandoffStartedAt: null },
@@ -1003,30 +1107,28 @@ Booking Payment Summary
 export const calculateBookingPaymentSummary = async ({ booking }) => {
   const transactions = await PaymentTransaction.find({
     booking: booking._id,
-    status: { $in: SETTLED_PAYMENT_TRANSACTION_STATUSES },
     isDeleted: false,
   })
-    .select("amount")
+    .select("amount status +financialEvents")
     .lean();
 
-  const paidAmount = transactions.reduce(
-    (sum, item) => sum + (Number(item.amount) || 0),
-    0,
-  );
+  const { captured, refunded, netPaid } = summarizeConfirmedFinancialEvents(transactions);
 
   const totalPrice = Number(booking.pricing?.total ?? booking.pricing?.totalPrice) || 0;
-  const remainingAmount = Math.max(0, roundPrice(totalPrice - paidAmount));
+  const remainingAmount = Math.max(0, roundPrice(totalPrice - netPaid));
 
   let paymentStatus = "pending";
 
-  if (paidAmount >= totalPrice && totalPrice > 0) {
+  if (captured > 0 && refunded >= captured) {
+    paymentStatus = "refunded";
+  } else if (netPaid >= totalPrice && totalPrice > 0) {
     paymentStatus = "paid";
-  } else if (paidAmount > 0) {
+  } else if (netPaid > 0) {
     paymentStatus = "partial";
   }
 
   return {
-    paidAmount: roundPrice(paidAmount),
+    paidAmount: roundPrice(netPaid),
     remainingAmount,
     paymentStatus,
   };
@@ -1047,10 +1149,10 @@ export const applyPaymentSummaryToBooking = async ({ bookingId, booking }) => {
   targetBooking.remainingAmount = summary.remainingAmount;
   targetBooking.paymentStatus = summary.paymentStatus;
 
-  if (summary.paymentStatus === "paid") {
+  if (targetBooking.bookingStatus !== "cancelled" && summary.paymentStatus === "paid") {
     targetBooking.bookingStatus = "confirmed";
     targetBooking.confirmedAt = targetBooking.confirmedAt || new Date();
-  } else if (summary.paymentStatus === "partial") {
+  } else if (targetBooking.bookingStatus !== "cancelled" && summary.paymentStatus === "partial") {
     targetBooking.bookingStatus = "pending";
   }
 

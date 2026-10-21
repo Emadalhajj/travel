@@ -16,6 +16,8 @@ import {
 import {
   finalizePendingRefundService,
 } from "../../services/payment/payment-transaction-admin-service.js";
+import { processProviderWebhookEvent } from
+  "../../services/payment/provider-webhook-idempotency-service.js";
 
 const HANDLED_STRIPE_EVENTS = new Set([
   "checkout.session.completed",
@@ -86,37 +88,45 @@ export const handleStripeWebhook = async (req, res, next) => {
       throw new AppError("STRIPE_PROVIDER_MISMATCH", 400, "providerCode");
     }
 
-    if (event.type === "refund.updated") {
-      const refund = event.data?.object || {};
-      if (["succeeded", "failed", "canceled"].includes(refund.status)) {
-        await finalizePendingRefundService({
+    const processing = await processProviderWebhookEvent({
+      transactionId: transaction._id,
+      eventId: event.id,
+      eventType: event.type,
+      handle: async () => {
+        if (event.type === "refund.updated") {
+          const refund = event.data?.object || {};
+          if (["succeeded", "failed", "canceled"].includes(refund.status)) {
+            await finalizePendingRefundService({
+              transactionId: transaction._id,
+              succeeded: refund.status === "succeeded",
+              providerResult: {
+                operationStatus:
+                  refund.status === "succeeded" ? "SUCCESS" : "FAILED",
+                resultCode: refund.status,
+                providerReference: transaction.providerReference,
+                operationReference: refund.id || "",
+                amount: Number(refund.amount || 0) / 100,
+                currency: String(refund.currency || transaction.currency || "").toUpperCase(),
+                timestamp: refund.created
+                  ? new Date(refund.created * 1000).toISOString()
+                  : null,
+              },
+              req,
+            });
+          }
+          return;
+        }
+
+        await completeProviderPaymentService({
           transactionId: transaction._id,
-          succeeded: refund.status === "succeeded",
-          providerResult: {
-            operationStatus:
-              refund.status === "succeeded" ? "SUCCESS" : "FAILED",
-            resultCode: refund.status,
-            providerReference: transaction.providerReference,
-            operationReference: refund.id || "",
-            amount: Number(refund.amount || 0) / 100,
-            currency: String(refund.currency || transaction.currency || "").toUpperCase(),
-            timestamp: refund.created
-              ? new Date(refund.created * 1000).toISOString()
-              : null,
-          },
           req,
         });
-      }
-      return res.status(200).json({ received: true });
-    }
-
-    await completeProviderPaymentService({
-      transactionId: transaction._id,
-      req,
+      },
     });
 
     return res.status(200).json({
       received: true,
+      duplicate: processing.duplicate,
     });
   } catch (error) {
     return next(error);

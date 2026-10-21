@@ -33,10 +33,11 @@ export default function DraftSelectedProductsCard({
               </div>
 
               <strong className="text-sm text-emerald-700">
-                {Number(item.priceAtTime || 0).toLocaleString(
-                  isArabic ? "en-US" : "en-US"
-                )}{" "}
-                {item.currency || "SAR"}
+                {item.includedInPackage && !Number(item.priceAtTime)
+                  ? isArabic
+                    ? "مشمول في الباقة"
+                    : "Included in package"
+                  : `${Number(item.priceAtTime || 0).toLocaleString("en-US")} ${item.currency || "SAR"}`}
               </strong>
             </div>
           </div>
@@ -51,4 +52,3 @@ function getItemName(item, isArabic) {
     ? item.nameAr || item.name?.ar || item.nameEn || item.name || "-"
     : item.nameEn || item.name?.en || item.nameAr || item.name || "-";
 }
-

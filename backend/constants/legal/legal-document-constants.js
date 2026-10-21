@@ -1,0 +1,12 @@
+import { PAYMENT_SECTION_CODE_VALUES } from "../payments/payment-section-codes.js";
+
+export const LEGAL_DOCUMENT_TYPES = Object.freeze({
+  TERMS: "TERMS",
+  PRIVACY: "PRIVACY",
+  CANCELLATION_NOTICE: "CANCELLATION_NOTICE",
+  REFUND_NOTICE: "REFUND_NOTICE",
+});
+
+export const LEGAL_DOCUMENT_TYPE_VALUES = Object.freeze(Object.values(LEGAL_DOCUMENT_TYPES));
+export const LEGAL_DOCUMENT_SECTION_VALUES = PAYMENT_SECTION_CODE_VALUES;
+

@@ -70,7 +70,7 @@ export const validateFormField = (field, value, isArabic, formState = {}) => {
 
 export const validateFormFields = (fields, formState, isArabic) =>
   fields.reduce((errors, field) => {
-    if (!field?.name || field.type === "hidden") return errors;
+    if (!field?.name || field.type === "hidden" || field.type === "section") return errors;
     const path = getFieldPath(field);
     const message = validateFormField(field, get(formState, path), isArabic, formState);
     if (message) errors[path] = message;

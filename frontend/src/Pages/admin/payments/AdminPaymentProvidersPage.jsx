@@ -37,6 +37,13 @@ import EntityDetailsModal from "../../../Components/common/cards/EntityDetailsMo
 import StatusBadge from "../../../Components/shared/common/StatusBadge";
 import AdminPageActions from "../../../Components/layout/AdminPageActions";
 
+const joinMethods = (value) =>
+  Array.isArray(value)
+    ? value.join(", ")
+    : typeof value === "string"
+      ? value
+      : "";
+
 const MASKED_CREDENTIAL_VALUES = new Set([
   "********",
   "••••••••",
@@ -339,7 +346,7 @@ export default function AdminPaymentProvidersPage() {
     },
     {
       header: isArabic ? "طرق الدفع" : "Payment methods",
-      render: (row) => (row.supportedPaymentMethods || []).join(", ") || "-",
+      render: (row) => joinMethods(row.supportedPaymentMethods) || "-",
     },
     {
       header: isArabic ? "بيانات الاتصال" : "Credentials",
@@ -409,8 +416,7 @@ export default function AdminPaymentProvidersPage() {
     },
     {
       label: isArabic ? "طرق الدفع" : "Payment methods",
-      value:
-        (currentItem?.supportedPaymentMethods || []).join(", ") || unavailable,
+      value: joinMethods(currentItem?.supportedPaymentMethods) || unavailable,
     },
     {
       label: isArabic ? "حالة بيانات الاتصال" : "Credentials status",

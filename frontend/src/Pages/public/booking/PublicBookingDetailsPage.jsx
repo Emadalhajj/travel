@@ -31,6 +31,8 @@ import {
   getBookingTotal,
 } from "../../../Utils/bookingDisplay";
 import { apiSubmitBookingFulfillmentAction } from "../../../services/api/public/bookingApi";
+import { apiRequestBookingCancellation } from "../../../services/api/public/bookingApi";
+import UniversalFormModal from "../../../Components/forms/UniversalFormModal";
 import AttachmentPreviewCard from "../../../Components/shared/attachments/AttachmentPreviewCard";
 import TravelerReviewCard from "../../../Components/shared/booking/TravelerReviewCard";
 import { getBookingRequirements } from "../../../config/public-booking/bookingRequirements";
@@ -51,6 +53,9 @@ export default function PublicBookingDetailsPage() {
   const [actionFiles, setActionFiles] = useState([]);
   const [actionSubmitting, setActionSubmitting] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [showCancellation, setShowCancellation] = useState(false);
+  const [cancellationSubmitting, setCancellationSubmitting] = useState(false);
+  const [cancellationResult, setCancellationResult] = useState(null);
 
   const submitRequiredAction = async () => {
     if (!actionNote.trim() && !actionFiles.length) return;
@@ -149,6 +154,8 @@ export default function PublicBookingDetailsPage() {
   ];
 
   const currency = finalBooking?.pricing?.currency || "SAR";
+  const cancellationDecision = cancellationResult || finalBooking?.cancellationDecision;
+  const cancellationActive = ["PENDING_REVIEW", "APPROVED"].includes(cancellationDecision?.reviewStatus) || ["REFUND_PENDING", "REFUND_FAILED"].includes(cancellationDecision?.settlementStatus);
   const subtotal = Number(finalBooking?.pricing?.subtotal || 0);
   const taxRate = Number(finalBooking?.pricing?.taxRate || 15);
   const taxAmount = Number(
@@ -235,6 +242,15 @@ export default function PublicBookingDetailsPage() {
                 paymentStatus={finalBooking.paymentStatus}
                 isArabic={isArabic}
               />
+              <div className="mt-4 rounded-xl border border-slate-200 p-4">
+                {cancellationDecision ? <div className="space-y-2 text-sm">
+                  <p className="font-bold">{isArabic ? "طلب الإلغاء" : "Cancellation request"}: {cancellationDecision.reviewStatus}</p>
+                  <p>{isArabic ? "الاسترداد المحسوب" : "Calculated refund"}: {formatPrice(cancellationDecision.calculatedRefundAmount ?? cancellationDecision.refundNow ?? 0, cancellationDecision.currency || currency)}</p>
+                  <p>{isArabic ? "خصم الإلغاء" : "Cancellation deduction"}: {formatPrice(cancellationDecision.cancellationDeduction ?? Math.max(0, Number(cancellationDecision.grossPaid || 0) - Number(cancellationDecision.calculatedRefundAmount ?? cancellationDecision.refundNow ?? 0)), cancellationDecision.currency || currency)}</p>
+                  {cancellationDecision.reviewStatus === "PENDING_REVIEW" && <p className="font-semibold text-amber-700">{isArabic ? "تم إرسال طلب الإلغاء للمراجعة" : "Cancellation request submitted for review"}</p>}
+                </div> : null}
+                {finalBooking.bookingStatus === "confirmed" && !cancellationActive && <button type="button" className="mt-3 rounded-lg bg-rose-600 px-4 py-2 font-bold text-white" onClick={() => setShowCancellation(true)}>{isArabic ? "طلب إلغاء الحجز" : "Request booking cancellation"}</button>}
+              </div>
             </PublicSectionCard>
             <PublicSectionCard title={t("serviceFulfillment", "تنفيذ الخدمة")}>
               <BookingFulfillmentTimeline
@@ -348,6 +364,9 @@ export default function PublicBookingDetailsPage() {
           </div>
           </div>
         )}
+        <UniversalFormModal show={showCancellation} onHide={() => setShowCancellation(false)}
+          onSave={async ({ reason }) => { setCancellationSubmitting(true); try { const response = await apiRequestBookingCancellation({ bookingId, reason }); setCancellationResult(response.data?.cancellationDecision); setShowCancellation(false); await dispatch(fetchPublicBookingById(bookingId)); } catch (requestError) { setActionError(requestError.response?.data?.message || requestError.message); } finally { setCancellationSubmitting(false); } }}
+          loading={cancellationSubmitting} config={{ commonFields: [{ name: "reason", type: "textarea", required: true, labelAr: "سبب طلب الإلغاء", labelEn: "Cancellation reason", col: 12 }], conditionalFields: {} }} initialData={{ reason: "" }} titleAr="طلب إلغاء الحجز" titleEn="Request booking cancellation" />
     </PublicPageLayout>
   );
 }

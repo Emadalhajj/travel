@@ -37,6 +37,8 @@ import BookingOperationsRoute from "./routes/operations/booking-operations-route
 import ReportRoute from "./routes/reports/report-route.js";
 import DocumentBrandingRoute from "./routes/document-branding-route.js";
 import OfficialLetterRoute from "./routes/official-letters/official-letter-route.js";
+import LegalDocumentRoute from "./routes/legal-document-routes.js";
+import CancellationPolicyRoute from "./routes/cancellation-policy-routes.js";
 import UmrahProgramRoute from "./routes/umrah-programs/umrah-program-route.js";
 import AvailabilityRoute from "./routes/availability/availability-route.js";
 import ExtraService from "./routes/extra-services/extra-service-route.js";
@@ -234,6 +236,8 @@ app.use("/api", BookingOperationsRoute);
 app.use("/api", ReportRoute);
 app.use("/api", DocumentBrandingRoute);
 app.use("/api", OfficialLetterRoute);
+app.use("/api", LegalDocumentRoute);
+app.use("/api", CancellationPolicyRoute);
 
 app.use("/api", UmrahProgramRoute);
 

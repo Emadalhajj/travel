@@ -117,6 +117,7 @@ export default function DefaultField(props) {
           isInvalid={!!error}
           size="lg"
           className="shadow-sm"
+          disabled={Boolean(field.disabled)}
         >
 
           <option value="">
@@ -164,6 +165,8 @@ export default function DefaultField(props) {
           onChange={handleChange}
           isInvalid={!!error}
           className="shadow-sm"
+          readOnly={Boolean(field.readOnly)}
+          disabled={Boolean(field.disabled)}
         />
 
       </>
@@ -201,6 +204,9 @@ export default function DefaultField(props) {
         isInvalid={!!error}
         size="lg"
         className="shadow-sm"
+        readOnly={Boolean(field.readOnly)}
+        disabled={Boolean(field.disabled)}
+        min={field.min}
       />
 
     </>

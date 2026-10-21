@@ -183,7 +183,15 @@ export const deriveAttentionRequired = ({ booking = {}, payments = [] } = {}) =>
     (booking.paymentStatus === PAYMENT_STATUS.PAID && !hasSettledPayment) ||
     (hasSettledPayment && booking.paymentStatus !== PAYMENT_STATUS.PAID) ||
     (hasSettledPayment && booking.bookingStatus === BOOKING_STATUS.CANCELLED);
-  return booking.paymentStatus === PAYMENT_STATUS.FAILED || needsPaymentReview || paymentInconsistency;
+  const cancellationReviewRequired = booking.cancellationDecision?.reviewStatus === "PENDING_REVIEW"
+    || (booking.cancellationDecision?.reviewStatus === "APPROVED"
+      && ["REFUND_PENDING", "REFUND_FAILED"].includes(booking.cancellationDecision?.settlementStatus));
+  const fulfillmentFailed = String(booking.fulfillment?.status || "").toLowerCase() === "failed";
+  return booking.paymentStatus === PAYMENT_STATUS.FAILED
+    || needsPaymentReview
+    || paymentInconsistency
+    || cancellationReviewRequired
+    || fulfillmentFailed;
 };
 
 export const sortChronologically = (items = []) => [...items].sort((left, right) =>
@@ -332,6 +340,11 @@ const serializeBooking = (value) => {
     program: booking.program || {},
     bookedServices: serializeBookedServices(booking.bookingItems),
     fulfillment: serializeFulfillment(booking.fulfillment, booking.serviceType),
+    cancellationReview: booking.cancellationDecision ? {
+      reviewStatus: booking.cancellationDecision.reviewStatus || "",
+      settlementStatus: booking.cancellationDecision.settlementStatus || "",
+      requestedAt: booking.cancellationDecision.requestedAt || null,
+    } : null,
     componentFulfillmentStates: booking.componentFulfillmentStates || [],
     cancellationCostEvidence: booking.cancellationCostEvidence || [],
     cancellationDecision: booking.cancellationDecision || null,
@@ -370,6 +383,11 @@ const serializeOperationsListItem = (value) => {
       currency: booking.pricing?.currency || "SAR",
     },
     fulfillment: serializeFulfillment(booking.fulfillment, booking.serviceType),
+    cancellationReview: booking.cancellationDecision ? {
+      reviewStatus: booking.cancellationDecision.reviewStatus || "",
+      settlementStatus: booking.cancellationDecision.settlementStatus || "",
+      requestedAt: booking.cancellationDecision.requestedAt || null,
+    } : null,
     totalPilgrims: Number(booking.totalPilgrims) || 0,
     createdAt: booking.createdAt,
     updatedAt: booking.updatedAt,
@@ -485,7 +503,7 @@ export const bookingOperationsRepository = {
     isDeleted: false,
   }),
   listBookings: ({ filter, skip, limit }) => Booking.find(filter)
-    .select("bookingNumber bookingStatus paymentStatus paymentMethod serviceType fulfillment customer pricing totalPilgrims createdAt updatedAt")
+    .select("bookingNumber bookingStatus paymentStatus paymentMethod serviceType fulfillment cancellationDecision customer pricing totalPilgrims createdAt updatedAt")
     .sort({ createdAt: -1, _id: -1 })
     .skip(skip)
     .limit(limit)

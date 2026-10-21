@@ -139,6 +139,15 @@ const AdminPaymentTransactionsPage = lazy(
 const AdminPaymentTransactionDetailsPage = lazy(
   () => import("../Pages/admin/payments/AdminPaymentTransactionDetailsPage"),
 );
+const AdminLegalDocumentsPage = lazy(
+  () => import("../Pages/admin/settings/AdminLegalDocumentsPage"),
+);
+const AdminCancellationPoliciesPage = lazy(
+  () => import("../Pages/admin/settings/AdminCancellationPoliciesPage"),
+);
+const AdminCancellationPolicyFormPage = lazy(
+  () => import("../Pages/admin/settings/AdminCancellationPolicyFormPage"),
+);
 const AdminCouponsPage = lazy(
   () => import("../Pages/admin/pricing/AdminCouponsPage"),
 );
@@ -416,6 +425,12 @@ function App() {
             path="payments/configurations"
             element={<AdminPaymentConfigurationsPage />}
           />
+          <Route path="settings/legal-documents" element={<AdminLegalDocumentsPage />} />
+          <Route path="settings/cancellation-policies" element={<AdminCancellationPoliciesPage />} />
+          <Route path="settings/cancellation-policies/new" element={<AdminCancellationPolicyFormPage mode="create" />} />
+          <Route path="settings/cancellation-policies/:policyId/clone" element={<AdminCancellationPolicyFormPage mode="clone" />} />
+          <Route path="settings/cancellation-policies/:policyId/edit" element={<AdminCancellationPolicyFormPage mode="edit-as-new-version" />} />
+          <Route path="settings/cancellation-policies/:policyId/versions/new" element={<AdminCancellationPolicyFormPage mode="newVersion" />} />
           <Route
             path="payments/payment-transactions"
             element={<AdminPaymentTransactionsPage />}

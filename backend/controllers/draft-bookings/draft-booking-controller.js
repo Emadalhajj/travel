@@ -224,7 +224,7 @@ export const getDraft = async (req, res, next) => {
       success: true,
       data: {
         ...(draft.toObject?.() || draft),
-        policyContract: buildPublicPolicyContract(draft),
+        policyContract: await buildPublicPolicyContract(draft),
       },
     });
   } catch (error) {

@@ -8,6 +8,7 @@ import {
   PlugZap,
   ReceiptText,
   Settings2,
+  FileText,
 } from "lucide-react";
 
 import PageHeader from "../../../Components/layout/PageHeader";
@@ -131,6 +132,28 @@ export default function AdminPaymentManagementPage() {
       badgeEn: "Sections & Products",
     },
 
+    {
+      key: "legalDocuments",
+      titleAr: "المحتوى القانوني",
+      titleEn: "Legal Content",
+      descriptionAr: "إدارة الشروط والخصوصية وإشعارات الإلغاء والاسترداد حسب القسم.",
+      descriptionEn: "Manage terms, privacy, cancellation and refund notices per section.",
+      path: "/admin/settings/legal-documents",
+      icon: FileText,
+      badgeAr: "السياسات القانونية",
+      badgeEn: "Legal Policies",
+    },
+    {
+      key: "cancellationPolicies",
+      titleAr: "سياسات الإلغاء المالية",
+      titleEn: "Financial Cancellation Policies",
+      descriptionAr: "إدارة قواعد الإلغاء والاسترداد المالية المهيكلة وإصداراتها.",
+      descriptionEn: "Manage structured, versioned cancellation and refund rules.",
+      path: "/admin/settings/cancellation-policies",
+      icon: Settings2,
+      badgeAr: "القواعد المالية",
+      badgeEn: "Financial Rules",
+    },
     {
       key: "transactions",
 

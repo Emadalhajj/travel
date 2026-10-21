@@ -97,6 +97,7 @@ export default function AdminOperationsPage() {
     { header: isArabic ? "الخطوة الحالية" : "Current step", render: (row) => getFulfillmentStepLabel(row.fulfillment?.currentStep, isArabic) },
     { header: isArabic ? "التقدم" : "Progress", render: (row) => `${row.fulfillment?.progress || 0}%` },
     { header: isArabic ? "آخر معاملة" : "Latest payment", accessor: "latestPayment.status" },
+    { header: isArabic ? "مراجعة الإلغاء" : "Cancellation review", render: (row) => row.cancellationReview?.reviewStatus ? <StatusBadge value={row.cancellationReview.reviewStatus} isArabic={isArabic} /> : <span className="text-slate-400">—</span> },
     { header: isArabic ? "المبلغ" : "Amount", render: (row) => `${Number(row.pricing?.totalPrice || 0).toLocaleString()} ${row.pricing?.currency || "—"}` },
     { header: isArabic ? "يتطلب تدخلًا" : "Attention", render: (row) => row.attentionRequired ? <span className="rounded-full bg-rose-100 px-3 py-1 text-xs font-bold text-rose-700">{isArabic ? "نعم" : "Yes"}</span> : <span className="text-slate-400">—</span> },
     { header: isArabic ? "الإجراءات" : "Actions", exportable: false, render: (row) => <ActionButton action="view" showLabel label={isArabic ? "عرض 360°" : "View 360°"} onClick={() => navigate(`/admin/operations/bookings/${row.id}`)} /> },

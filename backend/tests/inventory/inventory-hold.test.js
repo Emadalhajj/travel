@@ -31,6 +31,11 @@ const createHoldStore = () => {
       else row[path] = value;
     }
   };
+  const applyMax = (row, max = {}) => {
+    for (const [path, value] of Object.entries(max)) {
+      if (new Date(value) > new Date(row[path])) row[path] = value;
+    }
+  };
   const document = (row) => (row ? { ...clone(row), toObject: () => clone(row) } : null);
 
   const HoldModel = {
@@ -59,6 +64,7 @@ const createHoldStore = () => {
       const row = [...rows.values()].find((candidate) => matches(candidate, filter));
       if (!row) return null;
       applySet(row, update.$set);
+      applyMax(row, update.$max);
       return document(row);
     },
     updateOne: async (filter, update) => {
@@ -83,7 +89,11 @@ const createHoldStore = () => {
     }),
   };
 
-  return { HoldModel, get: (id) => clone(rows.get(String(id))) };
+  return {
+    HoldModel,
+    get: (id) => clone(rows.get(String(id))),
+    mutate: (id, updates) => Object.assign(rows.get(String(id)), clone(updates)),
+  };
 };
 
 const setup = ({
@@ -366,6 +376,87 @@ test("commit is idempotent and keeps the reserved capacity", async () => {
   assert.equal(first.status, INVENTORY_HOLD_STATUSES.COMMITTED);
   assert.equal(second.status, INVENTORY_HOLD_STATUSES.COMMITTED);
   assert.equal(fixture.counts().dailyReserved, 2);
+});
+
+test("expired-by-time HELD requires financially confirmed commit opt-in", async () => {
+  const fixture = setup();
+  const hold = await fixture.createInventoryHoldService({
+    idempotencyKey: "expired-paid-commit",
+    expiresAt: "2026-09-01T12:01:00.000Z",
+    inventoryReservations: [inventoryResource(2)],
+  });
+  fixture.setNow("2026-09-01T12:02:00.000Z");
+
+  await assert.rejects(
+    () => fixture.commitInventoryHoldService({ holdId: hold._id }),
+    (error) => error?.message === "INVENTORY_HOLD_NOT_ACTIVE",
+  );
+  const committed = await fixture.commitInventoryHoldService({
+    holdId: hold._id,
+    allowExpired: true,
+  });
+  assert.equal(committed.status, INVENTORY_HOLD_STATUSES.COMMITTED);
+  assert.equal(fixture.counts().dailyReserved, 2);
+});
+
+test("terminal and releasing holds cannot commit even with allowExpired", async () => {
+  for (const status of [
+    INVENTORY_HOLD_STATUSES.RELEASED,
+    INVENTORY_HOLD_STATUSES.EXPIRED,
+    INVENTORY_HOLD_STATUSES.RELEASING,
+  ]) {
+    const fixture = setup();
+    const hold = await fixture.createInventoryHoldService({
+      idempotencyKey: `terminal-${status}`,
+      inventoryReservations: [inventoryResource(1)],
+    });
+    fixture.store.mutate(hold._id, { status, isActive: status === INVENTORY_HOLD_STATUSES.RELEASING });
+    await assert.rejects(
+      () => fixture.commitInventoryHoldService({ holdId: hold._id, allowExpired: true }),
+      (error) => error?.message === "INVENTORY_HOLD_NOT_ACTIVE",
+    );
+  }
+});
+
+test("pre-capture expiry protection wins atomically against expiration", async () => {
+  const fixture = setup();
+  const hold = await fixture.createInventoryHoldService({
+    idempotencyKey: "capture-protection-wins",
+    expiresAt: "2026-09-01T12:01:00.000Z",
+    inventoryReservations: [inventoryResource(2)],
+  });
+  fixture.setNow("2026-09-01T12:00:30.000Z");
+  await fixture.updateInventoryHoldExpiryService({
+    holdId: hold._id,
+    expiresAt: "2026-09-01T12:15:30.000Z",
+  });
+  fixture.setNow("2026-09-01T12:02:00.000Z");
+  const expiration = await fixture.expireInventoryHoldsService();
+
+  assert.equal(expiration.processed, 0);
+  assert.equal(fixture.store.get(hold._id).status, INVENTORY_HOLD_STATUSES.HELD);
+  assert.equal(fixture.counts().dailyReserved, 2);
+});
+
+test("expiration winning prevents later pre-capture protection", async () => {
+  const fixture = setup();
+  const hold = await fixture.createInventoryHoldService({
+    idempotencyKey: "expiration-wins",
+    expiresAt: "2026-09-01T12:01:00.000Z",
+    inventoryReservations: [inventoryResource(2)],
+  });
+  fixture.setNow("2026-09-01T12:02:00.000Z");
+  await fixture.expireInventoryHoldsService();
+
+  await assert.rejects(
+    () => fixture.updateInventoryHoldExpiryService({
+      holdId: hold._id,
+      expiresAt: "2026-09-01T12:17:00.000Z",
+    }),
+    (error) => error?.message === "PAYMENT_HOLD_MISMATCH",
+  );
+  assert.equal(fixture.store.get(hold._id).status, INVENTORY_HOLD_STATUSES.EXPIRED);
+  assert.equal(fixture.counts().dailyReserved, 0);
 });
 
 test("committed booking inventory releases PERIOD and SINGLE resources once", async () => {

@@ -69,7 +69,6 @@ import {
   buildPublicPolicyContract,
   getApplicablePolicyVersions,
 } from "../policies/cancellation-policy-service.js";
-import { LEGAL_DOCUMENTS } from "../../constants/cancellation/cancellation-policy-registry.js";
 import { buildInitialComponentFulfillmentStates } from "../booking/component-cancellation-foundation-service.js";
 import {
   applyCouponToDraft,
@@ -1812,7 +1811,7 @@ export const createDraftBooking = async ({ data = {}, userId }) => {
   await assertDraftVisaInventoryContract({ draft: normalized });
   validateCustomerPhone(normalized.customer?.phone);
   validateHostAssignments({ hosts: normalized.hosts, travelers: normalized.travelers });
-  const initialPolicyFields = applyDraftPolicySnapshots(normalized);
+  const initialPolicyFields = await applyDraftPolicySnapshots(normalized);
 
   const draft = await DraftBooking.create({
     bookingContext: normalized.bookingContext,
@@ -1853,7 +1852,7 @@ export const createDraftBooking = async ({ data = {}, userId }) => {
         accommodationPricingPending: false,
       };
     }
-    applyDraftPolicySnapshots(draft);
+    await applyDraftPolicySnapshots(draft);
     await draft.save();
   }
 
@@ -2048,7 +2047,7 @@ export const updateDraftBooking = async ({ draftId, data, userId, req = null }) 
     currentPaths: currentDocumentPaths,
   });
 
-  applyDraftPolicySnapshots(draft);
+  await applyDraftPolicySnapshots(draft);
   await draft.save();
 
   await cleanupRemovedDraftDocuments(removedDocumentPaths);
@@ -2084,12 +2083,16 @@ export const acceptDraftTermsService = async ({
   });
   if (!draft) throw new AppError("DRAFT_BOOKING_UNAVAILABLE", 404, "draftId");
 
-  applyDraftPolicySnapshots(draft);
-  const policyVersions = getApplicablePolicyVersions(draft);
+  await applyDraftPolicySnapshots(draft);
+  const policyVersions = await getApplicablePolicyVersions(draft);
+  const policyContract = await buildPublicPolicyContract(draft);
+  const legalDocumentVersions = policyContract.acceptanceVersions.legalDocuments;
+  const termsDocument = policyContract.legalDocuments.terms;
+  const privacyDocument = policyContract.legalDocuments.privacy;
   const displayedPolicyVersions = [...cancellationPolicyVersions].sort();
   if (
-    termsVersion !== LEGAL_DOCUMENTS.terms.version ||
-    privacyVersion !== LEGAL_DOCUMENTS.privacy.version ||
+    termsVersion !== termsDocument?.version ||
+    privacyVersion !== privacyDocument?.version ||
     JSON.stringify(displayedPolicyVersions) !== JSON.stringify(policyVersions)
   ) {
     throw new AppError("TERMS_ACCEPTANCE_STALE", 409, "termsAcceptance");
@@ -2099,15 +2102,17 @@ export const acceptDraftTermsService = async ({
   draft.termsAcceptance = {
     accepted: true,
     acceptedAt: new Date(),
-    termsVersion: LEGAL_DOCUMENTS.terms.version,
-    privacyVersion: LEGAL_DOCUMENTS.privacy.version,
+    termsVersion: termsDocument?.version || "",
+    privacyVersion: privacyDocument?.version || "",
     cancellationPolicyVersions: policyVersions,
+    legalDocumentVersions,
     locale: normalizedLocale,
     evidenceHash: buildAcceptanceEvidenceHash({
       draftId: draft._id,
       userId: draft.user,
       locale: normalizedLocale,
       policyVersions,
+      legalDocumentVersions,
     }),
     ipAddress: String(req?.ip || "").slice(0, 128),
     userAgent: String(req?.get?.("user-agent") || "").slice(0, 512),
@@ -2122,10 +2127,11 @@ export const acceptDraftTermsService = async ({
       termsVersion: draft.termsAcceptance.termsVersion,
       privacyVersion: draft.termsAcceptance.privacyVersion,
       cancellationPolicyVersions: policyVersions,
+      legalDocumentVersions,
       evidenceHash: draft.termsAcceptance.evidenceHash,
     },
   });
-  return { draft, policyContract: buildPublicPolicyContract(draft) };
+  return { draft, policyContract };
 };
 
 export const applyDraftCouponService = async ({ draftId, code, userId }) => {
@@ -2422,7 +2428,6 @@ export const createCancelDraftBookingService = ({
 
   if (draft.status === DRAFT_BOOKING_STATUS.DRAFT) {
     draft.status = DRAFT_BOOKING_STATUS.CANCELLED;
-    draft.currentStep = "cancelled";
     await draft.save();
   }
 
@@ -2579,7 +2584,10 @@ export const convertDraftToBooking = async ({
           paymentTransaction: paymentData?.paymentTransactionId,
           allowExpired: allowExpiredInventoryHold,
         });
-        await commitInventoryHoldService({ holdId: existingHold._id });
+        await commitInventoryHoldService({
+          holdId: existingHold._id,
+          allowExpired: allowExpiredInventoryHold,
+        });
       }
 
       const existingPaymentTransaction =
@@ -2892,6 +2900,7 @@ export const convertDraftToBooking = async ({
     if (inventoryHold) {
       await commitInventoryHoldService({
         holdId: inventoryHold._id,
+        allowExpired: allowExpiredInventoryHold,
       });
     }
 
@@ -3099,6 +3108,10 @@ expireOldDraftBookings
 =====================================================
 */
 
+export const buildExpiredDraftUpdate = () => ({
+  $set: { status: DRAFT_BOOKING_STATUS.EXPIRED },
+});
+
 export const createExpireOldDraftBookingsService = ({
   findDrafts = (filter) => DraftBooking.find(filter).select("_id status"),
   markExpired = (draftId, now) => DraftBooking.findOneAndUpdate(
@@ -3107,7 +3120,7 @@ export const createExpireOldDraftBookingsService = ({
       status: DRAFT_BOOKING_STATUS.DRAFT,
       expiresAt: { $ne: null, $lte: now },
     },
-    { $set: { status: DRAFT_BOOKING_STATUS.EXPIRED, currentStep: "expired" } },
+    buildExpiredDraftUpdate(),
     { new: true },
   ),
   cleanup = cleanupDraftTerminalResources,

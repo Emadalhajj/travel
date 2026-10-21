@@ -11,6 +11,37 @@ const normalizeDate = (value) => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
+export const summarizeConfirmedFinancialEvents = (transactions = []) => {
+  let captured = 0;
+  let refunded = 0;
+  for (const transaction of transactions) {
+    const events = Array.isArray(transaction?.financialEvents) ? transaction.financialEvents : [];
+    if (events.length) {
+      for (const event of events) {
+        if (event.type === FINANCIAL_EVENT_TYPES.CAPTURE) captured += Number(event.amount || 0);
+        if (event.type === FINANCIAL_EVENT_TYPES.REFUND) refunded += Number(event.amount || 0);
+      }
+      continue;
+    }
+
+    // Compatibility for legacy paid/refunded rows that predate financialEvents.
+    const status = String(transaction?.status || "").toLowerCase();
+    const amount = Number(transaction?.amount || 0);
+    if (["paid", "captured", "success", "paid_pending_booking"].includes(status)) captured += amount;
+    if (status === "refunded") {
+      captured += amount;
+      refunded += amount;
+    }
+  }
+  const normalizedCaptured = Math.round((captured + Number.EPSILON) * 100) / 100;
+  const normalizedRefunded = Math.round((refunded + Number.EPSILON) * 100) / 100;
+  return {
+    captured: normalizedCaptured,
+    refunded: normalizedRefunded,
+    netPaid: Math.round((Math.max(0, normalizedCaptured - normalizedRefunded) + Number.EPSILON) * 100) / 100,
+  };
+};
+
 export const normalizeFinancialEvent = ({
   operationKey,
   type,

@@ -20,3 +20,12 @@ export const apiUploadBookingServiceDocuments = (bookingId, payload) => {
 
 export const apiDeliverBookingServiceDocuments = (bookingId, payload) =>
   api.post(`/operations/bookings/${encodeURIComponent(bookingId)}/service-documents/deliver`, payload);
+
+export const apiApproveCancellationReview = (bookingId, payload = {}) =>
+  api.post(`/operations/bookings/${encodeURIComponent(bookingId)}/cancellation-review/approve`, payload);
+export const apiRejectCancellationReview = (bookingId, payload) =>
+  api.post(`/operations/bookings/${encodeURIComponent(bookingId)}/cancellation-review/reject`, payload);
+export const apiRecalculatePendingCancellationEntitlement = (bookingId) =>
+  api.post(`/operations/bookings/${encodeURIComponent(bookingId)}/cancellation-review/recalculate`);
+export const apiRecordCancellationCostEvidence = (bookingId, payload) =>
+  api.post(`/operations/bookings/${encodeURIComponent(bookingId)}/cancellation-cost-evidence`, payload);

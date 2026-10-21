@@ -19,6 +19,8 @@ import ErrorOverlay from "../../../Components/common/feedback/ErrorOverlay";
 import LoadingOverlay from "../../../Components/common/feedback/LoadingOverlay";
 import PublicPageLayout from "../../../Components/layout/PublicPageLayout";
 import PublicButton from "../../../Components/shared/buttons/PublicButton";
+import MyBookingsTabs from "../../../Components/shared/booking/MyBookingsTabs";
+import { getDraftResumePath } from "../../../Utils/draftResumePath";
 
 export default function PublicMyDraftBookingsPage() {
   const dispatch = useDispatch();
@@ -66,6 +68,7 @@ export default function PublicMyDraftBookingsPage() {
   };
   return (
     <PublicPageLayout containerClassName="max-w-6xl">
+      <MyBookingsTabs isArabic={isArabic} />
       <PageHeader
         eyebrowAr="مسودات الحجز"
         eyebrowEn="Draft Bookings"
@@ -107,6 +110,7 @@ export default function PublicMyDraftBookingsPage() {
                 isArabic={isArabic}
                 t={pageT}
                 onView={() => navigate(`/draft-booking/${draft._id}`)}
+                onResume={() => navigate(getDraftResumePath(draft))}
               />
             ))}
           </div>

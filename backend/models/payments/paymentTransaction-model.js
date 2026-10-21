@@ -209,6 +209,18 @@ const paymentTransactionEventSchema = new mongoose.Schema(
   },
 );
 
+const providerWebhookEventSchema = new mongoose.Schema({
+  eventId: { type: String, required: true, trim: true, maxlength: 255 },
+  eventType: { type: String, required: true, trim: true, maxlength: 128 },
+  status: {
+    type: String,
+    enum: ["PROCESSING", "PROCESSED", "FAILED"],
+    default: "PROCESSING",
+  },
+  receivedAt: { type: Date, required: true },
+  processedAt: { type: Date, default: null },
+}, { _id: false });
+
 const paymentTransactionSchema = new mongoose.Schema(
   {
     /*
@@ -441,6 +453,15 @@ const paymentTransactionSchema = new mongoose.Schema(
 
     events: {
       type: [paymentTransactionEventSchema],
+      default: [],
+      select: false,
+    },
+    /*
+    هوية وحالة أحداث Webhook فقط. لا نحفظ payload المزود.
+    تبقى المصفوفة محدودة داخل خدمة الحجز الذري للأحداث.
+    */
+    providerWebhookEvents: {
+      type: [providerWebhookEventSchema],
       default: [],
       select: false,
     },

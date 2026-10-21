@@ -235,6 +235,7 @@ test("operations list applies filters, bounded pagination and derived attention"
         paymentStatus: "pending",
         serviceType: "VISA",
         fulfillment: { status: "action_required", currentStep: "DOCUMENTS_REVIEW", serviceType: "VISA" },
+        cancellationDecision: { reviewStatus: "PENDING_REVIEW", settlementStatus: "NOT_STARTED", requestedAt: new Date("2026-08-10T02:00:00Z") },
         createdAt: new Date("2026-08-10T00:00:00Z"),
       }];
     },
@@ -260,17 +261,37 @@ test("operations list applies filters, bounded pagination and derived attention"
   assert.equal(result.items[0].attentionRequired, true);
   assert.equal(result.items[0].fulfillment.status, "action_required");
   assert.equal(result.items[0].fulfillment.progress, 33);
+  assert.equal(result.items[0].cancellationReview.reviewStatus, "PENDING_REVIEW");
   assert.equal("pilgrims" in result.items[0], false);
   assert.equal(result.pagination.total, 1);
 });
 
-test("paid pending booking is attentionRequired", () => {
+test("payment attention cases remain flagged and in-progress fulfillment alone does not", () => {
   assert.equal(deriveAttentionRequired({
     booking: { paymentStatus: "paid" },
     payments: [{ status: PAYMENT_TRANSACTION_STATUSES.PAID_PENDING_BOOKING }],
   }), true);
   assert.equal(deriveAttentionRequired({
     booking: { bookingStatus: "cancelled", paymentStatus: "paid" },
+    payments: [{ status: PAYMENT_TRANSACTION_STATUSES.CAPTURED }],
+  }), true);
+  assert.equal(deriveAttentionRequired({
+    booking: { paymentStatus: "paid", fulfillment: { status: "failed" } },
+    payments: [{ status: PAYMENT_TRANSACTION_STATUSES.CAPTURED }],
+  }), true);
+  assert.equal(deriveAttentionRequired({
+    booking: { paymentStatus: "paid", fulfillment: { status: "in_progress" } },
+    payments: [{ status: PAYMENT_TRANSACTION_STATUSES.CAPTURED }],
+  }), false);
+});
+
+test("pending cancellation review and unresolved approved settlement require attention", () => {
+  assert.equal(deriveAttentionRequired({
+    booking: { paymentStatus: "paid", cancellationDecision: { reviewStatus: "PENDING_REVIEW" } },
+    payments: [{ status: PAYMENT_TRANSACTION_STATUSES.CAPTURED }],
+  }), true);
+  assert.equal(deriveAttentionRequired({
+    booking: { paymentStatus: "paid", cancellationDecision: { reviewStatus: "APPROVED", settlementStatus: "REFUND_FAILED" } },
     payments: [{ status: PAYMENT_TRANSACTION_STATUSES.CAPTURED }],
   }), true);
 });

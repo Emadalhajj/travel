@@ -1,13 +1,16 @@
 import StatusBadge from "../common/StatusBadge";
 import ActionButton from "../../common/buttons/ActionButton";
 import { formatDate } from "../../../Utils/dateUtils";
+import { DRAFT_STEP_LABELS } from "../../../Utils/draftResumePath";
 
 export default function DraftBookingCard({
   draft,
   isArabic = true,
   t,
   onView,
+  onResume,
 }) {
+  const stepLabel = DRAFT_STEP_LABELS[draft.currentStep];
   const programName = getProgramName(draft, isArabic);
 
   return (
@@ -19,10 +22,7 @@ export default function DraftBookingCard({
               {draft.customer?.name || draft._id}
             </h2>
 
-            <StatusBadge
-              value={draft.status || "draft"}
-              isArabic={isArabic}
-            />
+            <StatusBadge value={draft.status || "draft"} isArabic={isArabic} />
           </div>
 
           <p className="mt-2 text-sm text-slate-500">
@@ -37,7 +37,13 @@ export default function DraftBookingCard({
 
             <MiniInfo
               label={t("currentStep", "الخطوة الحالية")}
-              value={draft.currentStep}
+              value={
+                stepLabel
+                  ? isArabic
+                    ? stepLabel.ar
+                    : stepLabel.en
+                  : draft.currentStep
+              }
             />
 
             <MiniInfo
@@ -47,13 +53,24 @@ export default function DraftBookingCard({
           </div>
         </div>
 
-        <ActionButton
-          action="view"
-          onClick={onView}
-          showLabel
-          label={t("viewDraft", "عرض المسودة")}
-          size="lg"
-        />
+        <div className="flex flex-wrap gap-2">
+          {onResume && (
+            <ActionButton
+              action="edit"
+              onClick={onResume}
+              showLabel
+              label={t("resumeBooking", "استكمال الحجز")}
+              size="lg"
+            />
+          )}
+          <ActionButton
+            action="view"
+            onClick={onView}
+            showLabel
+            label={t("viewDraft", "عرض المسودة")}
+            size="lg"
+          />
+        </div>
       </div>
     </div>
   );
@@ -62,13 +79,9 @@ export default function DraftBookingCard({
 function MiniInfo({ label, value }) {
   return (
     <div className="rounded-xl bg-slate-50 p-3">
-      <p className="text-xs font-semibold text-slate-500">
-        {label}
-      </p>
+      <p className="text-xs font-semibold text-slate-500">{label}</p>
 
-      <p className="mt-1 font-bold text-slate-900">
-        {value ?? "-"}
-      </p>
+      <p className="mt-1 font-bold text-slate-900">{value ?? "-"}</p>
     </div>
   );
 }

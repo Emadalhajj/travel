@@ -30,6 +30,17 @@ function FieldRenderer(props) {
 
   if (!field) return null;
 
+  if (field.type === "section") {
+    return (
+      <div className="border-bottom pb-2 pt-2">
+        <h5 className="mb-1 fw-bold">{isArabic ? field.labelAr : field.labelEn}</h5>
+        {(isArabic ? field.helpTextAr : field.helpTextEn) && (
+          <div className="text-muted small">{isArabic ? field.helpTextAr : field.helpTextEn}</div>
+        )}
+      </div>
+    );
+  }
+
   const directError = fieldErrors?.[field.name];
 
   const nestedError = getNestedValue(fieldErrors, field.name);

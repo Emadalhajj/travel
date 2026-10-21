@@ -22,14 +22,14 @@ test("payment summary selects amount only and preserves its numeric result", asy
       selectedFields = fields;
       return this;
     },
-    lean: async () => [{ amount: 30 }, { amount: 20 }],
+    lean: async () => [{ amount: 30, status: "paid" }, { amount: 20, status: "paid" }],
   });
 
   const summary = await calculateBookingPaymentSummary({
     booking: { _id: "507f1f77bcf86cd799439011", pricing: { totalPrice: 100 } },
   });
 
-  assert.equal(selectedFields, "amount");
+  assert.equal(selectedFields, "amount status +financialEvents");
   assert.deepEqual(summary, {
     paidAmount: 50,
     remainingAmount: 50,
@@ -61,7 +61,10 @@ test("public payment blocking lookup is projected and lean", async () => {
     draftBookingId: "507f1f77bcf86cd799439011",
   });
 
-  assert.equal(selectedFields, "status methodCode providerCode booking updatedAt");
+  assert.equal(
+    selectedFields,
+    "status methodCode providerCode paymentConfigurationId booking updatedAt",
+  );
   assert.deepEqual(sortedBy, { updatedAt: -1 });
   assert.equal(leanCalled, true);
   assert.equal(result, row);

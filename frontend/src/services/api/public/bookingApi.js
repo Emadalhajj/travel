@@ -98,6 +98,11 @@ export const apiGetMyDraftBookings = async (params = {}) => {
   return response.data;
 };
 
+export const apiRequestBookingCancellation = async ({ bookingId, reason }) => {
+  const response = await api.patch(`/bookings/${encodeURIComponent(bookingId)}/cancel`, { reason });
+  return response.data;
+};
+
 export const apiSubmitBookingFulfillmentAction = async ({ bookingId, note, files = [] }) => {
   const body = new FormData();
   body.append("note", note || "");

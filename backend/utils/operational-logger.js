@@ -2,7 +2,7 @@ const SENSITIVE_KEY = /(?:authorization|cookie|password|passwd|secret|token|jwt|
 const SAFE_CONTEXT_KEYS = new Set([
   "requestId", "method", "path", "status", "statusCode", "durationMs",
   "operation", "errorCode", "bookingId", "draftId", "paymentTransactionId",
-  "inventoryHoldId", "provider", "reason", "counts", "exitCode",
+  "inventoryHoldId", "provider", "reason", "counts", "exitCode", "errorType",
 ]);
 
 const redactText = (value) => String(value || "")

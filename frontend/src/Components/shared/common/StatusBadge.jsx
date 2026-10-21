@@ -67,6 +67,11 @@ const LABELS = {
       ar: "غير نشط",
       en: "Inactive",
     },
+
+    failed: {
+      ar: "فشل التنفيذ",
+      en: "Failed",
+    },
   },
 
   booking: {

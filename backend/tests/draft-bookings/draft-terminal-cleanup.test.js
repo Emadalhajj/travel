@@ -7,9 +7,11 @@ import {
   createDraftTerminalCleanupService,
 } from "../../services/draft-bookings/draft-terminal-cleanup-service.js";
 import {
+  buildExpiredDraftUpdate,
   createCancelDraftBookingService,
   createExpireOldDraftBookingsService,
 } from "../../services/draft-bookings/draft-booking-service.js";
+import DraftBooking from "../../models/draft-bookings/draft-booking-model.js";
 
 test("terminal cleanup releases every active hold and uncommitted coupon claim idempotently", async () => {
   const releasedHolds = [];
@@ -57,6 +59,7 @@ test("explicit cancellation marks the Draft once and retries terminal cleanup", 
   const draft = {
     _id: "draft-1",
     status: DRAFT_BOOKING_STATUS.DRAFT,
+    currentStep: "review",
     save: async () => { saves += 1; },
   };
   const cancel = createCancelDraftBookingService({
@@ -68,8 +71,19 @@ test("explicit cancellation marks the Draft once and retries terminal cleanup", 
   await cancel({ draftId: draft._id, userId: "user-1" });
 
   assert.equal(draft.status, DRAFT_BOOKING_STATUS.CANCELLED);
+  assert.equal(draft.currentStep, "review");
   assert.equal(saves, 1);
   assert.equal(cleanups, 2);
+});
+
+test("terminal lifecycle belongs to status while currentStep remains a valid wizard step", () => {
+  const currentStep = DraftBooking.schema.path("currentStep");
+  assert.equal(currentStep.enumValues.includes("cancelled"), false);
+  assert.equal(currentStep.enumValues.includes("expired"), false);
+  assert.equal(currentStep.enumValues.includes("review"), true);
+  assert.deepEqual(buildExpiredDraftUpdate(), {
+    $set: { status: DRAFT_BOOKING_STATUS.EXPIRED },
+  });
 });
 
 test("explicit cancellation does not mark the Draft when payment recovery owns it", async () => {

@@ -54,6 +54,11 @@ import {
   refundProviderPayment,
 } from "./providers/payment-provider-factory.js";
 import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
+import {
+  DEFAULT_INVENTORY_HOLD_DURATION_MS,
+  findInventoryHoldByPaymentTransactionService,
+  updateInventoryHoldExpiryService,
+} from "../booking/inventory-hold-service.js";
 
 const validateObjectId = (
   value,
@@ -83,6 +88,29 @@ const escapeRegExp = (value = "") =>
     /[.*+?^${}()|[\]\\]/g,
     "\\$&",
   );
+
+export const protectDraftInventoryHoldBeforeCapture = async ({
+  transaction,
+  findHold = findInventoryHoldByPaymentTransactionService,
+  extendHold = updateInventoryHoldExpiryService,
+  now = () => new Date(),
+}) => {
+  if (!hasExternalProvider(transaction) || !transaction?.draftBooking) {
+    return null;
+  }
+  const linkedHold = await findHold({
+    paymentTransaction: transaction._id,
+  });
+  if (!linkedHold?._id) {
+    throw new AppError("PAYMENT_HOLD_MISMATCH", 409, "inventoryHold");
+  }
+  return extendHold({
+    holdId: linkedHold._id,
+    expiresAt: new Date(
+      now().getTime() + DEFAULT_INVENTORY_HOLD_DURATION_MS,
+    ),
+  });
+};
 
 const hasExternalProvider = (transaction) =>
   Boolean(
@@ -742,6 +770,19 @@ export const capturePaymentTransactionAdminService =
         "status",
       );
     }
+
+    if (
+      hasExternalProvider(transaction) &&
+      !String(transaction.providerReference || "").trim()
+    ) {
+      throw new AppError(
+        "PROVIDER_REFERENCE_ABSENT",
+        409,
+        "providerReference",
+      );
+    }
+
+    await protectDraftInventoryHoldBeforeCapture({ transaction });
 
     const claim = await claimFinancialOperation({
       transaction,

@@ -32,7 +32,7 @@ import { submitCustomerFulfillmentActionService } from "../../services/operation
 
 import { transitionBookingStatusService } from "../../services/booking/booking-lifecycle-service.js";
 import { BOOKING_STATUS } from "../../constants/booking/booking-status.js";
-import { executeCancellationSettlementService } from "../../services/booking/cancellation-settlement-service.js";
+import { requestBookingCancellationService } from "../../services/booking/cancellation-approval-service.js";
 
 export const submitFulfillmentAction = asyncHandler(async (req, res) => {
   try {
@@ -330,32 +330,19 @@ export const cancelBooking = asyncHandler(async (req, res) => {
     user: req.user._id,
   })).select("_id");
   if (!ownedBooking) throw new AppError("BOOKING_NOT_FOUND", 404, "booking");
-  const result = await executeCancellationSettlementService({
+  const result = await requestBookingCancellationService({
     bookingId: ownedBooking._id,
-    origin: "CUSTOMER",
     reason: req.body?.reason,
-    noShow: false,
     userId: req.user?._id,
     req,
   });
-  if (result.blockedReason) {
-    if (result.blockedReason === "CANCELLATION_REFUND_PENDING") {
-      throw new AppError("CANCELLATION_REFUND_PENDING", 409, "cancellationDecision", {
-        blockedReason: result.blockedReason,
-      });
-    }
-    throw new AppError("CANCELLATION_NOT_ELIGIBLE", 409, "cancellationDecision", {
-      blockedReason: result.blockedReason,
-    });
-  }
-  const booking = result.booking;
 
-  res.status(200).json({
+  res.status(202).json({
     success: true,
     message: isArabic
-      ? "تم إلغاء الحجز بنجاح"
-      : "Booking cancelled successfully",
-    data: booking,
+      ? "تم إرسال طلب الإلغاء للمراجعة"
+      : "Cancellation request submitted for review",
+    data: { cancellationDecision: result },
   });
 });
 

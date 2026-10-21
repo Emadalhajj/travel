@@ -7,7 +7,7 @@ import {
   buildBookingPolicyFieldsFromDraft,
   getApplicablePolicyVersions,
   isTermsAcceptanceCurrent,
-  resolveDraftCancellationPolicies,
+  resolveLegacyDraftCancellationPolicies,
 } from "../../services/policies/cancellation-policy-service.js";
 import {
   LEGAL_DOCUMENTS,
@@ -26,8 +26,8 @@ const tripDraft = (serviceType = "TRIP") => ({
 });
 
 test("Trip and Ziyarat resolve distinct approved policies", () => {
-  const trip = resolveDraftCancellationPolicies(tripDraft("TRIP"));
-  const ziyarat = resolveDraftCancellationPolicies(tripDraft("ZIYARAT"));
+  const trip = resolveLegacyDraftCancellationPolicies(tripDraft("TRIP"));
+  const ziyarat = resolveLegacyDraftCancellationPolicies(tripDraft("ZIYARAT"));
   assert.equal(trip.cancellationPolicySnapshot.policyCode, "TRIP_STANDARD");
   assert.equal(ziyarat.cancellationPolicySnapshot.policyCode, "ZIYARAT_STANDARD");
   assert.equal(trip.cancellationPolicySnapshot.windows[0].minimumHoursBefore, 72);
@@ -35,7 +35,7 @@ test("Trip and Ziyarat resolve distinct approved policies", () => {
 });
 
 test("ready package stores component policy snapshots", () => {
-  const resolved = resolveDraftCancellationPolicies({
+  const resolved = resolveLegacyDraftCancellationPolicies({
     bookingContext: "READY_PACKAGE",
     readyPackageComposition: [
       { componentType: "ROOM_TYPE", roomTypeId: "room-1", checkIn: new Date("2027-02-01"), nameEn: "Room" },
@@ -51,40 +51,49 @@ test("ready package stores component policy snapshots", () => {
   assert.equal(resolved.cancellationPolicySnapshot, null);
 });
 
-test("acceptance is current only for exact legal and applicable policy versions", () => {
+test("acceptance is current only for exact legal and applicable policy versions", async () => {
   const draft = tripDraft();
-  const policyVersions = getApplicablePolicyVersions(draft);
+  const policyResolver = async () => null;
+  const policyVersions = await getApplicablePolicyVersions(draft, { policyResolver });
+  const documents = [
+    { documentType: "TERMS", version: LEGAL_DOCUMENTS.terms.version },
+    { documentType: "PRIVACY", version: LEGAL_DOCUMENTS.privacy.version },
+  ];
+  const legalDocumentVersions = [...documents].sort((a, b) => a.documentType.localeCompare(b.documentType));
+  const legalDocumentResolver = async () => documents;
   const acceptance = {
     accepted: true,
     acceptedAt: new Date(),
     termsVersion: LEGAL_DOCUMENTS.terms.version,
     privacyVersion: LEGAL_DOCUMENTS.privacy.version,
     cancellationPolicyVersions: policyVersions,
+    legalDocumentVersions,
     locale: "ar",
     evidenceHash: buildAcceptanceEvidenceHash({
-      draftId: draft._id, userId: draft.user, locale: "ar", policyVersions,
+      draftId: draft._id, userId: draft.user, locale: "ar", policyVersions, legalDocumentVersions,
     }),
   };
-  assert.equal(isTermsAcceptanceCurrent({ draft, acceptance }), true);
-  assert.throws(
-    () => assertCurrentTermsAcceptance(draft),
+  assert.equal(await isTermsAcceptanceCurrent({ draft, acceptance, legalDocumentResolver, policyResolver }), true);
+  await assert.rejects(
+    () => assertCurrentTermsAcceptance(draft, { legalDocumentResolver, policyResolver }),
     (error) => error.message === "TERMS_ACCEPTANCE_REQUIRED",
   );
   draft.termsAcceptance = acceptance;
-  assert.equal(assertCurrentTermsAcceptance(draft), true);
-  assert.equal(isTermsAcceptanceCurrent({
+  assert.equal(await assertCurrentTermsAcceptance(draft, { legalDocumentResolver, policyResolver }), true);
+  assert.equal(await isTermsAcceptanceCurrent({
     draft,
     acceptance: { ...acceptance, termsVersion: "stale" },
+    legalDocumentResolver, policyResolver,
   }), false);
   draft.termsAcceptance = { ...acceptance, termsVersion: "stale" };
-  assert.throws(
-    () => assertCurrentTermsAcceptance(draft),
+  await assert.rejects(
+    () => assertCurrentTermsAcceptance(draft, { legalDocumentResolver, policyResolver }),
     (error) => error.message === "TERMS_ACCEPTANCE_STALE",
   );
 });
 
 test("booking receives an independent historical copy of policy and acceptance", () => {
-  const resolved = resolveDraftCancellationPolicies(tripDraft());
+  const resolved = resolveLegacyDraftCancellationPolicies(tripDraft());
   const draft = {
     cancellationPolicySnapshot: resolved.cancellationPolicySnapshot,
     componentCancellationPolicies: resolved.componentCancellationPolicies,

@@ -29,6 +29,18 @@ test("marks every step complete only when fulfillment is completed", () => {
   expect(steps.every((step) => step.status === "complete")).toBe(true);
 });
 
+test("marks the current fulfillment step failed and keeps failed terminal", () => {
+  const steps = buildFulfillmentTimeline({
+    fulfillment: {
+      status: "failed",
+      currentStep: "PROVIDER_CONFIRMED",
+      workflow: ["REQUEST_RECEIVED", "PROVIDER_CONFIRMED", "DELIVERED"],
+    },
+  });
+  expect(steps.map((step) => step.status)).toEqual(["complete", "failed", "upcoming"]);
+  expect(isTerminalFulfillmentStatus("failed")).toBe(true);
+});
+
 test("completed, cancelled and failed block further frontend actions", () => {
   expect(isTerminalFulfillmentStatus("completed")).toBe(true);
   expect(isTerminalFulfillmentStatus("cancelled")).toBe(true);

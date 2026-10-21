@@ -52,6 +52,8 @@ import { PAYMENT_CONFIGURATION_TYPES } from "../../constants/payments/payment-co
 import { PAYMENT_TRANSACTION_STATUSES } from "../../constants/payments/payment-transaction-statuses.js";
 import { PAYMENT_TRANSACTION_EVENT_SOURCES } from "../../constants/payments/payment-transaction-events.js";
 import { PAYMENT_SECTION_CODES } from "../../constants/payments/payment-section-codes.js";
+import { resolveDraftPaymentSectionCode } from "./payment-section-resolver.js";
+export { resolveDraftPaymentSectionCode } from "./payment-section-resolver.js";
 import { assertPaymentMethodAllowedForSection } from "./payment-section-policy.js";
 import {
   applyDraftPolicySnapshots,
@@ -65,6 +67,39 @@ export const assertV1SellingCurrency = (currency) => {
     throw new AppError("SELLING_CURRENCY_NOT_AVAILABLE", 409, "pricing.currency", { currency: normalized });
   }
   return normalized;
+};
+
+const PROVIDER_PAYMENT_RESUMABLE_STATUSES = new Set([
+  PAYMENT_TRANSACTION_STATUSES.INITIATED,
+  PAYMENT_TRANSACTION_STATUSES.PENDING,
+  PAYMENT_TRANSACTION_STATUSES.PROCESSING,
+]);
+
+export const shouldResumeProviderPayment = ({
+  existingPayment,
+  configuration,
+}) => {
+  const existingProviderCode = String(
+    existingPayment?.providerCode || "",
+  ).toUpperCase();
+  const existingMethodCode = String(
+    existingPayment?.methodCode || "",
+  ).toUpperCase();
+  const requestedMethodCode = String(
+    configuration?.paymentMethodCode || "",
+  ).toUpperCase();
+
+  return Boolean(
+    existingPayment &&
+      configuration?.configurationType ===
+        PAYMENT_CONFIGURATION_TYPES.PROVIDER &&
+      existingProviderCode === "STRIPE" &&
+      existingMethodCode &&
+      existingMethodCode === requestedMethodCode &&
+      PROVIDER_PAYMENT_RESUMABLE_STATUSES.has(existingPayment.status) &&
+      String(existingPayment.paymentConfigurationId || "") ===
+        String(configuration._id || ""),
+  );
 };
 
 export const assertPaymentMethodOperational = async (
@@ -83,33 +118,6 @@ export const assertPaymentMethodOperational = async (
       "paymentMethodCode",
     );
   }
-};
-
-export const resolveDraftPaymentSectionCode = (draft = {}) => {
-  if (
-    draft.bookingContext === "SERVICE" &&
-    ["FLIGHT", "TRIP"].includes(draft.serviceType)
-  ) {
-    return PAYMENT_SECTION_CODES.FLIGHT_BOOKING;
-  }
-
-  if (draft.bookingContext === "SERVICE") {
-    const serviceSections = {
-      ACCOMMODATION: PAYMENT_SECTION_CODES.HOTEL_BOOKING,
-      HOTEL: PAYMENT_SECTION_CODES.HOTEL_BOOKING,
-      VISA: PAYMENT_SECTION_CODES.VISA_BOOKING,
-      TRANSPORT: PAYMENT_SECTION_CODES.TRANSPORT_BOOKING,
-      ZIYARAT: PAYMENT_SECTION_CODES.ZIYARAT_BOOKING,
-      EXTRA_SERVICE: PAYMENT_SECTION_CODES.EXTRA_SERVICE_BOOKING,
-    };
-    return serviceSections[draft.serviceType] || PAYMENT_SECTION_CODES.CUSTOM_PACKAGE;
-  }
-
-  if (draft.bookingContext === "READY_PACKAGE") {
-    return PAYMENT_SECTION_CODES.PROGRAM_BOOKING;
-  }
-
-  return PAYMENT_SECTION_CODES.CUSTOM_PACKAGE;
 };
 
 const validateObjectId = (value, field) => {
@@ -476,9 +484,9 @@ export const initializePublicPaymentService = async ({
   req,
 }) => {
   const draft = await getDraftBooking({ draftId, userId });
-  applyDraftPolicySnapshots(draft);
+  await applyDraftPolicySnapshots(draft);
   await draft.save();
-  assertCurrentTermsAcceptance(draft);
+  await assertCurrentTermsAcceptance(draft);
   const expectedSectionCode = resolveDraftPaymentSectionCode(draft);
 
   if (sectionCode !== expectedSectionCode) {
@@ -540,18 +548,6 @@ export const initializePublicPaymentService = async ({
       draftBookingId: draft._id,
     });
 
-  if (existingPayment) {
-    return {
-      action: "EXISTING_PAYMENT",
-      paymentTransactionId: existingPayment._id,
-      status: String(existingPayment.status || "").toUpperCase(),
-      paymentMethodCode: existingPayment.methodCode || "",
-      providerCode: existingPayment.providerCode || "",
-      bookingId: existingPayment.booking || null,
-      reused: true,
-    };
-  }
-
   const pricing = await buildBookingPricingFromDraft(draft);
   const currency = pricing.currency || draft.currency || "SAR";
 
@@ -568,6 +564,26 @@ export const initializePublicPaymentService = async ({
     configurationType: configuration.configurationType,
     requireConfigurationType: true,
   });
+
+  /*
+  معاملة المزود غير المكتملة يجب أن تعيد فتح جلسة الدفع نفسها.
+  يعيد createProviderCheckoutService استخدام المعاملة وcheckoutId
+  الحاليين، لذلك لا تنشأ دفعة أو عملية حجز مكررة.
+  */
+  if (
+    existingPayment &&
+    !shouldResumeProviderPayment({ existingPayment, configuration })
+  ) {
+    return {
+      action: "EXISTING_PAYMENT",
+      paymentTransactionId: existingPayment._id,
+      status: String(existingPayment.status || "").toUpperCase(),
+      paymentMethodCode: existingPayment.methodCode || "",
+      providerCode: existingPayment.providerCode || "",
+      bookingId: existingPayment.booking || null,
+      reused: true,
+    };
+  }
 
   validateAmountRules({
     configuration,

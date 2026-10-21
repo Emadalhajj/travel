@@ -1,5 +1,10 @@
 import mongoose from "mongoose";
 
+const acceptedLegalDocumentVersionSchema = new mongoose.Schema({
+  documentType: { type: String, required: true },
+  version: { type: String, required: true },
+}, { _id: false, strict: true });
+
 const policyRuleSchema = new mongoose.Schema({
   minimumHoursBefore: { type: Number, min: 0 },
   refundType: { type: String, required: true },
@@ -9,6 +14,8 @@ const policyRuleSchema = new mongoose.Schema({
 
 export const cancellationPolicySnapshotSchema = new mongoose.Schema({
   policyCode: { type: String, required: true },
+  policyId: { type: String, default: "" },
+  resolutionSource: { type: String, enum: ["", "ADMIN_POLICY", "LEGACY_REGISTRY"], default: "" },
   version: { type: String, required: true },
   serviceType: { type: String, required: true },
   anchor: { type: String, required: true },
@@ -44,6 +51,10 @@ export const termsAcceptanceSchema = new mongoose.Schema({
   termsVersion: { type: String, default: "" },
   privacyVersion: { type: String, default: "" },
   cancellationPolicyVersions: { type: [String], default: [] },
+  legalDocumentVersions: {
+    type: [acceptedLegalDocumentVersionSchema],
+    default: [],
+  },
   locale: { type: String, enum: ["ar", "en"], default: "ar" },
   evidenceHash: { type: String, default: "" },
   ipAddress: { type: String, maxlength: 128, default: "" },

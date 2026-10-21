@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useDispatch, useSelector } from "react-redux";
 
@@ -19,6 +19,7 @@ import {
   EmbeddedCheckoutProvider,
 } from "@stripe/react-stripe-js";
 import { loadStripe } from "@stripe/stripe-js";
+import Accordion from "react-bootstrap/Accordion";
 
 import LoadingOverlay from "../../../Components/common/feedback/LoadingOverlay";
 import ErrorOverlay from "../../../Components/common/feedback/ErrorOverlay";
@@ -118,12 +119,11 @@ export default function PublicBookingPaymentPage() {
   const [embeddedPayment, setEmbeddedPayment] = useState(null);
 
   const [stripePromise, setStripePromise] = useState(null);
-
-  const [autoInitializedConfigurationId, setAutoInitializedConfigurationId] =
-    useState("");
+  const [paymentContractError, setPaymentContractError] = useState(null);
   const [couponCode, setCouponCode] = useState("");
   const [couponLoading, setCouponLoading] = useState(false);
   const [acceptedPolicies, setAcceptedPolicies] = useState(false);
+  const paymentInitializationInFlight = useRef(false);
 
   /*
   =====================================================
@@ -287,13 +287,16 @@ export default function PublicBookingPaymentPage() {
   */
 
   const handleSelectGroup = (group) => {
+    if (group.code === selectedGroupCode && embeddedPayment) {
+      return;
+    }
+
     dispatch(clearPublicPaymentError());
+    setPaymentContractError(null);
 
     setEmbeddedPayment(null);
 
     setStripePromise(null);
-
-    setAutoInitializedConfigurationId("");
 
     const configuration = resolvePrimaryPaymentConfiguration(
       group.configurations,
@@ -311,6 +314,30 @@ export default function PublicBookingPaymentPage() {
     ) {
       setSelectedBankAccountId(configuration.bankAccounts[0]._id);
     }
+
+    if (group.code !== PUBLIC_PAYMENT_GROUPS.ONLINE) {
+      return;
+    }
+
+    if (!acceptedPolicies) {
+      setPaymentContractError({
+        message: isArabic
+          ? "يرجى الموافقة على السياسات أولاً لعرض نموذج الدفع الآمن."
+          : "Accept the policies first to display the secure payment form.",
+      });
+      return;
+    }
+
+    if (
+      configuration &&
+      !initializationLoading &&
+      !paymentInitializationInFlight.current
+    ) {
+      void handleContinuePayment({
+        configuration,
+        policiesAccepted: true,
+      });
+    }
   };
 
   /*
@@ -319,8 +346,19 @@ export default function PublicBookingPaymentPage() {
   =====================================================
   */
 
-  const handleContinuePayment = async () => {
-    if (!acceptedPolicies) {
+  const handleContinuePayment = async ({
+    configuration = selectedConfiguration,
+    policiesAccepted = acceptedPolicies,
+  } = {}) => {
+    if (
+      paymentInitializationInFlight.current ||
+      initializationLoading ||
+      embeddedPayment
+    ) {
+      return;
+    }
+
+    if (!policiesAccepted) {
       toast.error(
         isArabic
           ? "يجب الموافقة على الشروط والسياسات قبل الدفع"
@@ -328,7 +366,7 @@ export default function PublicBookingPaymentPage() {
       );
       return;
     }
-    if (!selectedConfiguration) {
+    if (!configuration) {
       toast.error(
         isArabic ? "يرجى اختيار طريقة الدفع" : "Please select a payment method",
       );
@@ -337,7 +375,7 @@ export default function PublicBookingPaymentPage() {
     }
 
     if (
-      selectedConfiguration.configurationType ===
+      configuration.configurationType ===
         PAYMENT_CONFIGURATION_TYPES.BANK_ACCOUNT &&
       !selectedBankAccountId
     ) {
@@ -348,7 +386,10 @@ export default function PublicBookingPaymentPage() {
       return;
     }
 
+    paymentInitializationInFlight.current = true;
+
     try {
+      setPaymentContractError(null);
       await apiAcceptDraftTerms({
         draftId,
         accepted: true,
@@ -364,11 +405,11 @@ export default function PublicBookingPaymentPage() {
         initializePublicPayment({
           draftId,
 
-          configurationId: selectedConfiguration._id,
+          configurationId: configuration._id,
 
           sectionCode: paymentSectionCode,
 
-          paymentMethodCode: selectedConfiguration.paymentMethodCode,
+          paymentMethodCode: configuration.paymentMethodCode,
 
           selectedBankAccountId: selectedBankAccountId || null,
         }),
@@ -382,6 +423,21 @@ export default function PublicBookingPaymentPage() {
       إلى صفحة الحالة الحالية.
       */
       if (result.action === "EXISTING_PAYMENT") {
+        const existingStatus = String(result.status || "").toUpperCase();
+        const existingProvider = String(result.providerCode || "").toUpperCase();
+
+        if (
+          existingProvider === "STRIPE" &&
+          ["INITIATED", "PROCESSING"].includes(existingStatus)
+        ) {
+          setPaymentContractError({
+            message: isArabic
+              ? "تعذر استعادة جلسة Stripe الحالية. أعد المحاولة بعد تحديث خدمة الدفع."
+              : "The existing Stripe session could not be resumed. Retry after the payment service is updated.",
+          });
+          return;
+        }
+
         navigate(
           `/booking/payment/${draftId}/result?transactionId=${encodeURIComponent(
             result.paymentTransactionId,
@@ -415,7 +471,6 @@ export default function PublicBookingPaymentPage() {
           transactionId:
             result.paymentTransactionId,
         });
-
         return;
       }
 
@@ -473,45 +528,33 @@ export default function PublicBookingPaymentPage() {
         paymentError?.message ||
           (isArabic ? "تعذر بدء عملية الدفع" : "Unable to initialize payment"),
       );
+    } finally {
+      paymentInitializationInFlight.current = false;
     }
   };
 
-  /*
-  =====================================================
-  Initialize Online Payment Automatically
-  =====================================================
+  const handlePolicyAcceptanceChange = (nextAccepted) => {
+    setAcceptedPolicies(nextAccepted);
 
-  Stripe Embedded Checkout يجب أن يظهر داخل الصفحة فور
-  اختيار الدفع الإلكتروني، من دون زر تهيئة وسيط.
-  =====================================================
-  */
-
-  useEffect(() => {
-    if (
-      selectedGroupCode !== PUBLIC_PAYMENT_GROUPS.ONLINE ||
-      !selectedConfiguration?._id ||
-      !acceptedPolicies ||
-      embeddedPayment ||
-      initializationLoading ||
-      autoInitializedConfigurationId === selectedConfiguration._id
-    ) {
+    if (!nextAccepted) {
       return;
     }
 
-    setAutoInitializedConfigurationId(selectedConfiguration._id);
+    setPaymentContractError(null);
 
-    handleContinuePayment();
-
-    // تعتمد إعادة المحاولة على إعادة اختيار مجموعة الدفع يدويًا.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    selectedGroupCode,
-    selectedConfiguration?._id,
-    acceptedPolicies,
-    embeddedPayment,
-    initializationLoading,
-    autoInitializedConfigurationId,
-  ]);
+    if (
+      selectedGroupCode === PUBLIC_PAYMENT_GROUPS.ONLINE &&
+      selectedConfiguration &&
+      !embeddedPayment &&
+      !initializationLoading &&
+      !paymentInitializationInFlight.current
+    ) {
+      void handleContinuePayment({
+        configuration: selectedConfiguration,
+        policiesAccepted: true,
+      });
+    }
+  };
 
   if (loading) {
     return <LoadingOverlay show overlay={false} />;
@@ -552,6 +595,13 @@ export default function PublicBookingPaymentPage() {
           </aside>
 
           <main className="lg:col-span-7">
+            <PolicyAcceptance
+              contract={draftBooking?.policyContract}
+              checked={acceptedPolicies}
+              onChange={handlePolicyAcceptanceChange}
+              isArabic={isArabic}
+            />
+
             <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
               <div className="mb-7">
                 <h2 className="text-2xl font-extrabold text-slate-900">
@@ -600,24 +650,19 @@ export default function PublicBookingPaymentPage() {
                         stripePromise={stripePromise}
                         initializationLoading={initializationLoading}
                         initializationError={initializationError}
+                        paymentContractError={paymentContractError}
+                        acceptedPolicies={acceptedPolicies}
                         onRetryOnlinePayment={() => {
                           dispatch(clearPublicPaymentError());
+                          setPaymentContractError(null);
                           setEmbeddedPayment(null);
                           setStripePromise(null);
-                          setAutoInitializedConfigurationId("");
                         }}
                         draftId={draftId}
                         isArabic={isArabic}
                       />
                     </div>
                   )}
-
-                  <PolicyAcceptance
-                    contract={draftBooking?.policyContract}
-                    checked={acceptedPolicies}
-                    onChange={setAcceptedPolicies}
-                    isArabic={isArabic}
-                  />
 
                   {selectedGroupCode !== PUBLIC_PAYMENT_GROUPS.ONLINE && (
                     <button
@@ -664,22 +709,40 @@ export function PolicyAcceptance({ contract, checked, onChange, isArabic }) {
   const policies = contract?.componentCancellationPolicies || [];
   const terms = contract?.legalDocuments?.terms;
   const privacy = contract?.legalDocuments?.privacy;
+  const cancellationNotice = contract?.legalDocuments?.cancellationNotice;
+  const refundNotice = contract?.legalDocuments?.refundNotice;
+  const localized = (document) => isArabic
+    ? document?.contentAr || document?.textAr
+    : document?.contentEn || document?.textEn;
 
   return (
     <section className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-slate-700">
       <h3 className="font-extrabold text-slate-900">
         {isArabic ? "سياسة الإلغاء والشروط" : "Cancellation policy and terms"}
       </h3>
-      <div className="mt-3 space-y-3 text-sm leading-6">
-        {policies.map(({ sourceType, sourceId, labelAr, labelEn, policy }) => (
-          <div key={`${sourceType}:${sourceId}:${policy?.policyCode}`} className="rounded-xl bg-white p-3">
-            <p className="font-bold">{(isArabic ? labelAr : labelEn) || policy?.serviceType}</p>
-            <PolicyRules policy={policy} isArabic={isArabic} />
-          </div>
-        ))}
-        <p>{isArabic ? terms?.textAr : terms?.textEn}</p>
-        <p>{isArabic ? privacy?.textAr : privacy?.textEn}</p>
-      </div>
+      <Accordion className="mt-3" alwaysOpen>
+        <Accordion.Item eventKey="cancellation">
+          <Accordion.Header>{isArabic ? "سياسة الإلغاء والاسترداد" : "Cancellation & Refund Policy"}</Accordion.Header>
+          <Accordion.Body className="space-y-3 text-sm leading-6">
+            {policies.map(({ sourceType, sourceId, labelAr, labelEn, policy }) => (
+              <div key={`${sourceType}:${sourceId}:${policy?.policyCode}`} className="rounded-xl bg-white p-3">
+                <p className="font-bold">{(isArabic ? labelAr : labelEn) || policy?.serviceType}</p>
+                <PolicyRules policy={policy} isArabic={isArabic} />
+              </div>
+            ))}
+            {localized(cancellationNotice) && <p className="whitespace-pre-wrap">{localized(cancellationNotice)}</p>}
+            {localized(refundNotice) && <p className="whitespace-pre-wrap">{localized(refundNotice)}</p>}
+          </Accordion.Body>
+        </Accordion.Item>
+        <Accordion.Item eventKey="terms">
+          <Accordion.Header>{isArabic ? terms?.titleAr || "الشروط والأحكام" : terms?.titleEn || "Terms & Conditions"}</Accordion.Header>
+          <Accordion.Body className="whitespace-pre-wrap text-sm leading-6">{localized(terms)}</Accordion.Body>
+        </Accordion.Item>
+        <Accordion.Item eventKey="privacy">
+          <Accordion.Header>{isArabic ? privacy?.titleAr || "سياسة الخصوصية" : privacy?.titleEn || "Privacy Policy"}</Accordion.Header>
+          <Accordion.Body className="whitespace-pre-wrap text-sm leading-6">{localized(privacy)}</Accordion.Body>
+        </Accordion.Item>
+      </Accordion>
       <label className="mt-4 flex cursor-pointer items-start gap-3 font-bold">
         <input
           type="checkbox"
@@ -783,6 +846,8 @@ function SelectedPaymentContent({
   stripePromise,
   initializationLoading,
   initializationError,
+  paymentContractError,
+  acceptedPolicies,
   onRetryOnlinePayment,
   draftId,
   isArabic,
@@ -843,25 +908,31 @@ function SelectedPaymentContent({
 
               <p
                 className={`mt-3 text-sm ${
-                  initializationError
+                  initializationError || paymentContractError
                     ? "text-red-600"
                     : "text-slate-500"
                 }`}
               >
-                {initializationLoading
+                {!acceptedPolicies
+                  ? isArabic
+                    ? "وافق على السياسات أدناه لفتح نافذة الدفع الآمنة."
+                    : "Accept the policies below to open the secure payment form."
+                  : initializationLoading
                   ? isArabic
                     ? "جارٍ تحميل نموذج Stripe الآمن..."
                     : "Loading the secure Stripe payment form..."
-                  : initializationError?.message ||
+                  : paymentContractError?.message ||
+                    initializationError?.message ||
                       (typeof initializationError === "string"
                         ? initializationError
                         : "") ||
                       (isArabic
-                        ? "تعذر تحميل نموذج الدفع."
-                        : "Unable to load the payment form.")}
+                        ? "سيظهر نموذج البطاقة الآمن هنا بعد اختيار الدفع الإلكتروني."
+                        : "The secure card form appears here after selecting electronic payment.")}
               </p>
 
-              {!initializationLoading && initializationError && (
+              {!initializationLoading &&
+                (initializationError || paymentContractError) && (
                 <button
                   type="button"
                   onClick={onRetryOnlinePayment}
@@ -875,38 +946,44 @@ function SelectedPaymentContent({
         )}
 
         {embeddedPayment && stripePromise && (
-          <div className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white p-4">
-            <EmbeddedCheckoutProvider
-              stripe={stripePromise}
-              options={{
-                clientSecret:
-                  embeddedPayment.clientSecret,
-                onComplete: async () => {
-                  try {
-                    await apiVerifyPublicProviderPayment(
-                      embeddedPayment.transactionId,
-                    );
-                  } catch (verificationError) {
+          <section
+            className="mt-5 overflow-hidden rounded-2xl border border-emerald-200 bg-white p-3 shadow-sm md:p-5"
+            aria-label={isArabic ? "إتمام الدفع الآمن" : "Secure Payment"}
+            dir={isArabic ? "rtl" : "ltr"}
+          >
+            <h4 className="mb-4 text-lg font-extrabold text-slate-900">
+              {isArabic ? "إتمام الدفع الآمن" : "Secure Payment"}
+            </h4>
+                  <EmbeddedCheckoutProvider
+                    stripe={stripePromise}
+                    options={{
+                      clientSecret: embeddedPayment.clientSecret,
+                      onComplete: async () => {
+                        try {
+                          await apiVerifyPublicProviderPayment(
+                            embeddedPayment.transactionId,
+                          );
+                        } catch (verificationError) {
                     /*
                     قد يكون Webhook قد عالج المعاملة بالفعل، أو قد
                     تصل المعالجة بعد الانتقال. صفحة النتيجة ستقرأ
                     الحالة الآمنة من Backend.
                     */
-                    console.error(
-                      "Stripe payment verification failed:",
-                      verificationError,
-                    );
-                  } finally {
-                    window.location.assign(
-                      `/booking/payment/${draftId}/result?transactionId=${embeddedPayment.transactionId}`,
-                    );
-                  }
-                },
-              }}
-            >
-              <EmbeddedCheckout />
-            </EmbeddedCheckoutProvider>
-          </div>
+                          console.error(
+                            "Stripe payment verification failed:",
+                            verificationError,
+                          );
+                        } finally {
+                          window.location.assign(
+                            `/booking/payment/${draftId}/result?transactionId=${embeddedPayment.transactionId}`,
+                          );
+                        }
+                      },
+                    }}
+                  >
+                    <EmbeddedCheckout />
+                  </EmbeddedCheckoutProvider>
+          </section>
         )}
 
         {instructions && (
@@ -1287,10 +1364,6 @@ Continue Button Label
 */
 
 function getContinueButtonLabel(groupCode, isArabic) {
-  if (groupCode === PUBLIC_PAYMENT_GROUPS.ONLINE) {
-    return isArabic ? "إدخال بيانات الدفع" : "Enter Payment Details";
-  }
-
   if (groupCode === PUBLIC_PAYMENT_GROUPS.BANK_TRANSFER) {
     return isArabic ? "متابعة التحويل البنكي" : "Continue Bank Transfer";
   }

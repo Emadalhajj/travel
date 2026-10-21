@@ -4,6 +4,7 @@ import StatusBadge from "./StatusBadge";
 const cases = [
   ["active", "user", "نشط", "Active"],
   ["inactive", "user", "معطل", "Inactive"],
+  ["failed", "booking", "فشل التنفيذ", "Failed"],
   ["draft", "booking", "مسودة", "Draft"],
   ["initiated", "payment", "بدأت العملية", "Initiated"],
   ["pending", "booking", "قيد الانتظار", "Pending"],

@@ -43,7 +43,9 @@
     "test:availability": "node --test tests/inventory/availability-source.test.js",
     "test:duffel": "node --test tests/trips/duffel-provider.test.js tests/trips/external-flight-import.test.js",
     "seed:payment-methods": "node seeders/run-payment-method-seeder.js --dry-run",
-    "seed:payment-methods:execute": "node seeders/run-payment-method-seeder.js --execute"
+    "seed:payment-methods:execute": "node seeders/run-payment-method-seeder.js --execute",
+    "seed:fresh-staging:execute": "node seeders/run-fresh-staging-seeder.js --execute",
+    "bootstrap:first-admin": "node scripts/operations/first-admin-bootstrap.js --execute"
   },
   "keywords": [],
   "author": "",

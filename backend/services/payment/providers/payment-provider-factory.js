@@ -83,7 +83,7 @@ const PROVIDER_ADAPTERS = Object.freeze({
       capture: true,
       cancel: true,
       refund: true,
-      partialRefund: false,
+      partialRefund: true,
       webhook: true,
       idempotency: true,
       reconciliation: true,

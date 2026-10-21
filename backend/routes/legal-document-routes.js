@@ -1,0 +1,20 @@
+import express from "express";
+import { authorize, protect } from "../middleware/authMiddleware.js";
+import { validate } from "../middleware/validate.js";
+import { createLegalDocumentValidation, publicLegalDocumentValidation, updateLegalDocumentValidation } from "../services/validators/legal-document-validation.js";
+import AppError from "../utils/AppError.js";
+import { createAdminLegalDocument, deleteAdminLegalDocument, getAdminLegalDocuments, getPublicLegalDocuments, updateAdminLegalDocument } from "../controllers/legal-document-controller.js";
+const router = express.Router();
+const validatePublicQuery = (req, _res, next) => {
+  const { error, value } = publicLegalDocumentValidation.validate(req.query, { abortEarly: false, stripUnknown: true });
+  if (error) return next(new AppError("INVALID_FILTER_FIELD", 400, error.details[0]?.path?.[0] || "sectionCode"));
+  req.query = value;
+  next();
+};
+router.get("/public/legal-documents", validatePublicQuery, getPublicLegalDocuments);
+router.use("/admin/legal-documents", protect, authorize("admin", "superAdmin"));
+router.get("/admin/legal-documents", getAdminLegalDocuments);
+router.post("/admin/legal-documents", validate(createLegalDocumentValidation), createAdminLegalDocument);
+router.patch("/admin/legal-documents/:id", validate(updateLegalDocumentValidation), updateAdminLegalDocument);
+router.delete("/admin/legal-documents/:id", deleteAdminLegalDocument);
+export default router;

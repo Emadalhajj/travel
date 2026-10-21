@@ -12,6 +12,8 @@ import { calculateAndPersistCancellationDecisionService } from
   "../../services/booking/cancellation-entitlement-service.js";
 import { executeCancellationSettlementService } from
   "../../services/booking/cancellation-settlement-service.js";
+import { approveBookingCancellationService, recalculatePendingCancellationEntitlementService,
+  rejectBookingCancellationService } from "../../services/booking/cancellation-approval-service.js";
 import {
   redeliverBookingServiceDocumentsService,
   uploadBookingServiceDocumentsService,
@@ -88,11 +90,28 @@ export const calculateCancellationEntitlement = asyncHandler(async (req, res) =>
 export const executeCancellationSettlement = asyncHandler(async (req, res) => {
   const data = await executeCancellationSettlementService({
     bookingId: req.params.bookingId,
-    origin: req.body?.origin,
-    reason: req.body?.reason,
-    noShow: req.body?.noShow === true,
-    approvedResolution: req.body?.approvedResolution,
     userId: req.user?._id,
+    req,
+  });
+  res.status(200).json({ success: true, data });
+});
+
+export const approveCancellationReview = asyncHandler(async (req, res) => {
+  const data = await approveBookingCancellationService({ bookingId: req.params.bookingId,
+    userId: req.user?._id, approvedRefundAmount: req.body?.approvedRefundAmount,
+    overrideReason: req.body?.overrideReason, reviewNote: req.body?.reviewNote, req });
+  res.status(200).json({ success: true, data });
+});
+
+export const rejectCancellationReview = asyncHandler(async (req, res) => {
+  const cancellationDecision = await rejectBookingCancellationService({ bookingId: req.params.bookingId,
+    userId: req.user?._id, reviewNote: req.body?.reviewNote, req });
+  res.status(200).json({ success: true, data: { cancellationDecision } });
+});
+
+export const recalculatePendingCancellationEntitlement = asyncHandler(async (req, res) => {
+  const data = await recalculatePendingCancellationEntitlementService({
+    bookingId: req.params.bookingId,
     req,
   });
   res.status(200).json({ success: true, data });

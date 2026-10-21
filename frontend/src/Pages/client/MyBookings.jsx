@@ -16,6 +16,7 @@ import {
 import BookingFulfillmentTimeline from "../../Components/shared/booking/BookingFulfillmentTimeline";
 import ActionButton from "../../Components/common/buttons/ActionButton";
 import StatusBadge from "../../Components/shared/common/StatusBadge";
+import MyBookingsTabs from "../../Components/shared/booking/MyBookingsTabs";
 
 export default function MyBookings() {
   const dispatch = useDispatch();
@@ -42,6 +43,7 @@ export default function MyBookings() {
       dir={isArabic ? "rtl" : "ltr"}
     >
       <div className="mx-auto max-w-5xl">
+        <MyBookingsTabs isArabic={isArabic} />
         <div className="mb-6">
           <p className="text-sm font-semibold text-emerald-700">
             {isArabic ? "حجوزاتي" : "My Bookings"}

@@ -5,6 +5,9 @@ import {
   LEGAL_DOCUMENTS,
 } from "../../constants/cancellation/cancellation-policy-registry.js";
 import AppError from "../../utils/AppError.js";
+import { getEffectiveLegalDocuments } from "../legal-document-service.js";
+import { resolveDraftPaymentSectionCode } from "../payment/payment-section-resolver.js";
+import { resolveEffectiveCancellationPolicy } from "../cancellation-policy-admin-service.js";
 
 const plain = (value) => value?.toObject ? value.toObject() : value || {};
 const clone = (value) => structuredClone(value);
@@ -12,6 +15,7 @@ const idOf = (value) => String(value?._id || value?.id || value || "");
 
 const snapshot = ({ code, anchorAt = null, capturedAt = new Date() }) => ({
   ...clone(CANCELLATION_POLICY_REGISTRY[code]),
+  resolutionSource: "LEGACY_REGISTRY",
   anchorAt: anchorAt || null,
   capturedAt,
 });
@@ -52,7 +56,7 @@ const compositionPolicy = (item = {}) => {
   return null;
 };
 
-export const resolveDraftCancellationPolicies = (source) => {
+export const resolveLegacyDraftCancellationPolicies = (source) => {
   const draft = plain(source);
   const components = (draft.readyPackageComposition || [])
     .map((item) => compositionPolicy(plain(item)))
@@ -104,50 +108,145 @@ export const resolveDraftCancellationPolicies = (source) => {
   };
 };
 
-export const getApplicablePolicyVersions = (source) => {
-  const resolved = resolveDraftCancellationPolicies(source);
+const dynamicSnapshot = ({ policy, anchorAt, capturedAt = new Date() }) => ({
+  policyCode: policy.code,
+  version: policy.version,
+  serviceType: policy.serviceType,
+  anchor: policy.anchor,
+  timezone: policy.timezone,
+  windows: clone(policy.windows || []),
+  noShow: policy.noShow ? clone(policy.noShow) : undefined,
+  fulfillmentStarted: policy.fulfillmentStarted ? clone(policy.fulfillmentStarted) : undefined,
+  beforeFulfillmentStep: policy.beforeFulfillmentStep ? clone(policy.beforeFulfillmentStep) : undefined,
+  atOrAfterFulfillmentStep: policy.atOrAfterFulfillmentStep ? clone(policy.atOrAfterFulfillmentStep) : undefined,
+  deductions: clone(policy.deductions || {}),
+  supplierCancellation: clone(policy.supplierCancellation || {}),
+  policyId: idOf(policy),
+  resolutionSource: "ADMIN_POLICY",
+  anchorAt: anchorAt || null,
+  capturedAt,
+});
+
+export const resolveDraftCancellationPolicies = async (source, {
+  policyResolver = resolveEffectiveCancellationPolicy,
+  allowLegacyFallback = true,
+  at = new Date(),
+} = {}) => {
+  const draft = plain(source);
+  const legacy = resolveLegacyDraftCancellationPolicies(draft);
+  const sectionCode = resolveDraftPaymentSectionCode(draft);
+  const countryCode = draft.countryCode || draft.data?.countryCode || draft.customer?.countryCode || "";
+  const supplierId = draft.supplierId || draft.data?.supplierId || null;
+  const resolvedComponents = await Promise.all(legacy.componentCancellationPolicies.map(async (component) => {
+    const policy = await policyResolver({
+      sectionCode,
+      serviceType: component.policy.serviceType,
+      countryCode,
+      supplierId,
+      productId: component.sourceId || null,
+      at,
+    });
+    if (!policy) {
+      if (!allowLegacyFallback) throw new AppError("CANCELLATION_POLICY_NOT_FOUND", 409, "cancellationPolicy");
+      return component;
+    }
+    return { ...component, serviceType: policy.serviceType,
+      policy: dynamicSnapshot({ policy, anchorAt: component.policy.anchorAt }) };
+  }));
+  return {
+    cancellationPolicySnapshot: resolvedComponents.length === 1 ? resolvedComponents[0].policy : null,
+    componentCancellationPolicies: resolvedComponents,
+  };
+};
+
+export const getApplicablePolicyVersions = async (source, options = {}) => {
+  const resolved = await resolveDraftCancellationPolicies(source, options);
   return [...new Set(resolved.componentCancellationPolicies
     .map(({ policy }) => `${policy.policyCode}@${policy.version}`))].sort();
 };
 
-export const buildAcceptanceEvidenceHash = ({ draftId, userId, locale, policyVersions }) =>
+const legacyLegalDocuments = () => ([
+  { documentType: "TERMS", ...LEGAL_DOCUMENTS.terms, contentAr: LEGAL_DOCUMENTS.terms.textAr, contentEn: LEGAL_DOCUMENTS.terms.textEn },
+  { documentType: "PRIVACY", ...LEGAL_DOCUMENTS.privacy, contentAr: LEGAL_DOCUMENTS.privacy.textAr, contentEn: LEGAL_DOCUMENTS.privacy.textEn },
+]);
+
+export const getLegalDocumentVersions = (documents = []) => documents
+  .map(({ documentType, version }) => ({ documentType, version }))
+  .sort((a, b) => a.documentType.localeCompare(b.documentType));
+
+export const buildAcceptanceEvidenceHash = ({ draftId, userId, locale, policyVersions, legalDocumentVersions = [] }) =>
   crypto.createHash("sha256").update(JSON.stringify({
     draftId: String(draftId || ""), userId: String(userId || ""), locale,
-    termsVersion: LEGAL_DOCUMENTS.terms.version,
-    privacyVersion: LEGAL_DOCUMENTS.privacy.version,
+    legalDocumentVersions: [...legalDocumentVersions].sort((a, b) => a.documentType.localeCompare(b.documentType)),
     policyVersions: [...policyVersions].sort(),
   })).digest("hex");
 
-export const buildPublicPolicyContract = (source) => {
-  const resolved = resolveDraftCancellationPolicies(source);
-  return { ...resolved, legalDocuments: LEGAL_DOCUMENTS };
+export const buildPublicPolicyContract = async (source, {
+  legalDocumentResolver = getEffectiveLegalDocuments,
+  policyResolver = resolveEffectiveCancellationPolicy,
+  allowLegacyFallback = true,
+  at = new Date(),
+} = {}) => {
+  const resolved = await resolveDraftCancellationPolicies(source, { policyResolver, allowLegacyFallback, at });
+  const sectionCode = resolveDraftPaymentSectionCode(plain(source));
+  const dynamic = await legalDocumentResolver({ sectionCode });
+  const documents = dynamic.length ? dynamic : legacyLegalDocuments();
+  const byType = Object.fromEntries(documents.map((item) => [item.documentType, item]));
+  return {
+    ...resolved,
+    sectionCode,
+    legalDocuments: {
+      documents,
+      terms: byType.TERMS || null,
+      privacy: byType.PRIVACY || null,
+      cancellationNotice: byType.CANCELLATION_NOTICE || null,
+      refundNotice: byType.REFUND_NOTICE || null,
+    },
+    acceptanceVersions: {
+      legalDocuments: getLegalDocumentVersions(documents),
+      cancellationPolicies: [...new Set(resolved.componentCancellationPolicies
+        .map(({ policy }) => `${policy.policyCode}@${policy.version}`))].sort(),
+    },
+  };
 };
 
-export const applyDraftPolicySnapshots = (draft) => {
-  const resolved = resolveDraftCancellationPolicies(draft);
+export const applyDraftPolicySnapshots = async (draft, options = {}) => {
+  const resolved = await resolveDraftCancellationPolicies(draft, options);
   draft.cancellationPolicySnapshot = resolved.cancellationPolicySnapshot;
   draft.componentCancellationPolicies = resolved.componentCancellationPolicies;
   return resolved;
 };
 
-export const isTermsAcceptanceCurrent = ({ draft, acceptance = draft?.termsAcceptance }) => {
+export const isTermsAcceptanceCurrent = async ({
+  draft, acceptance = draft?.termsAcceptance, legalDocumentResolver,
+  policyResolver = resolveEffectiveCancellationPolicy, allowLegacyFallback = true, at = new Date(),
+}) => {
   if (!acceptance?.accepted || !acceptance.acceptedAt) return false;
-  const versions = getApplicablePolicyVersions(draft);
+  const versions = await getApplicablePolicyVersions(draft, { policyResolver, allowLegacyFallback, at });
+  const contract = await buildPublicPolicyContract(draft, {
+    legalDocumentResolver, policyResolver, allowLegacyFallback, at,
+  });
+  const legalVersions = contract.acceptanceVersions.legalDocuments;
   const acceptedVersions = [...(acceptance.cancellationPolicyVersions || [])].sort();
-  return acceptance.termsVersion === LEGAL_DOCUMENTS.terms.version &&
-    acceptance.privacyVersion === LEGAL_DOCUMENTS.privacy.version &&
+  const acceptedLegalVersions = [...(acceptance.legalDocumentVersions || [])]
+    .map(({ documentType, version }) => ({ documentType, version }))
+    .sort((a, b) => a.documentType.localeCompare(b.documentType));
+  const currentTerms = legalVersions.find((item) => item.documentType === "TERMS")?.version || "";
+  const currentPrivacy = legalVersions.find((item) => item.documentType === "PRIVACY")?.version || "";
+  return acceptance.termsVersion === currentTerms && acceptance.privacyVersion === currentPrivacy &&
+    JSON.stringify(legalVersions) === JSON.stringify(acceptedLegalVersions) &&
     JSON.stringify(versions) === JSON.stringify(acceptedVersions) &&
     acceptance.evidenceHash === buildAcceptanceEvidenceHash({
       draftId: draft._id, userId: draft.user, locale: acceptance.locale,
-      policyVersions: versions,
+      policyVersions: versions, legalDocumentVersions: legalVersions,
     });
 };
 
-export const assertCurrentTermsAcceptance = (draft) => {
+export const assertCurrentTermsAcceptance = async (draft, options = {}) => {
   if (!draft?.termsAcceptance?.accepted) {
     throw new AppError("TERMS_ACCEPTANCE_REQUIRED", 409, "termsAcceptance");
   }
-  if (!isTermsAcceptanceCurrent({ draft })) {
+  if (!(await isTermsAcceptanceCurrent({ draft, ...options }))) {
     throw new AppError("TERMS_ACCEPTANCE_STALE", 409, "termsAcceptance");
   }
   return true;

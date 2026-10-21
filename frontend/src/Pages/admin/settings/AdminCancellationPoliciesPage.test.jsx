@@ -1,0 +1,65 @@
+import fs from "fs";
+import path from "path";
+import { buildCancellationPolicyPayload, cancellationPolicyAnchorOptions,
+  cancellationPolicyRefundOptions, cancellationPolicyServiceOptions,
+  policyDisplayName, policyScopeLabel } from "./AdminCancellationPoliciesPage";
+
+test("builds ordered structured financial rules without free-text calculation", () => {
+  const result = buildCancellationPolicyPayload({
+    code: "TRIP_STANDARD", version: "2", serviceType: "TRIP",
+    windows: [
+      { minimumHoursBefore: "24", refundType: "PERCENTAGE", refundValue: "50" },
+      { minimumHoursBefore: "72", refundType: "PERCENTAGE", refundValue: "100" },
+    ],
+    noShowType: "PERCENTAGE", noShowValue: "0",
+    irreversibleSupplierCostsAllowed: false,
+  });
+  expect(result.windows.map((rule) => rule.minimumHoursBefore)).toEqual([72, 24]);
+  expect(result.noShow).toEqual({ refundType: "PERCENTAGE", refundValue: 0 });
+  expect(result.windows[0].refundValue).toBe(100);
+});
+
+test("builds Visa fulfillment-step rules as structured data", () => {
+  const result = buildCancellationPolicyPayload({
+    beforeStep: "VISA_ISSUED", beforeStepType: "LESS_EXTERNAL_FEES",
+    afterStep: "VISA_ISSUED", afterStepType: "PERCENTAGE", afterStepValue: "0",
+  });
+  expect(result.beforeFulfillmentStep).toEqual({ step: "VISA_ISSUED", refundType: "LESS_EXTERNAL_FEES" });
+  expect(result.atOrAfterFulfillmentStep.refundValue).toBe(0);
+});
+
+test("uses the real policy response fields with localized fallbacks and readable scope", () => {
+  const policy = { code: "STAGING_TRIP", nameAr: "سياسة الرحلة", nameEn: "Trip policy",
+    version: "v1", sectionCode: "PROGRAM_BOOKING", serviceType: "TRIP", countryCode: "SA" };
+  expect(policyDisplayName(policy, true)).toBe("سياسة الرحلة");
+  expect(policyDisplayName({ code: "FALLBACK" }, false)).toBe("FALLBACK");
+  expect(policyScopeLabel(policy, false)).toBe("SA");
+  expect(policyScopeLabel({}, true)).toBe("عام");
+});
+
+test("table uses UniversalTable accessor/header contract and details do not dump windows JSON", () => {
+  const source = fs.readFileSync(path.join(__dirname, "AdminCancellationPoliciesPage.jsx"), "utf8");
+  expect(source).toContain('accessor: "code"');
+  expect(source).toContain('accessor: "version"');
+  expect(source).toContain('accessor: "sectionCode"');
+  expect(source).toContain('accessor: "serviceType"');
+  expect(source).toContain("Cancellation windows");
+  expect(source).toContain("One-night penalty");
+  expect(source).not.toContain("JSON.stringify(viewing.windows)");
+});
+
+test("policy selects keep canonical codes and expose localized Arabic labels", () => {
+  expect(cancellationPolicyServiceOptions.find((item) => item.value === "VISA")?.labelAr).toBe("التأشيرة");
+  expect(cancellationPolicyRefundOptions.find((item) => item.value === "ONE_NIGHT_PENALTY")?.labelAr).toBe("خصم ليلة واحدة");
+  expect(cancellationPolicyAnchorOptions.find((item) => item.value === "SERVICE_START")?.labelAr).toBe("بدء الخدمة");
+  expect(cancellationPolicyAnchorOptions.find((item) => item.value === "SERVICE_START")?.labelEn).toBe("Service start");
+});
+
+test("list exposes create, independent copy, edit-as-version and new-version actions", () => {
+  const source = fs.readFileSync(path.join(__dirname, "AdminCancellationPoliciesPage.jsx"), "utf8");
+  expect(source).toContain('navigate("new")');
+  expect(source).toContain('`${row._id}/clone`');
+  expect(source).toContain('`${row._id}/edit`');
+  expect(source).toContain('`${row._id}/versions/new`');
+  expect(source).not.toContain("UniversalFormModal");
+});

@@ -18,7 +18,7 @@ import {
 } from "../umrah-programs/umrah-program-service.js";
 import { mapWithConcurrency } from "../../utils/async/mapWithConcurrency.js";
 
-const DEFAULT_HOLD_DURATION_MS = 15 * 60 * 1000;
+export const DEFAULT_INVENTORY_HOLD_DURATION_MS = 15 * 60 * 1000;
 const HOLD_EXPIRATION_CONCURRENCY = 10;
 const terminalStatuses = new Set(TERMINAL_INVENTORY_HOLD_STATUSES);
 
@@ -180,17 +180,19 @@ export const createInventoryHoldServiceLayer = ({
   };
 
   const releaseHold = async ({ holdId, reason = "", req = null, expiration = false }) => {
-    let hold = await HoldModel.findOneAndUpdate(
-      {
-        _id: holdId,
-        status: {
-          $in: [
-            INVENTORY_HOLD_STATUSES.HELD,
-            INVENTORY_HOLD_STATUSES.RELEASE_FAILED,
-          ],
-        },
-        isActive: true,
+    const releaseFilter = {
+      _id: holdId,
+      status: {
+        $in: [
+          INVENTORY_HOLD_STATUSES.HELD,
+          INVENTORY_HOLD_STATUSES.RELEASE_FAILED,
+        ],
       },
+      isActive: true,
+    };
+    if (expiration) releaseFilter.expiresAt = { $lte: now() };
+    let hold = await HoldModel.findOneAndUpdate(
+      releaseFilter,
       {
         $set: {
           status: INVENTORY_HOLD_STATUSES.RELEASING,
@@ -298,7 +300,7 @@ export const createInventoryHoldServiceLayer = ({
       throw new AppError("INVENTORY_HOLD_EMPTY", 400, "resources");
     }
 
-    const expiry = expiresAt ? new Date(expiresAt) : new Date(now().getTime() + DEFAULT_HOLD_DURATION_MS);
+    const expiry = expiresAt ? new Date(expiresAt) : new Date(now().getTime() + DEFAULT_INVENTORY_HOLD_DURATION_MS);
     if (Number.isNaN(expiry.getTime()) || expiry <= now()) {
       throw new AppError("INVENTORY_HOLD_EXPIRY_INVALID", 400, "expiresAt");
     }
@@ -395,14 +397,21 @@ export const createInventoryHoldServiceLayer = ({
     }
   };
 
-  const commitHold = async ({ holdId }) => {
+  const commitHold = async ({ holdId, allowExpired = false }) => {
     const committedAt = now();
-    const committed = await HoldModel.findOneAndUpdate(
-      {
-        _id: holdId,
-        status: INVENTORY_HOLD_STATUSES.HELD,
-        expiresAt: { $gt: committedAt },
+    const activeHoldFilter = {
+      _id: holdId,
+      status: INVENTORY_HOLD_STATUSES.HELD,
+      isActive: true,
+      releasedAt: null,
+      "programReservation.releasedAt": null,
+      inventoryReservations: {
+        $not: { $elemMatch: { releasedAt: { $ne: null } } },
       },
+    };
+    if (!allowExpired) activeHoldFilter.expiresAt = { $gt: committedAt };
+    const committed = await HoldModel.findOneAndUpdate(
+      activeHoldFilter,
       {
         $set: {
           status: INVENTORY_HOLD_STATUSES.COMMITTED,
@@ -547,12 +556,19 @@ export const createInventoryHoldServiceLayer = ({
         _id: holdId,
         status: INVENTORY_HOLD_STATUSES.HELD,
         isActive: true,
-        expiresAt: { $gt: requestedExpiry },
+        releasedAt: null,
+        "programReservation.releasedAt": null,
+        inventoryReservations: {
+          $not: { $elemMatch: { releasedAt: { $ne: null } } },
+        },
       },
-      { $set: { expiresAt: requestedExpiry } },
+      { $max: { expiresAt: requestedExpiry } },
       { new: true },
     );
-    return updated || HoldModel.findById(holdId);
+    if (updated) return updated;
+    const hold = await HoldModel.findById(holdId);
+    if (!hold) throw new AppError("INVENTORY_HOLD_NOT_FOUND", 404, "holdId");
+    throw new AppError("PAYMENT_HOLD_MISMATCH", 409, "inventoryHold");
   };
 
   return {

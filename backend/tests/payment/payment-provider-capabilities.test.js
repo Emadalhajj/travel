@@ -21,7 +21,7 @@ for (const providerCode of ["STRIPE", "HYPERPAY"]) {
       "webhook",
     ]);
     assert.equal(capabilities.reconciliation, true);
-    assert.equal(capabilities.partialRefund, false);
+    assert.equal(capabilities.partialRefund, providerCode === "STRIPE");
   });
 }
 
@@ -34,12 +34,12 @@ test("unsupported providers fail through a normalized domain error", () => {
   );
 });
 
-test("unsupported capabilities are explicit instead of inferred", () => {
+test("Stripe explicitly declares its implemented partial-refund contract", () => {
   assert.equal(
     supportsPaymentProviderCapability(
       "STRIPE",
       PAYMENT_PROVIDER_CAPABILITIES.PARTIAL_REFUND,
     ),
-    false,
+    true,
   );
 });

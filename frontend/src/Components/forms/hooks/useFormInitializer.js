@@ -54,7 +54,7 @@ export default function useFormInitializer({
     fields.forEach((field) => {
       // Image fields are managed consistently by ImageUploader/imageState,
       // regardless of whether the API field is named images or profileImage.
-      if (field.type === "file") return;
+      if (field.type === "file" || field.type === "section") return;
 
       const path = getFieldPath(field);
 

@@ -39,6 +39,8 @@ export const AUDIT_ENTITIES = {
   PAYMENT_PROVIDER: "payment_provider",
   PAYMENT_CONFIGURATION:
     "payment_configuration",
+  LEGAL_DOCUMENT: "legal_document",
+  CANCELLATION_POLICY: "cancellation_policy",
     TRIP_DEPARTURE: "trip_departure",
 };
 
