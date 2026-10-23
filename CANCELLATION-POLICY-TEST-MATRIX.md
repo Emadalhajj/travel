@@ -43,11 +43,10 @@ This single command starts an isolated in-memory MongoDB, creates a random E2E a
 - Backend: **64/64** passed. Frontend: **18/18** passed. Playwright: **10/10** passed (the tenth test captures closure-review evidence). Production build: **PASS**.
 - The E2E runner now selects free loopback ports dynamically, so a developer service already using `3100` or `3101` cannot receive E2E traffic. Database identity and write guards remain unchanged.
 - Visual review evidence was captured at desktop viewport: `cancellation-policy-ltr.png` (LTR form and open date picker), `cancellation-policy-rtl.png` (RTL form and open date picker), and `cancellation-policy-visa-validation-rtl.png` (RTL VISA required-field message). The automated review found no obvious clipping, overlap, or horizontal overflow. The images are generated under ignored `frontend/test-results/` and require human sign-off before closure.
-- Commit containing the cancellation-policy implementation and tests: **pending documentation commit**.
+- Commit containing the cancellation-policy implementation and tests: `538dfc108891712230854f51b76dfd4a98efbea7` (`test(cancellation): add isolated acceptance coverage`, 28 files).
 
 ### Remaining closure items
 
 1. Human approval of the three linked RTL/LTR screenshots.
-2. Replace the pending commit reference above after the isolated cancellation-policy commit is created.
 
 **Closure decision: PENDING** — all automated conditions pass; human visual approval is intentionally not inferred from screenshots.
