@@ -28,6 +28,11 @@ test("builds Visa fulfillment-step rules as structured data", () => {
   expect(result.atOrAfterFulfillmentStep.refundValue).toBe(0);
 });
 
+test("omits an empty optional effective-to date instead of sending an invalid date", () => {
+  const result = buildCancellationPolicyPayload({ effectiveTo: "" });
+  expect(result).not.toHaveProperty("effectiveTo");
+});
+
 test("uses the real policy response fields with localized fallbacks and readable scope", () => {
   const policy = { code: "STAGING_TRIP", nameAr: "سياسة الرحلة", nameEn: "Trip policy",
     version: "v1", sectionCode: "PROGRAM_BOOKING", serviceType: "TRIP", countryCode: "SA" };
@@ -55,11 +60,12 @@ test("policy selects keep canonical codes and expose localized Arabic labels", (
   expect(cancellationPolicyAnchorOptions.find((item) => item.value === "SERVICE_START")?.labelEn).toBe("Service start");
 });
 
-test("list exposes create, independent copy, edit-as-version and new-version actions", () => {
+test("list exposes create, independent copy and one clear edit-as-new-version action", () => {
   const source = fs.readFileSync(path.join(__dirname, "AdminCancellationPoliciesPage.jsx"), "utf8");
   expect(source).toContain('navigate("new")');
   expect(source).toContain('`${row._id}/clone`');
   expect(source).toContain('`${row._id}/edit`');
-  expect(source).toContain('`${row._id}/versions/new`');
+  expect(source).toContain("تعديل السياسة بإصدار جديد");
+  expect(source).not.toContain('onClick={() => navigate(`${row._id}/versions/new`)}');
   expect(source).not.toContain("UniversalFormModal");
 });

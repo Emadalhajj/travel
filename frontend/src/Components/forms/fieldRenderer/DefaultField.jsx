@@ -26,6 +26,8 @@ export default function DefaultField(props) {
     getFieldStatePath,
   } = helpers;
 
+  const fieldPath = getFieldStatePath(field);
+
   const value =
     getFieldValue(field);
 
@@ -113,6 +115,8 @@ export default function DefaultField(props) {
 
         <Form.Select
           value={value ?? ""}
+          id={fieldPath}
+          name={fieldPath}
           onChange={handleChange}
           isInvalid={!!error}
           size="lg"
@@ -162,6 +166,8 @@ export default function DefaultField(props) {
           as="textarea"
           rows={field.rows || 4}
           value={value ?? ""}
+          id={fieldPath}
+          name={fieldPath}
           onChange={handleChange}
           isInvalid={!!error}
           className="shadow-sm"
@@ -185,6 +191,8 @@ export default function DefaultField(props) {
             : field.labelEn
         }
         checked={!!value}
+        id={fieldPath}
+        name={fieldPath}
         onChange={handleChange}
         isInvalid={!!error}
       />
@@ -200,6 +208,8 @@ export default function DefaultField(props) {
           field.type || "text"
         }
         value={value ?? ""}
+        id={fieldPath}
+        name={fieldPath}
         onChange={handleChange}
         isInvalid={!!error}
         size="lg"

@@ -77,7 +77,7 @@ function FieldRenderer(props) {
     <Form.Group className="h-100">
       {/* label */}
       {field.type !== "checkbox" && (
-        <Form.Label className="fw-semibold text-secondary small mb-2 d-block">
+        <Form.Label htmlFor={getFieldPath(field)} className="fw-semibold text-secondary small mb-2 d-block">
           {isArabic ? field.labelAr : field.labelEn}
 
           {field.required && <span className="text-danger ms-1">*</span>}

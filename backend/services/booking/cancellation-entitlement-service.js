@@ -73,7 +73,16 @@ const componentResult = ({ booking, pricing, componentPolicy, requestedAt, origi
     if (!fulfillment) return { ...base, eligible: false, blockedReason: "FULFILLMENT_STATE_MISSING" };
     const steps = getFulfillmentSteps("VISA");
     if (steps.indexOf(fulfillment.currentStep) >= steps.indexOf("VISA_ISSUED")) {
-      return { ...base, eligible: false, blockedReason: "VISA_ALREADY_ISSUED" };
+      const before = percentageAmount(gross, policy.atOrAfterFulfillmentStep?.refundValue);
+      return {
+        ...base,
+        eligible: before > 0,
+        blockedReason: before > 0 ? "" : "VISA_ALREADY_ISSUED",
+        refundableBeforeDeductions: before,
+        penalties: round(gross - before),
+        refundableAmount: before,
+        retainedAmount: round(gross - before),
+      };
     }
     const evidence = confirmedEvidence(booking, componentPolicy);
     if (!evidence) return { ...base, eligible: false, blockedReason: "COST_ASSESSMENT_REQUIRED" };
@@ -86,12 +95,31 @@ const componentResult = ({ booking, pricing, componentPolicy, requestedAt, origi
   if (serviceType === "EXTRA_SERVICE") {
     const fulfillment = fulfillmentFor(booking, componentPolicy, packageBooking);
     if (!fulfillment) return { ...base, eligible: false, blockedReason: "FULFILLMENT_STATE_MISSING" };
-    if (fulfillment.startedAt) return { ...base, eligible: false,
-      blockedReason: "FULFILLMENT_ALREADY_STARTED" };
-    const evidence = confirmedEvidence(booking, componentPolicy);
-    if (!evidence) return { ...base, eligible: false, blockedReason: "COST_ASSESSMENT_REQUIRED" };
-    const supplierCosts = round(evidence.supplierCosts);
-    if (noShow) return { ...base, supplierCosts, blockedReason: "NO_SHOW" };
+    const deductSupplierCosts = Boolean(policy.deductions?.irreversibleSupplierCostsAllowed);
+    const evidence = deductSupplierCosts ? confirmedEvidence(booking, componentPolicy) : null;
+    if (deductSupplierCosts && !evidence) {
+      return { ...base, eligible: false, blockedReason: "COST_ASSESSMENT_REQUIRED" };
+    }
+    const supplierCosts = deductSupplierCosts ? round(evidence.supplierCosts) : 0;
+    const percentageRule = fulfillment.startedAt
+      ? policy.fulfillmentStarted
+      : noShow
+        ? policy.noShow
+        : null;
+    if (percentageRule) {
+      const before = percentageAmount(gross, percentageRule.refundValue);
+      const refundable = round(Math.max(0, before - supplierCosts));
+      return {
+        ...base,
+        eligible: noShow || refundable > 0,
+        blockedReason: noShow ? "NO_SHOW" : refundable > 0 ? "" : "FULFILLMENT_ALREADY_STARTED",
+        refundableBeforeDeductions: before,
+        penalties: round(gross - before),
+        supplierCosts,
+        refundableAmount: refundable,
+        retainedAmount: round(gross - refundable),
+      };
+    }
     const anchor = new Date(policy.anchorAt);
     if (Number.isNaN(anchor.getTime())) return { ...base, eligible: false, blockedReason: "POLICY_ANCHOR_MISSING" };
     const hours = (anchor.getTime() - requestedAt.getTime()) / 3600000;
@@ -103,7 +131,17 @@ const componentResult = ({ booking, pricing, componentPolicy, requestedAt, origi
       retainedAmount: round(gross - refundable) };
   }
 
-  if (noShow) return { ...base, blockedReason: "NO_SHOW" };
+  if (noShow) {
+    const before = percentageAmount(gross, policy.noShow?.refundValue);
+    return {
+      ...base,
+      blockedReason: "NO_SHOW",
+      refundableBeforeDeductions: before,
+      penalties: round(gross - before),
+      refundableAmount: before,
+      retainedAmount: round(gross - before),
+    };
+  }
   const anchor = new Date(policy.anchorAt);
   if (Number.isNaN(anchor.getTime())) return { ...base, eligible: false, blockedReason: "POLICY_ANCHOR_MISSING" };
   const hours = (anchor.getTime() - requestedAt.getTime()) / 3600000;

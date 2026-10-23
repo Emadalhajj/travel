@@ -250,7 +250,7 @@ export default function ArrayField({
                     {/* label */}
 
                     {subField.type !== "checkbox" && (
-                      <Form.Label className="fw-semibold small text-secondary mb-2">
+                      <Form.Label htmlFor={subPath} className="fw-semibold small text-secondary mb-2">
                         {getLabel(subField)}
 
                         {subField.required && (
@@ -263,6 +263,8 @@ export default function ArrayField({
 
                     {subField.type === "select" ? (
                       <Form.Select
+                        id={subPath}
+                        name={subPath}
                         value={value ?? ""}
                         onChange={(e) =>
                           handleChange(index, subField, e.target.value)
@@ -283,6 +285,8 @@ export default function ArrayField({
                     ) : subField.type === "textarea" ? (
                       <Form.Control
                         as="textarea"
+                        id={subPath}
+                        name={subPath}
                         rows={subField.rows || 4}
                         value={value ?? ""}
                         onChange={(e) =>
@@ -338,6 +342,8 @@ export default function ArrayField({
                     ) : (
                       <Form.Control
                         type={subField.type || "text"}
+                        id={subPath}
+                        name={subPath}
                         value={value ?? ""}
                         readOnly={Boolean(subField.readOnly)}
                         onChange={(e) =>

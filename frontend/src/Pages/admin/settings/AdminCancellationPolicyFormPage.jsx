@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "react-toastify";
@@ -10,6 +10,7 @@ import {
   createCancellationPolicy,
   getCancellationPolicy,
 } from "../../../services/api/admin/cancellationPolicies";
+import { apiGetAdminLookup } from "../../../services/api/admin/lookups";
 import {
   buildCancellationPolicyPayload,
   cancellationPolicyToFormData,
@@ -43,9 +44,30 @@ export default function AdminCancellationPolicyFormPage({ mode = "create" }) {
     ? { isActive: true, timezone: "Asia/Riyadh", windows: [] }
     : null);
   const [loading, setLoading] = useState(mode !== "create");
+  const [lookupLoading, setLookupLoading] = useState(true);
+  const [productLookups, setProductLookups] = useState({});
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [error, setError] = useState("");
-  const config = useMemo(() => createCancellationPolicyFormConfig(mode), [mode]);
+  const config = useMemo(() => createCancellationPolicyFormConfig(mode, productLookups), [mode, productLookups]);
+
+  useEffect(() => {
+    let active = true;
+    const normalize = (rows) => rows.map((row) => ({
+      value: String(row.value || row._id),
+      labelAr: row.labelAr || row.nameAr || row.labelEn || row.nameEn || String(row.value || row._id),
+      labelEn: row.labelEn || row.nameEn || row.labelAr || row.nameAr || String(row.value || row._id),
+    }));
+    Promise.all([
+      apiGetAdminLookup("roomType"), apiGetAdminLookup("tripDeparture"),
+      apiGetAdminLookup("visa"), apiGetAdminLookup("extraService"),
+    ]).then(([rooms, departures, visas, extras]) => active && setProductLookups({
+      ACCOMMODATION: normalize(rooms), TRIP: normalize(departures), ZIYARAT: normalize(departures),
+      VISA: normalize(visas), EXTRA_SERVICE: normalize(extras),
+    })).catch((requestError) => active && setError(requestError.response?.data?.message || requestError.message))
+      .finally(() => active && setLookupLoading(false));
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (mode === "create") return;
@@ -59,6 +81,8 @@ export default function AdminCancellationPolicyFormPage({ mode = "create" }) {
   }, [mode, policyId]);
 
   const save = async (values) => {
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true); setError("");
     try {
       const payload = buildPolicyFormRequest(mode, values);
@@ -69,14 +93,14 @@ export default function AdminCancellationPolicyFormPage({ mode = "create" }) {
     } catch (requestError) {
       const message = requestError.response?.data?.message || requestError.message;
       setError(message); toast.error(message);
-    } finally { setSaving(false); }
+    } finally { savingRef.current = false; setSaving(false); }
   };
 
   const [titleAr, titleEn] = titles[mode] || titles.create;
   return <>
-    <LoadingOverlay show={loading} />
+    <LoadingOverlay show={loading || lookupLoading} />
     <ErrorOverlay show={Boolean(error)} message={error} />
-    {initialData && <UniversalFormPage
+    {initialData && !lookupLoading && <UniversalFormPage
       titleAr={titleAr}
       titleEn={titleEn}
       config={config}

@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { buildPolicyFormRequest } from "./AdminCancellationPolicyFormPage";
 import {
+  cancellationPolicySectionServices,
   cancellationPolicyToFormData,
   createCancellationPolicyFormConfig,
 } from "./cancellationPolicyFormConfig";
@@ -16,11 +17,10 @@ const policy = {
 
 test("copy starts as an independent policy while retaining reviewed calculation rules", () => {
   const form = cancellationPolicyToFormData(policy, "clone");
-  expect(form.code).toBe("");
   expect(form.version).toBe("");
   expect(form.windows).toEqual(policy.windows);
-  const request = buildPolicyFormRequest("clone", { ...form, code: "TRIP_COPY", version: "1", effectiveFrom: "2027-01-01" });
-  expect(request.code).toBe("TRIP_COPY");
+  const request = buildPolicyFormRequest("clone", { ...form, version: "1", effectiveFrom: "2027-01-01" });
+  expect(request).not.toHaveProperty("code");
   expect(request.windows[0].refundValue).toBe(100);
 });
 
@@ -44,9 +44,51 @@ test("service-specific fields use the UniversalForm conditional contract", () =>
   expect(config.conditionalFields.TRIP.some((field) => field.name === "windows" && field.type === "array")).toBe(true);
 });
 
+test("section selection restricts and auto-selects one supported service while clearing stale rules", () => {
+  const config = createCancellationPolicyFormConfig("create");
+  const section = config.commonFields.find((field) => field.name === "sectionCode");
+  const changed = section.onValueChange({ value: "VISA_BOOKING", next: {
+    sectionCode: "VISA_BOOKING", serviceType: "TRIP", anchor: "DEPARTURE_AT",
+    windows: [{ minimumHoursBefore: 72, refundType: "PERCENTAGE", refundValue: 100 }],
+    noShowType: "PERCENTAGE",
+  } });
+  expect(changed.serviceType).toBe("VISA");
+  expect(changed.anchor).toBe("VISA_ISSUED");
+  expect(changed.windows).toEqual([]);
+  expect(changed.noShowType).toBe("");
+  expect(cancellationPolicySectionServices.TRANSPORT_BOOKING).toEqual([]);
+});
+
+test("scope uses country and product selectors and reports the proven supplier lookup gap", () => {
+  const config = createCancellationPolicyFormConfig("create", {
+    VISA: [{ value: "visa-1", labelAr: "تأشيرة", labelEn: "Visa" }],
+  });
+  const country = config.commonFields.find((field) => field.name === "countryCode");
+  const supplier = config.commonFields.find((field) => field.name === "supplierId");
+  const product = config.commonFields.find((field) => field.name === "productId");
+  expect(country).toMatchObject({ type: "searchable-select", countryCodeOnly: true });
+  expect(supplier).toMatchObject({ type: "select", disabled: true });
+  expect(product.options({ serviceType: "VISA" })).toHaveLength(1);
+});
+
+test("anchors and refund types are limited to engine-supported contracts", () => {
+  const config = createCancellationPolicyFormConfig("create");
+  const anchor = config.commonFields.find((field) => field.name === "anchor");
+  expect(anchor.options({ serviceType: "TRIP" }).map(({ value }) => value)).toEqual(["DEPARTURE_AT"]);
+  const accommodationWindows = config.conditionalFields.ACCOMMODATION.find((field) => field.name === "windows");
+  const tripWindows = config.conditionalFields.TRIP.find((field) => field.name === "windows");
+  expect(accommodationWindows.fields.find((field) => field.name === "refundType").options.map(({ value }) => value))
+    .toEqual(["PERCENTAGE", "ONE_NIGHT_PENALTY"]);
+  expect(tripWindows.fields.find((field) => field.name === "refundType").options.map(({ value }) => value))
+    .toEqual(["PERCENTAGE"]);
+  const visaAfterValue = config.conditionalFields.VISA.find((field) => field.name === "afterStepValue");
+  expect(visaAfterValue.required).toBe(true);
+});
+
 test("form uses the detail API and UniversalFormPage for direct routes", () => {
   const source = fs.readFileSync(path.join(__dirname, "AdminCancellationPolicyFormPage.jsx"), "utf8");
   expect(source).toContain("getCancellationPolicy(policyId)");
   expect(source).toContain("<UniversalFormPage");
   expect(source).not.toContain("UniversalFormModal");
+  expect(source).toContain("savingRef.current");
 });

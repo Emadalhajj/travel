@@ -48,6 +48,7 @@ export default function SearchableSelectField(props) {
         helpers.validateField(field, selected?.value || "");
       }}
       isLoading={field.optionsSource === "cities" && loadingCities}
+      isDisabled={Boolean(field.disabled)}
       placeholder={isArabic ? "ابحث واختر..." : "Search..."}
       isSearchable
       aria-invalid={hasError}

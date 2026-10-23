@@ -7,7 +7,11 @@
     "server": "cd backend && npm run dev",
     "client": "cd frontend && npm start",
     "build": "cd frontend && npm run build",
-    "test": "cd frontend && npm test"
+    "test": "cd frontend && npm test",
+    "test:e2e:cancellation": "node backend/scripts/e2e/run-cancellation-policy-e2e.js",
+    "test:backend:cancellation": "cd backend && npm test -- tests/policies/cancellation-policy-foundation.test.js tests/policies/dynamic-cancellation-policy.test.js tests/policies/cancellation-entitlement.test.js tests/policies/cancellation-settlement.test.js tests/policies/component-cancellation-foundation.test.js tests/policies/cancellation-approval-workflow.test.js",
+    "test:frontend:cancellation": "cd frontend && npx react-scripts test --runInBand --watchAll=false --runTestsByPath src/Pages/admin/settings/AdminCancellationPolicyFormPage.test.jsx src/Pages/admin/settings/AdminCancellationPoliciesPage.test.jsx src/Components/forms/UniversalForm.validation.test.jsx",
+    "test:acceptance:cancellation": "npm run test:e2e:cancellation && npm run test:backend:cancellation && npm run test:frontend:cancellation && npm run build"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

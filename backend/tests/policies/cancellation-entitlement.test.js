@@ -101,6 +101,16 @@ test("Visa deducts confirmed external fees", () => {
   assert.equal(calculate(booking).refundNow, 874.45);
 });
 
+test("Visa at-or-after issuance percentage is taken from the frozen policy snapshot", () => {
+  const visa = component({ serviceType: "VISA" });
+  visa.policy.policy.atOrAfterFulfillmentStep.refundValue = 25;
+  const booking = bookingOf([visa], { states: [{ sourceType: "VISA", sourceId: "VISA-1",
+    currentStep: "VISA_ISSUED", status: "completed" }] });
+  const decision = calculate(booking);
+  assert.equal(decision.refundNow, 250);
+  assert.equal(decision.breakdown[0].retainedAmount, 750);
+});
+
 test("Extra Service distinguishes not-started, started, supplier costs, and boundaries", () => {
   const extra = component({ serviceType: "EXTRA_SERVICE", hours: 24 });
   const evidence = [{ sourceType: "EXTRA_SERVICE", sourceId: "EXTRA_SERVICE-1",
@@ -116,10 +126,30 @@ test("Extra Service distinguishes not-started, started, supplier costs, and boun
   assert.equal(calculate(booking).blockedReason, "COST_ASSESSMENT_REQUIRED");
 });
 
-test("no-show produces zero entitlement", () => {
+test("Extra Service honors fulfillment, no-show, and irreversible-cost policy rules", () => {
+  const extra = component({ serviceType: "EXTRA_SERVICE", hours: 24 });
+  extra.policy.policy.fulfillmentStarted.refundValue = 40;
+  extra.policy.policy.noShow.refundValue = 25;
+  extra.policy.policy.deductions.irreversibleSupplierCostsAllowed = false;
+  const state = { sourceType: "EXTRA_SERVICE", sourceId: "EXTRA_SERVICE-1",
+    currentStep: "REQUEST_RECEIVED", status: "pending", startedAt: at };
+  const booking = bookingOf([extra], { states: [state] });
+  assert.equal(calculate(booking).refundNow, 400);
+  booking.componentFulfillmentStates[0].startedAt = null;
+  assert.equal(calculate(booking, { noShow: true }).refundNow, 250);
+  extra.policy.policy.deductions.irreversibleSupplierCostsAllowed = true;
+  booking.cancellationCostEvidence = [{ sourceType: "EXTRA_SERVICE", sourceId: "EXTRA_SERVICE-1",
+    assessmentStatus: "CONFIRMED", externalFees: 0, supplierCosts: 100, currency: "SAR" }];
+  assert.equal(calculate(booking, { noShow: true }).refundNow, 150);
+});
+
+test("no-show applies its stored percentage and the default policy remains zero", () => {
   const decision = calculate(bookingOf([component({ serviceType: "TRIP", hours: 100 })]), { noShow: true });
   assert.equal(decision.refundNow, 0);
   assert.equal(decision.breakdown[0].blockedReason, "NO_SHOW");
+  const trip = component({ serviceType: "TRIP", hours: 100 });
+  trip.policy.policy.noShow.refundValue = 25;
+  assert.equal(calculate(bookingOf([trip]), { noShow: true }).refundNow, 250);
 });
 
 test("company and supplier cancellation default to full refund unless alternative approved", () => {

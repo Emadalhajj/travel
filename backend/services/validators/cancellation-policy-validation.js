@@ -16,7 +16,7 @@ const ruleFields = {
 const windowRule = Joi.object({ minimumHoursBefore: Joi.number().min(0).required(), ...ruleFields });
 const conditionalRule = Joi.object({ minimumHoursBefore: Joi.number().min(0).optional(), ...ruleFields });
 export const createCancellationPolicyValidation = Joi.object({
-  code: Joi.string().trim().uppercase().min(2).max(100).required(),
+  code: Joi.forbidden(),
   nameAr: Joi.string().trim().min(2).max(250).required(),
   nameEn: Joi.string().trim().min(2).max(250).required(),
   version: Joi.string().trim().min(1).max(100).required(),

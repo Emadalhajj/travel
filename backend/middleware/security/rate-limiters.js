@@ -1,8 +1,13 @@
 import { rateLimit } from "express-rate-limit";
 
-const createLimiter = ({ windowMs, limit, message }) => rateLimit({
+const numberFromEnvironment = (key, fallback) => {
+  const candidate = Number(process.env[key]);
+  return Number.isInteger(candidate) && candidate > 0 ? candidate : fallback;
+};
+
+const createLimiter = ({ windowMs, limit, message, environmentKey }) => rateLimit({
   windowMs,
-  limit,
+  limit: environmentKey ? numberFromEnvironment(environmentKey, limit) : limit,
   standardHeaders: "draft-8",
   legacyHeaders: false,
   message: { success: false, message },
@@ -11,6 +16,7 @@ const createLimiter = ({ windowMs, limit, message }) => rateLimit({
 export const authRateLimiter = createLimiter({
   windowMs: 15 * 60 * 1000,
   limit: 20,
+  environmentKey: "AUTH_RATE_LIMIT_MAX",
   message: "محاولات مصادقة كثيرة، يرجى المحاولة لاحقًا",
 });
 

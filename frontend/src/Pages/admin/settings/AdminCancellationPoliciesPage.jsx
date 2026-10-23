@@ -192,13 +192,8 @@ export default function AdminCancellationPoliciesPage() {
           />
           <ActionButton
             action="edit"
-            label={ar ? "تعديل كإصدار" : "Edit as version"}
+            label={ar ? "تعديل السياسة بإصدار جديد" : "Edit policy as a new version"}
             onClick={() => navigate(`${row._id}/edit`)}
-          />
-          <ActionButton
-            action="add"
-            label={ar ? "إصدار جديد" : "New version"}
-            onClick={() => navigate(`${row._id}/versions/new`)}
           />
           <ActionButton
             action={row.isActive ? "deactivate" : "activate"}
