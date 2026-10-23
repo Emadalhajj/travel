@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, X } from "lucide-react";
 
 const toDate = (value) => {
@@ -35,7 +35,10 @@ export default function CalendarField({
   const [isOpen, setIsOpen] = useState(false);
   const [viewYear, setViewYear] = useState(initialView.getFullYear());
   const [viewMonth, setViewMonth] = useState(initialView.getMonth());
+  const [popoverStyle, setPopoverStyle] = useState(null);
   const containerRef = useRef(null);
+  const triggerRef = useRef(null);
+  const popoverRef = useRef(null);
   const locale = isArabic ? "ar-SA" : "en-US";
 
   useEffect(() => {
@@ -51,6 +54,46 @@ export default function CalendarField({
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, []);
+
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      setPopoverStyle(null);
+      return undefined;
+    }
+
+    const positionPopover = () => {
+      const trigger = triggerRef.current;
+      const popover = popoverRef.current;
+      if (!trigger || !popover) return;
+
+      const margin = 12;
+      const gap = 8;
+      const triggerRect = trigger.getBoundingClientRect();
+      const popoverRect = popover.getBoundingClientRect();
+      const width = Math.min(popoverRect.width, window.innerWidth - margin * 2);
+      const spaceBelow = window.innerHeight - triggerRect.bottom - gap - margin;
+      const spaceAbove = triggerRect.top - gap - margin;
+      const openAbove = spaceBelow < popoverRect.height && spaceAbove > spaceBelow;
+      const availableHeight = Math.max(0, openAbove ? spaceAbove : spaceBelow);
+      const height = Math.min(popoverRect.height, availableHeight);
+      const top = openAbove
+        ? Math.max(margin, triggerRect.top - gap - height)
+        : Math.min(window.innerHeight - margin, triggerRect.bottom + gap);
+      const preferredLeft = isArabic ? triggerRect.right - width : triggerRect.left;
+      const left = Math.max(margin, Math.min(preferredLeft, window.innerWidth - width - margin));
+
+      setPopoverStyle({ left: `${left}px`, maxHeight: `${availableHeight}px`, top: `${top}px` });
+    };
+
+    const frame = window.requestAnimationFrame(positionPopover);
+    window.addEventListener("resize", positionPopover);
+    document.addEventListener("scroll", positionPopover, true);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", positionPopover);
+      document.removeEventListener("scroll", positionPopover, true);
+    };
+  }, [isArabic, isOpen]);
 
   const minimum = toDate(min);
   const maximum = toDate(max);
@@ -128,6 +171,7 @@ export default function CalendarField({
   return (
     <div ref={containerRef} className="relative" dir={isArabic ? "rtl" : "ltr"}>
       <button
+        ref={triggerRef}
         id={id}
         type="button"
         onClick={() => setIsOpen((open) => !open)}
@@ -147,9 +191,11 @@ export default function CalendarField({
 
       {isOpen && (
         <div
+          ref={popoverRef}
           role="dialog"
           aria-label={isArabic ? "اختيار التاريخ" : "Choose date"}
-          className="absolute start-0 z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-slate-200 bg-white p-4 shadow-xl"
+          className="fixed left-3 top-3 z-[100] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-xl"
+          style={{ ...popoverStyle, visibility: popoverStyle ? "visible" : "hidden" }}
         >
           <div className="mb-4 flex items-center gap-2">
             <button

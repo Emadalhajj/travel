@@ -70,6 +70,56 @@ async function fillStandardRules(page, serviceType) {
   }
 }
 
+async function moveCalendarTrigger(page, top) {
+  await page.locator("#effectiveTo").evaluate((element, targetTop) => {
+    const scroller = element.closest("main");
+    if (!scroller) throw new Error("Calendar trigger does not have a scroll container");
+    scroller.scrollTop = Math.max(0, scroller.scrollTop + element.getBoundingClientRect().top - targetTop);
+  }, top);
+}
+
+async function expectCalendarInViewport(page, position) {
+  const dialog = page.getByRole("dialog", { name: /Choose date|اختيار التاريخ/i });
+  await expect(dialog).toBeVisible();
+  const [dialogBox, triggerBox] = await Promise.all([
+    dialog.boundingBox(),
+    page.locator("#effectiveTo").boundingBox(),
+  ]);
+  expect(dialogBox).not.toBeNull();
+  expect(triggerBox).not.toBeNull();
+  expect(dialogBox.x).toBeGreaterThanOrEqual(0);
+  expect(dialogBox.y).toBeGreaterThanOrEqual(0);
+  expect(dialogBox.x + dialogBox.width).toBeLessThanOrEqual(1280);
+  expect(dialogBox.y + dialogBox.height).toBeLessThanOrEqual(781);
+  if (position === "top") expect(dialogBox.y).toBeGreaterThanOrEqual(triggerBox.y + triggerBox.height);
+  else expect(dialogBox.y + dialogBox.height).toBeLessThanOrEqual(triggerBox.y);
+  return dialog;
+}
+
+async function captureCalendarPosition(page, testInfo, { language, position, fileName }) {
+  const main = page.locator("main");
+  if (position === "top") await moveCalendarTrigger(page, 120);
+  else await main.evaluate((element) => { element.scrollTop = 0; });
+  await page.locator("#effectiveTo").click();
+  await expectCalendarInViewport(page, position);
+  await page.screenshot({ path: testInfo.outputPath(fileName) });
+  await page.locator("#effectiveTo").click();
+
+  if (position === "bottom") {
+    await page.locator("#effectiveTo").focus();
+    await page.keyboard.press("Enter");
+    const dialog = await expectCalendarInViewport(page, position);
+    const month = dialog.locator("select").first();
+    const initialMonth = await month.inputValue();
+    await month.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(month).not.toHaveValue(initialMonth);
+    await dialog.getByRole("button", { name: language === "ar" ? "اليوم" : "Today" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+  }
+}
+
 test.describe("Cancellation policy admin acceptance", () => {
   test.beforeEach(async ({ page }) => login(page));
 
@@ -125,23 +175,24 @@ test.describe("Cancellation policy admin acceptance", () => {
     await expect(page.locator('[name^="windows."]')).toHaveCount(0);
   });
 
-  test("captures LTR, RTL, and Visa validation layouts for human review", async ({ page }, testInfo) => {
+  test("captures full LTR and RTL calendar layouts for human review", async ({ page }, testInfo) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width: 1280, height: 781 });
     await page.goto("/admin/settings/cancellation-policies/new");
     await page.locator('[name="sectionCode"]').selectOption("HOTEL_BOOKING");
     await fillCommonFields(page, "ACCOMMODATION");
     await fillStandardRules(page, "ACCOMMODATION");
-    await page.locator("#effectiveFrom").click();
-    await page.screenshot({ path: testInfo.outputPath("cancellation-policy-ltr.png"), fullPage: true });
+    await captureCalendarPosition(page, testInfo, { language: "en", position: "top", fileName: "cancellation-policy-ltr-top.png" });
+    await captureCalendarPosition(page, testInfo, { language: "en", position: "bottom", fileName: "cancellation-policy-ltr-bottom.png" });
 
     await setLanguage(page, "ar");
     await page.goto("/admin/settings/cancellation-policies/new");
     await page.locator('[name="sectionCode"]').selectOption("HOTEL_BOOKING");
     await fillCommonFields(page, "ACCOMMODATION");
     await fillStandardRules(page, "ACCOMMODATION");
-    await page.locator("#effectiveFrom").click();
-    await page.screenshot({ path: testInfo.outputPath("cancellation-policy-rtl.png"), fullPage: true });
+    await captureCalendarPosition(page, testInfo, { language: "ar", position: "top", fileName: "cancellation-policy-rtl-top.png" });
+    await captureCalendarPosition(page, testInfo, { language: "ar", position: "bottom", fileName: "cancellation-policy-rtl-bottom.png" });
 
-    await page.getByRole("dialog").getByRole("button", { name: /Today|اليوم/i }).click();
     await page.locator('[name="sectionCode"]').selectOption("VISA_BOOKING");
     await fillCommonFields(page, "VISA");
     await page.locator('[name="beforeStepType"]').selectOption("LESS_EXTERNAL_FEES");
