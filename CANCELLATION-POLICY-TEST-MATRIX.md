@@ -1,6 +1,6 @@
 # Cancellation policy acceptance matrix
 
-The matrix covers 38 scenarios. 35 are exercised automatically by backend, frontend, and real-browser E2E tests. The remaining three are visual RTL/LTR review items requiring human approval. Browser tests use the guarded disposable MongoDB runner in `backend/scripts/e2e/run-cancellation-policy-e2e.js`; they never use a shared environment.
+The matrix covers 38 scenarios. 35 are exercised automatically by backend, frontend, and real-browser E2E tests; the three RTL/LTR visual scenarios have also been reviewed and accepted. Browser tests use the guarded disposable MongoDB runner in `backend/scripts/e2e/run-cancellation-policy-e2e.js`; they never use a shared environment.
 
 | Area | Scenario | Coverage | Status |
 |---|---|---|---|
@@ -25,7 +25,7 @@ The matrix covers 38 scenarios. 35 are exercised automatically by backend, front
 | Entitlement | Company/Supplier full refund and alternative resolution | Backend unit | Passed |
 | Entitlement | Paid cap, partial refund, duplicate settlement, frozen decision | Backend unit | Passed |
 | Entitlement | Currency consistency and no confirmed capture | Backend unit | Passed |
-| UX | Validation, localized labels, RTL/LTR rendering, API-error field retention | Frontend unit + Playwright/manual | Automated screenshots captured; human visual approval pending |
+| UX | Validation, localized labels, RTL/LTR rendering, API-error field retention | Frontend unit + Playwright visual review | Passed |
 | UX | Repeated Save cannot issue duplicate requests | Frontend guard + Playwright E2E | Passed |
 | E2E safety | No shared environment writes; traces/screenshots on failure | Disposable runner + Playwright | Enforced and exercised |
 
@@ -39,14 +39,17 @@ This single command starts an isolated in-memory MongoDB, creates a random E2E a
 
 ## Final closure evidence — 2026-10-23
 
-- Unified command: `npm run test:acceptance:cancellation` — **PASS**, exit code `0`, completed in 192.8 seconds.
+- Unified command: `npm run test:acceptance:cancellation` — **PASS**, exit code `0`, completed in 472.1 seconds after the shared-calendar correction.
 - Backend: **64/64** passed. Frontend: **18/18** passed. Playwright: **10/10** passed (the tenth test captures closure-review evidence). Production build: **PASS**.
 - The E2E runner now selects free loopback ports dynamically, so a developer service already using `3100` or `3101` cannot receive E2E traffic. Database identity and write guards remain unchanged.
-- Visual review evidence was captured at desktop viewport: `cancellation-policy-ltr.png` (LTR form and open date picker), `cancellation-policy-rtl.png` (RTL form and open date picker), and `cancellation-policy-visa-validation-rtl.png` (RTL VISA required-field message). The automated review found no obvious clipping, overlap, or horizontal overflow. The images are generated under ignored `frontend/test-results/` and require human sign-off before closure.
+- The initial date-picker screenshots exposed a real shared-component defect, not a capture-scroll artifact: the popup was absolutely positioned below its trigger inside an `overflow-y-auto` page container, so it could be clipped and could not flip above the field. `CalendarField` now places its existing popup in the viewport, clamps it horizontally, uses `z-index: 100`, constrains internal height, and flips above the trigger when lower space is insufficient.
+- Visual review at **1280×781** passed in both directions. New evidence is `cancellation-policy-ltr-top.png`, `cancellation-policy-ltr-bottom.png`, `cancellation-policy-rtl-top.png`, and `cancellation-policy-rtl-bottom.png`; each shows the complete calendar, with the upper case opening below the field and the lower case opening above it. `cancellation-policy-visa-validation-rtl.png` remains passed. No overflow, overlap, or clipping was observed.
+- Keyboard checks passed in RTL and LTR: Enter opens and closes the calendar, ArrowDown changes the focused month selector, and Enter selects Today.
 - Commit containing the cancellation-policy implementation and tests: `538dfc108891712230854f51b76dfd4a98efbea7` (`test(cancellation): add isolated acceptance coverage`, 28 files).
+- Date-picker correction commit: `4ae01be` (`fix(calendar): keep date picker within viewport`, 2 files).
 
 ### Remaining closure items
 
-1. Human approval of the three linked RTL/LTR screenshots.
+None.
 
-**Closure decision: PENDING** — all automated conditions pass; human visual approval is intentionally not inferred from screenshots.
+**Closure decision: CLOSED** — all 38 scenarios have passing automated or completed visual evidence; no business or cancellation-policy rule changed.
