@@ -187,7 +187,10 @@ export const createRoomTypeSchema = ({ req, isArabic } = {}) => {
 
     // المرافق
     amenities: Joi.array()
-      .items(Joi.string())
+      .items(Joi.alternatives().try(
+        Joi.string(),
+        Joi.object({ nameAr: Joi.string().trim().min(1).required(), nameEn: Joi.string().trim().min(1).required() }),
+      ))
       .empty("")
       .allow(null)
       .default([]),

@@ -54,6 +54,7 @@ export const PAYMENT_TRANSACTION_STATUS_TRANSITIONS = Object.freeze({
   [S.PENDING_APPROVAL]: Object.freeze([
     S.PENDING_PROOF,
     S.PENDING_REVIEW,
+    S.APPROVED_PENDING_COLLECTION,
     S.CAPTURED,
     S.SUCCESS,
     S.FAILED,
@@ -61,6 +62,10 @@ export const PAYMENT_TRANSACTION_STATUS_TRANSITIONS = Object.freeze({
     S.CANCELED,
     S.EXPIRED,
   ]),
+
+  // This is a credit obligation, not a successful capture. Collection is a
+  // later phase and must define its own explicit transitions.
+  [S.APPROVED_PENDING_COLLECTION]: Object.freeze([]),
 
   [S.PENDING_VERIFICATION]: Object.freeze([
     S.PENDING_REVIEW,

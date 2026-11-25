@@ -3,12 +3,14 @@ import { act, renderHook } from "@testing-library/react";
 
 import {
   apiGetAvailablePackageProducts,
+  apiGetPublicAvailableProducts,
   apiSearchPublicAccommodations,
 } from "../../services/api/admin/availability";
 import useAvailableProducts from "./useAvailableProducts";
 
 jest.mock("../../services/api/admin/availability", () => ({
   apiGetAvailablePackageProducts: jest.fn(),
+  apiGetPublicAvailableProducts: jest.fn(),
   apiSearchPublicAccommodations: jest.fn(),
 }));
 
@@ -23,6 +25,7 @@ const deferred = () => {
 beforeEach(() => {
   jest.useFakeTimers();
   apiGetAvailablePackageProducts.mockReset();
+  apiGetPublicAvailableProducts.mockReset();
   apiSearchPublicAccommodations.mockReset();
 });
 
@@ -35,7 +38,11 @@ test("debounces and deduplicates identical availability queries", async () => {
   const request = deferred();
   apiGetAvailablePackageProducts.mockReturnValue(request.promise);
   const { result } = renderHook(() => useAvailableProducts());
-  const query = { startDate: "2026-09-01", endDate: "2026-09-10", pilgrimsCount: 2 };
+  const query = {
+    startDate: "2026-09-01",
+    endDate: "2026-09-10",
+    pilgrimsCount: 2,
+  };
 
   act(() => {
     result.current.fetchProductsByDate(query);
@@ -117,6 +124,56 @@ test("browse requests complete under React Strict Mode without a stuck loading s
   expect(result.current.availableProducts.transports).toHaveLength(1);
 });
 
+test("public catalog uses the guest endpoint and never calls the protected products endpoint", async () => {
+  apiGetPublicAvailableProducts.mockResolvedValue({
+    data: {
+      data: { extraServices: [{ _id: "extra-1", nameEn: "Airport service" }] },
+    },
+  });
+  const { result } = renderHook(() => useAvailableProducts());
+
+  act(() => {
+    result.current.fetchProductsByDate({
+      category: "extraServices",
+      mode: "browse",
+      pilgrimsCount: 1,
+      publicOnly: true,
+    });
+    jest.advanceTimersByTime(250);
+  });
+  await act(async () => Promise.resolve());
+
+  expect(apiGetPublicAvailableProducts).toHaveBeenCalledWith(
+    expect.objectContaining({ category: "extraServices", mode: "browse" }),
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
+  expect(apiGetAvailablePackageProducts).not.toHaveBeenCalled();
+  expect(result.current.availableProducts.extraServices).toEqual([
+    expect.objectContaining({ _id: "extra-1" }),
+  ]);
+});
+
+test("timed out browse request clears loading and exposes a retryable error", async () => {
+  apiGetAvailablePackageProducts.mockRejectedValue(
+    Object.assign(new Error("timeout of 20000ms exceeded"), {
+      code: "ECONNABORTED",
+    }),
+  );
+  const { result } = renderHook(() => useAvailableProducts());
+
+  act(() => {
+    result.current.fetchProductsByDate({
+      category: "extraServices",
+      mode: "browse",
+    });
+    jest.advanceTimersByTime(250);
+  });
+  await act(async () => Promise.resolve());
+
+  expect(result.current.loadingProducts).toBe(false);
+  expect(result.current.productsError).toContain("انتهت مهلة تحميل الخدمات");
+});
+
 test("room types use the public accommodation search contract", async () => {
   apiSearchPublicAccommodations.mockResolvedValue({
     data: { data: [{ _id: "room-1" }], pagination: { page: 1, total: 1 } },
@@ -157,13 +214,15 @@ test("preserves TripDeparture-backed ziyarat results from the public catalog API
   apiGetAvailablePackageProducts.mockResolvedValue({
     data: {
       data: {
-        ziyarats: [{
-          _id: "departure-1",
-          departureId: "departure-1",
-          tripId: "trip-1",
-          type: "trip",
-          category: "ziyarats",
-        }],
+        ziyarats: [
+          {
+            _id: "departure-1",
+            departureId: "departure-1",
+            tripId: "trip-1",
+            type: "trip",
+            category: "ziyarats",
+          },
+        ],
       },
     },
   });

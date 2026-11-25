@@ -19,6 +19,11 @@ jest.mock("react-router-dom", () => {
   return { ...actual, useNavigate: () => mockNavigate };
 });
 
+jest.mock(
+  "../../Components/shared/booking/CustomerAccountDashboard",
+  () => () => <div data-testid="customer-account-dashboard" />,
+);
+
 jest.mock("react-i18next", () => ({
   initReactI18next: { type: "3rdParty", init: jest.fn() },
   useTranslation: () => ({ i18n: { language: mockLanguage.current } }),
@@ -132,21 +137,30 @@ test("preserves pending-request and booking-detail navigation in English", () =>
       _id: "booking-1",
       bookingNumber: "BOOK-1",
       bookingStatus: "confirmed",
-      paymentStatus: "paid",
+      paymentStatus: "partial",
       program: { nameEn: "Makkah" },
       totalPilgrims: 2,
-      pricing: { total: 100, currency: "SAR" },
+      paidAmount: 600,
+      remainingAmount: 4400,
+      pricing: { total: 5000, currency: "SAR" },
       fulfillment: { workflow: [], status: "pending" },
     },
   ];
   renderPage("en", state);
 
+  expect(screen.getByTestId("customer-account-dashboard")).toBeInTheDocument();
   expect(screen.getByText("Transfers pending review")).toBeInTheDocument();
   expect(screen.getByText("Booking request number")).toBeInTheDocument();
   expect(screen.getByTestId("booking-status")).toHaveTextContent(
     "confirmed:false",
   );
-  expect(screen.getByTestId("payment-status")).toHaveTextContent("paid:false");
+  expect(screen.getByTestId("payment-status")).toHaveTextContent(
+    "partial:false",
+  );
+  expect(screen.getByText("Paid")).toBeInTheDocument();
+  expect(screen.getByText("Remaining")).toBeInTheDocument();
+  expect(screen.getByText(/600/)).toBeInTheDocument();
+  expect(screen.getByText(/4,400/)).toBeInTheDocument();
   expect(screen.getByTestId("fulfillment-timeline")).toHaveTextContent("false");
 
   fireEvent.click(screen.getByRole("button", { name: "View request" }));

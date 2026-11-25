@@ -7,13 +7,26 @@ test("builds flight fulfillment independently from booking and payment statuses"
     fulfillment: {
       status: "in_progress",
       currentStep: "TICKET_ISSUED",
-      workflow: ["BOOKING_CREATED", "PAYMENT_RECEIVED", "PROVIDER_CONFIRMED", "TICKET_ISSUED", "DOCUMENTS_READY", "DELIVERED"],
+      workflow: [
+        "BOOKING_CREATED",
+        "PAYMENT_RECEIVED",
+        "PROVIDER_CONFIRMED",
+        "TICKET_ISSUED",
+        "DOCUMENTS_READY",
+        "DELIVERED",
+      ],
     },
     isArabic: false,
   });
-  expect(steps.find((step) => step.key === "PROVIDER_CONFIRMED").status).toBe("complete");
-  expect(steps.find((step) => step.key === "TICKET_ISSUED").status).toBe("current");
-  expect(steps.find((step) => step.key === "DOCUMENTS_READY").status).toBe("upcoming");
+  expect(steps.find((step) => step.key === "PROVIDER_CONFIRMED").status).toBe(
+    "complete",
+  );
+  expect(steps.find((step) => step.key === "TICKET_ISSUED").status).toBe(
+    "current",
+  );
+  expect(steps.find((step) => step.key === "DOCUMENTS_READY").status).toBe(
+    "upcoming",
+  );
 });
 
 test("marks every step complete only when fulfillment is completed", () => {
@@ -22,7 +35,14 @@ test("marks every step complete only when fulfillment is completed", () => {
     fulfillment: {
       status: "completed",
       currentStep: "DELIVERED",
-      workflow: ["REQUEST_RECEIVED", "DOCUMENTS_REVIEW", "APPLICATION_SUBMITTED", "UNDER_PROCESSING", "VISA_ISSUED", "DELIVERED"],
+      workflow: [
+        "REQUEST_RECEIVED",
+        "DOCUMENTS_REVIEW",
+        "APPLICATION_SUBMITTED",
+        "UNDER_PROCESSING",
+        "VISA_ISSUED",
+        "DELIVERED",
+      ],
     },
     isArabic: true,
   });
@@ -37,7 +57,11 @@ test("marks the current fulfillment step failed and keeps failed terminal", () =
       workflow: ["REQUEST_RECEIVED", "PROVIDER_CONFIRMED", "DELIVERED"],
     },
   });
-  expect(steps.map((step) => step.status)).toEqual(["complete", "failed", "upcoming"]);
+  expect(steps.map((step) => step.status)).toEqual([
+    "complete",
+    "failed",
+    "upcoming",
+  ]);
   expect(isTerminalFulfillmentStatus("failed")).toBe(true);
 });
 

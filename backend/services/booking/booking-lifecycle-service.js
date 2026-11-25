@@ -9,6 +9,11 @@ import { AUDIT_ENTITIES } from "../../constants/audit/audit-entities.js";
 import { createAuditLog } from "../audit/audit-log-service.js";
 import { validateBookingStatusChange } from "./booking-status.js";
 import { releaseCommittedInventoryHoldService } from "./inventory-hold-service.js";
+import {
+  buildBookingConfirmationDocumentGenerationIntent,
+  captureBookingConfirmationBrandingSnapshot,
+} from "./booking-confirmation-document-service.js";
+import { buildBookingConfirmedNotificationIntent } from "../notifications/notification-service.js";
 import { PAYMENT_STATUS } from "../../constants/booking/payment-status.js";
 import {
   LEGACY_PAYMENT_TRANSACTION_STATUSES,
@@ -38,6 +43,15 @@ const MONEY_REMAINS_PAYMENT_STATUSES = new Set([
 
 export const assertBookingFinanciallyCancellable = ({ booking, transactions = [] }) => {
   const decision = booking.cancellationDecision;
+  if (decision?.eligible && decision.isCreditSettlement &&
+    ["SETTLED", "CREDIT_REFUND_PENDING"].includes(decision.settlementStatus)) {
+    const parent = transactions.find((transaction) =>
+      String(transaction.methodCode || "").toUpperCase() === "CREDIT" &&
+      transaction.credit?.approvalStatus === "APPROVED");
+    const parentState = parent?.credit?.cancellationSettlement?.status;
+    if (["SETTLED", "REFUND_PENDING"].includes(parentState)) return true;
+    throw new AppError("CANCELLATION_SETTLEMENT_INVALID", 409, "cancellationDecision");
+  }
   if (decision?.eligible && decision.settlementStatus === "SETTLED") {
     const refunds = transactions.flatMap((transaction) => transaction.financialEvents || [])
       .filter((event) => event.type === "REFUND" && event.currency === decision.currency)
@@ -88,10 +102,11 @@ export const transitionBookingStatusService = async ({
     createBookingLog: (payload) => BookingLog.create(payload),
     createAudit: createAuditLog,
     releaseCommittedInventory: releaseCommittedInventoryHoldService,
+    captureConfirmationBrandingSnapshot: captureBookingConfirmationBrandingSnapshot,
     findPaymentTransactions: ({ bookingId: id }) => PaymentTransaction.find({
       booking: id,
       isDeleted: false,
-    }).select("status currency +financialEvents +financialOperation"),
+    }).select("status currency methodCode credit +financialEvents +financialOperation"),
     ...dependencies,
   };
   const booking = await deps.findBooking({ _id: bookingId, isDeleted: false });
@@ -133,6 +148,9 @@ export const transitionBookingStatusService = async ({
   }
 
   const now = new Date();
+  const confirmationBrandingSnapshot = nextStatus === BOOKING_STATUS.CONFIRMED
+    ? await deps.captureConfirmationBrandingSnapshot()
+    : null;
   const before = {
     bookingStatus: booking.bookingStatus,
     fulfillmentStatus,
@@ -141,6 +159,18 @@ export const transitionBookingStatusService = async ({
     bookingStatus: nextStatus,
     updatedBy: userId,
     ...(nextStatus === BOOKING_STATUS.CONFIRMED ? { confirmedAt: now } : {}),
+    ...(nextStatus === BOOKING_STATUS.CONFIRMED ? {
+      notificationDeliveryIntent: buildBookingConfirmedNotificationIntent({
+        bookingId: booking._id,
+        recipientEmail: booking.customer?.email || "",
+        now,
+      }),
+      confirmationDocumentGenerationIntent: buildBookingConfirmationDocumentGenerationIntent({
+        bookingId: booking._id,
+        now,
+        brandingSnapshot: confirmationBrandingSnapshot,
+      }),
+    } : {}),
     ...(nextStatus === BOOKING_STATUS.CANCELLED ? { cancelledAt: now } : {}),
   };
   if (
@@ -164,7 +194,9 @@ export const transitionBookingStatusService = async ({
   );
   if (!updated) {
     const latest = await deps.findBooking({ _id: booking._id, isDeleted: false });
-    if (latest?.bookingStatus === nextStatus) return latest;
+    if (latest?.bookingStatus === nextStatus) {
+      return latest;
+    }
     throw new AppError("BOOKING_CONCURRENT_CHANGE", 409, "bookingStatus");
   }
 

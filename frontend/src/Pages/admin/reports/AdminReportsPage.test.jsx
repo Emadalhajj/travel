@@ -1,10 +1,24 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AdminReportsPage from "./AdminReportsPage";
-import { apiGetReportsOverview } from "../../../services/api/admin/reports";
+import {
+  apiGetCoreAnalytics,
+  apiGetExtendedAnalytics,
+  apiGetReportsOverview,
+  apiGetSalesAttributionDetails,
+} from "../../../services/api/admin/reports";
 
 let mockLanguage = "en";
 jest.mock("react-i18next", () => ({ useTranslation: () => ({ i18n: { language: mockLanguage } }) }));
-jest.mock("../../../services/api/admin/reports", () => ({ apiGetReportsOverview: jest.fn() }));
+jest.mock("../../../services/api/admin/reports", () => ({
+  apiGetReportsOverview: jest.fn(),
+  apiGetCoreAnalytics: jest.fn(),
+  apiGetExtendedAnalytics: jest.fn(),
+  apiGetSalesAttributionDetails: jest.fn(),
+}));
+jest.mock("react-router-dom", () => ({
+  ...jest.requireActual("react-router-dom"),
+  useSearchParams: () => [new URLSearchParams()],
+}));
 jest.mock("../../../Components/layout/PageHeader", () => ({ titleEn }) => <h1>{titleEn}</h1>);
 jest.mock("../../../Components/layout/PublicSectionCard", () => ({ children, title }) => <section><h2>{title}</h2>{children}</section>);
 jest.mock("../../../Components/common/feedback/LoadingOverlay", () => ({ show }) => show ? <div>loading-state</div> : null);
@@ -23,6 +37,9 @@ jest.mock("../../../Components/admin/reports/ReportKpiCard", () => ({ label, val
 beforeEach(() => {
   mockLanguage = "en";
   apiGetReportsOverview.mockReset();
+  apiGetCoreAnalytics.mockReset();
+  apiGetExtendedAnalytics.mockReset();
+  apiGetSalesAttributionDetails.mockReset();
 });
 
 const operationalBookings = {
@@ -194,4 +211,46 @@ test("does not show a data-quality warning when historical evidence is complete"
   render(<AdminReportsPage />);
   await screen.findByText("Gross booking value");
   expect(screen.queryByText(/historical completeness is incomplete/i)).toBeNull();
+});
+
+test("loads the financial analytics contract only when its tab is opened", async () => {
+  apiGetReportsOverview.mockResolvedValue(mockOverview());
+  apiGetCoreAnalytics.mockResolvedValue({ data: { data: {
+    bookings: { bookingValue: [{ currency: "SAR", amount: 1000 }], paidBalance: [], outstandingBalance: [], timeSeries: [] },
+    debts: { totalRemainingByCurrency: [] },
+    payments: { cashFlow: { totals: [] } },
+  } } });
+  render(<AdminReportsPage />);
+  await screen.findByText("Gross captured");
+  expect(apiGetCoreAnalytics).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("tab", { name: "Financial & credit" }));
+  await waitFor(() => expect(apiGetCoreAnalytics).toHaveBeenCalledWith(
+    expect.objectContaining({ granularity: "DAILY" }),
+    expect.objectContaining({ signal: expect.anything() }),
+  ));
+  expect(await screen.findByTestId("financial-analytics")).not.toBeNull();
+});
+
+test("loads sales attribution lazily and keeps the selected currency in the API request", async () => {
+  apiGetReportsOverview.mockResolvedValue(mockOverview());
+  apiGetExtendedAnalytics.mockResolvedValue({ data: { data: {
+    data: {
+      bookings: { byChannel: [], byAgent: [], unattributed: [] },
+      cashFlow: { byChannel: [], byAgent: [], unattributed: [] },
+    },
+  } } });
+  render(<AdminReportsPage />);
+  await screen.findByText("Gross captured");
+  expect(apiGetExtendedAnalytics).not.toHaveBeenCalled();
+
+  fireEvent.change(screen.getByLabelText("currency"), { target: { value: "SAR" } });
+  fireEvent.click(screen.getByText("apply"));
+  await waitFor(() => expect(apiGetReportsOverview).toHaveBeenLastCalledWith(expect.objectContaining({ currency: "SAR" })));
+  fireEvent.click(screen.getByRole("tab", { name: "Sales & agents analysis" }));
+  await waitFor(() => expect(apiGetExtendedAnalytics).toHaveBeenCalledWith(
+    "SALES_ATTRIBUTION",
+    expect.objectContaining({ currency: "SAR", granularity: "DAILY" }),
+    expect.objectContaining({ signal: expect.anything() }),
+  ));
+  expect(await screen.findByTestId("sales-attribution-analytics")).not.toBeNull();
 });

@@ -60,13 +60,19 @@ export default function useFormInitializer({
 
       if (!path) return;
 
-      const configuredValue =
-        get(
-          currentInitialData,
-          path,
-        ) ??
-        field.defaultValue ??
-        "";
+      const initialValue = get(
+        currentInitialData,
+        path,
+      );
+      // A computed initial value may intentionally be absent for a new
+      // record.  In that case it must not suppress the field default (notably
+      // unchecked boolean options such as pricingPolicy.discount.enabled).
+      const computedInitialValue =
+        typeof field.initialValue === "function"
+          ? field.initialValue(currentInitialData)
+          : undefined;
+      const configuredDefault = computedInitialValue ?? field.defaultValue;
+      const configuredValue = initialValue ?? configuredDefault ?? "";
 
       const value = field.type === "array"
         ? (Array.isArray(configuredValue) ? configuredValue : [])
@@ -77,6 +83,25 @@ export default function useFormInitializer({
         path,
         value,
       );
+    });
+
+    // Some fields derive persisted sibling values from an initial selection.
+    // This runs after defaults are installed, so create and edit forms behave
+    // the same without placing initialization logic in individual pages.
+    fields.forEach((field) => {
+      if (typeof field.onInitialValue !== "function") return;
+
+      const path = getFieldPath(field);
+      if (!path) return;
+
+      const transformed = field.onInitialValue({
+        value: get(initial, path),
+        initialData: currentInitialData,
+        next: initial,
+      });
+      if (transformed && typeof transformed === "object") {
+        initial = transformed;
+      }
     });
 
     setFormState(initial);

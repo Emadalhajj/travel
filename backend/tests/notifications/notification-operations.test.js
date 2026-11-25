@@ -28,10 +28,11 @@ const createRetryStore = (row) => ({
   updateMany: async (filter, update) => ({ modifiedCount: 2, filter, update }),
   findOneAndUpdate: async (filter, update) => {
     const staleBefore = filter.$or?.find((item) => item.retryClaimedAt?.$lte)?.retryClaimedAt?.$lte;
+    const sendingAcknowledged = filter.$or?.some((item) => item.status === NOTIFICATION_STATUS.SENDING);
     const retryable = row.status === NOTIFICATION_STATUS.FAILED || (
       row.status === NOTIFICATION_STATUS.PENDING &&
       (!row.retryClaimedAt || (staleBefore && row.retryClaimedAt <= staleBefore))
-    );
+    ) || (row.status === NOTIFICATION_STATUS.SENDING && sendingAcknowledged);
     if (row.claimed || !retryable || row.isDeleted) return null;
     if (row.channel === NOTIFICATION_CHANNELS.DATABASE) return null;
     row.claimed = true;
@@ -164,6 +165,29 @@ test("sent and database notifications cannot be retried", async () => {
       ({ code }) => code === "NOTIFICATION_NOT_RETRYABLE",
     );
   }
+});
+
+test("an uncertain sending notification requires explicit administrator acknowledgement", async () => {
+  const row = document({ status: NOTIFICATION_STATUS.SENDING });
+  const auditRows = [];
+  const service = createNotificationServiceLayer({
+    NotificationModel: createRetryStore(row),
+    UserModel: { findById: () => readQuery({ email: "user@example.com" }) },
+    BookingModel: { findById: () => readQuery(null) },
+    emailAdapter: async () => {},
+    auditAdapter: async (entry) => auditRows.push(entry),
+  });
+  await assert.rejects(
+    () => service.retryNotification({ notificationId: row._id, requestedBy: "admin-1" }),
+    ({ code }) => code === "NOTIFICATION_NOT_RETRYABLE",
+  );
+  const result = await service.retryNotification({
+    notificationId: row._id,
+    requestedBy: "admin-1",
+    acknowledgePriorDelivery: true,
+  });
+  assert.equal(result.status, NOTIFICATION_STATUS.SENT);
+  assert.equal(auditRows[0].metadata.acknowledgedPriorDelivery, true);
 });
 
 test("fresh pending retry claim cannot be reclaimed", async () => {

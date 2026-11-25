@@ -1,6 +1,10 @@
 import express from "express";
 
-import { getPublicPaymentConfigurations } from "../../controllers/payment/public-payment-configuration-controller.js";
+import {
+  getEligiblePublicPaymentConfigurations,
+  getPublicPaymentConfigurations,
+} from "../../controllers/payment/public-payment-configuration-controller.js";
+import { protect } from "../../middleware/authMiddleware.js";
 
 const router = express.Router();
 
@@ -14,5 +18,6 @@ GET /api/public/payments/configurations
 */
 
 router.get("/configurations", getPublicPaymentConfigurations);
+router.get("/configurations/eligible", protect, getEligiblePublicPaymentConfigurations);
 
 export default router;

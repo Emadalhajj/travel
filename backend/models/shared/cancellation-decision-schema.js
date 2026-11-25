@@ -46,13 +46,22 @@ export const cancellationDecisionSchema = new mongoose.Schema({
   reviewNote: { type: String, trim: true, maxlength: 1000, default: "" },
   calculatedRefundAmount: { type: Number, min: 0, default: 0 },
   approvedRefundAmount: { type: Number, min: 0, default: 0 },
+  // CREDIT keeps the policy-derived retained amount as a debt even where no
+  // money was collected. An authorised override is stored separately from
+  // the historic policy calculation for auditability.
+  approvedRetainedAmount: { type: Number, min: 0, default: null },
+  isCreditSettlement: { type: Boolean, default: false },
+  creditTotalAmount: { type: Number, min: 0, default: 0 },
+  creditRemainingDebt: { type: Number, min: 0, default: 0 },
+  creditRefundDue: { type: Number, min: 0, default: 0 },
+  creditRefundConfirmed: { type: Number, min: 0, default: 0 },
   overrideApplied: { type: Boolean, default: false },
   overrideReason: { type: String, trim: true, maxlength: 1000, default: "" },
   requiredRefundAmount: { type: Number, min: 0, default: 0 },
   confirmedRefundAmount: { type: Number, min: 0, default: 0 },
   settlementStatus: {
     type: String,
-    enum: ["NOT_STARTED", "BLOCKED", "REFUND_PENDING", "REFUND_FAILED", "SETTLED", "RESOLUTION_PRESERVED"],
+    enum: ["NOT_STARTED", "BLOCKED", "REFUND_PENDING", "REFUND_FAILED", "SETTLED", "CREDIT_REFUND_PENDING", "RESOLUTION_PRESERVED"],
     default: "NOT_STARTED",
   },
   refundOperationReference: { type: String, trim: true, maxlength: 300, default: "" },

@@ -5,19 +5,44 @@ const numberFromEnvironment = (key, fallback) => {
   return Number.isInteger(candidate) && candidate > 0 ? candidate : fallback;
 };
 
-const createLimiter = ({ windowMs, limit, message, environmentKey }) => rateLimit({
+const createLimiter = ({
   windowMs,
-  limit: environmentKey ? numberFromEnvironment(environmentKey, limit) : limit,
-  standardHeaders: "draft-8",
-  legacyHeaders: false,
-  message: { success: false, message },
-});
+  limit,
+  message,
+  environmentKey,
+  skipSuccessfulRequests = false,
+}) =>
+  rateLimit({
+    windowMs,
+    limit: environmentKey
+      ? numberFromEnvironment(environmentKey, limit)
+      : limit,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    skipSuccessfulRequests,
+    message: { success: false, message },
+  });
 
 export const authRateLimiter = createLimiter({
   windowMs: 15 * 60 * 1000,
   limit: 20,
   environmentKey: "AUTH_RATE_LIMIT_MAX",
   message: "محاولات مصادقة كثيرة، يرجى المحاولة لاحقًا",
+});
+
+export const loginRateLimiter = createLimiter({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  environmentKey: "AUTH_LOGIN_RATE_LIMIT_MAX",
+  skipSuccessfulRequests: true,
+  message: "محاولات تسجيل دخول غير ناجحة كثيرة، يرجى المحاولة لاحقًا",
+});
+
+export const authSessionRateLimiter = createLimiter({
+  windowMs: 15 * 60 * 1000,
+  limit: 120,
+  environmentKey: "AUTH_SESSION_RATE_LIMIT_MAX",
+  message: "طلبات الجلسة كثيرة، يرجى المحاولة لاحقًا",
 });
 
 export const passwordResetRateLimiter = createLimiter({

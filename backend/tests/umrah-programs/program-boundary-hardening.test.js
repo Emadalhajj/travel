@@ -94,6 +94,17 @@ test("public detail uses the sellable predicate and an explicit nested-safe proj
   }
   assert.equal(Object.hasOwn(PUBLIC_PROGRAM_DETAIL_PROJECTION, "items.productSnapshot"), false);
   for (const field of [
+    "items.productSnapshot.pricing.finalPrice",
+    "items.productSnapshot.pricing.currency",
+    "items.productSnapshot.nameAr",
+  ]) {
+    assert.equal(PUBLIC_PROGRAM_DETAIL_PROJECTION[field], 1);
+  }
+  assert.equal(
+    Object.hasOwn(PUBLIC_PROGRAM_DETAIL_PROJECTION, "items.productSnapshot.credentials"),
+    false,
+  );
+  for (const field of [
     "items.nameAr", "items.nameEn", "items.descriptionAr", "items.descriptionEn",
     "items.category", "items.priceAtTime", "items.currency",
   ]) {

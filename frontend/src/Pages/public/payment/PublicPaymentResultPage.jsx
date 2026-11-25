@@ -81,6 +81,23 @@ const getErrorMessage = (error, fallback) => {
   return error?.message || fallback;
 };
 
+const paymentMethodLabel = (code, isArabic) => {
+  const labels = {
+    BANK_TRANSFER: isArabic ? "التحويل البنكي" : "Bank transfer",
+    CASH: isArabic ? "النقد" : "Cash",
+    CREDIT: isArabic ? "الدفع الآجل" : "Pay later",
+    CARD: isArabic ? "البطاقة" : "Card",
+    MADA: "Mada",
+    VISA: "Visa",
+    MASTERCARD: "Mastercard",
+    APPLE_PAY: "Apple Pay",
+    STC_PAY: "STC Pay",
+    SADAD: "SADAD",
+  };
+  const normalized = String(code || "").toUpperCase();
+  return labels[normalized] || normalized || (isArabic ? "غير محددة" : "Unknown");
+};
+
 export default function PublicPaymentResultPage() {
   const { draftId } = useParams();
 
@@ -102,6 +119,8 @@ export default function PublicPaymentResultPage() {
   */
 
   const transactionId = searchParams.get("transactionId");
+  const isExistingPayment = searchParams.get("existingPayment") === "true";
+  const requestedMethodCode = searchParams.get("requestedMethod") || "";
 
   const [resultState, setResultState] = useState({
     transactionId: null,
@@ -120,10 +139,52 @@ export default function PublicPaymentResultPage() {
   const statusError = isCurrentTransaction ? resultState.statusError : null;
 
   const normalizedStatus = String(paymentStatus?.status || "").toUpperCase();
+  const existingPaymentMethodCode = String(
+    paymentStatus?.paymentMethodCode || "",
+  ).toUpperCase();
+  const requestedMethodLabel = paymentMethodLabel(
+    requestedMethodCode,
+    isArabic,
+  );
+  const existingMethodLabel = paymentMethodLabel(
+    existingPaymentMethodCode,
+    isArabic,
+  );
+  const existingPaymentNotice = isExistingPayment && paymentStatus ? (
+    <div className="alert alert-secondary" role="status">
+      <div className="fw-bold">
+        {requestedMethodCode.toUpperCase() === existingPaymentMethodCode
+          ? (isArabic
+              ? `توجد معاملة سابقة لطريقة ${existingMethodLabel}؛ نعرض حالتها الحالية دون إنشاء معاملة مكررة.`
+              : `An existing ${existingMethodLabel} transaction was found. Its current status is shown without creating a duplicate.`)
+          : (isArabic
+              ? `لم يبدأ طلب ${requestedMethodLabel}. توجد معاملة سابقة بطريقة ${existingMethodLabel}، ونعرض حالتها بدل إنشاء دفعة ثانية.`
+              : `Your ${requestedMethodLabel} request was not started. An existing ${existingMethodLabel} transaction is shown instead of creating another payment.`)}
+      </div>
+      <div className="mt-2">
+        {isArabic ? "حالة المعاملة السابقة:" : "Existing transaction status:"} {normalizedStatus || "—"}
+        {paymentStatus?.providerCode ? ` · ${paymentStatus.providerCode}` : ""}
+      </div>
+    </div>
+  ) : null;
+  const paymentMethodCode = String(
+    paymentStatus?.paymentMethodCode || "",
+  ).toUpperCase();
 
   const isBankTransferSubmitted =
-    paymentStatus?.paymentMethodCode === "BANK_TRANSFER" &&
+    paymentMethodCode === "BANK_TRANSFER" &&
     ["PENDING_VERIFICATION", "PENDING_REVIEW"].includes(normalizedStatus);
+  const isBankTransferProofPending =
+    paymentMethodCode === "BANK_TRANSFER" && normalizedStatus === "PENDING_PROOF";
+  const isCreditApprovalPending =
+    paymentMethodCode === "CREDIT" && normalizedStatus === "PENDING_APPROVAL";
+  const isCreditApprovedPendingCollection =
+    paymentMethodCode === "CREDIT" &&
+    normalizedStatus === "APPROVED_PENDING_COLLECTION";
+  const isCreditProcessing =
+    paymentMethodCode === "CREDIT" && normalizedStatus === "PROCESSING";
+  const isManualApprovalPending =
+    paymentMethodCode !== "CREDIT" && normalizedStatus === "PENDING_APPROVAL";
   const bankTransferSubmittedSteps = bookingSteps.map((step) =>
     step.key === "success"
       ? {
@@ -232,7 +293,14 @@ export default function PublicPaymentResultPage() {
           const waitingForBooking =
             BOOKING_WAIT_STATUSES.has(status) && !transaction?.bookingId;
 
-          if (POLLING_STATUSES.has(status) || waitingForBooking) {
+          const unresolvedCreditProcessing =
+            String(transaction?.paymentMethodCode || "").toUpperCase() ===
+              "CREDIT" && status === "PROCESSING";
+
+          if (
+            (POLLING_STATUSES.has(status) && !unresolvedCreditProcessing) ||
+            waitingForBooking
+          ) {
             run.attempts += 1;
 
             if (run.attempts >= MAX_POLLING_ATTEMPTS) {
@@ -339,6 +407,7 @@ export default function PublicPaymentResultPage() {
   if (statusError) {
     return (
       <div className="container py-5">
+        {existingPaymentNotice}
         <Alert variant="danger">
           {getErrorMessage(
             statusError,
@@ -381,6 +450,7 @@ export default function PublicPaymentResultPage() {
   if (isBankTransferSubmitted) {
     return (
       <div className="container py-5" dir={isArabic ? "rtl" : "ltr"}>
+        {existingPaymentNotice}
         <BookingProgressTimeline
           currentStep="success"
           isArabic={isArabic}
@@ -416,6 +486,157 @@ export default function PublicPaymentResultPage() {
     );
   }
 
+  if (isCreditApprovalPending) {
+    return (
+      <div className="container py-5" dir={isArabic ? "rtl" : "ltr"}>
+        {existingPaymentNotice}
+        <BookingProgressTimeline currentStep="payment" isArabic={isArabic} />
+        <Alert variant="info">
+          <div className="fw-bold">
+            {isArabic
+              ? "تم استلام طلب الدفع الآجل"
+              : "Your pay-later request was received"}
+          </div>
+          <div className="mt-2">
+            {isArabic
+              ? "الطلب بانتظار اعتماد الإدارة. لم يتم تحصيل مبلغ ولم يتم تأكيد الحجز بعد."
+              : "The request is awaiting administrative approval. No amount has been collected and the booking is not confirmed yet."}
+          </div>
+        </Alert>
+        <div className="text-muted mb-3">
+          {isArabic ? "الحالة الحالية:" : "Current status:"}{" "}
+          <strong>PENDING_APPROVAL</strong>
+        </div>
+        <Button
+          variant="outline-primary"
+          onClick={() => navigate("/my-draft-bookings")}
+        >
+          {isArabic ? "العودة إلى مسوداتي" : "Back to my drafts"}
+        </Button>
+      </div>
+    );
+  }
+
+  if (isBankTransferProofPending) {
+    return (
+      <div className="container py-5" dir={isArabic ? "rtl" : "ltr"}>
+        {existingPaymentNotice}
+        <Alert variant="warning">
+          <div className="fw-bold">
+            {isArabic ? "التحويل البنكي بانتظار إثبات الدفع" : "Bank transfer proof is still required"}
+          </div>
+          <div className="mt-2">
+            {isArabic
+              ? "لم يتم إرسال الإيصال بعد. ارجع إلى الدفع واختر التحويل البنكي لمتابعة الطلب الحالي دون إنشاء معاملة جديدة."
+              : "The receipt has not been submitted. Return to payment and select bank transfer to continue this existing request without creating another transaction."}
+          </div>
+        </Alert>
+        <div className="d-flex flex-wrap gap-2">
+          <Button onClick={() => navigate(`/booking/payment/${draftId}`)}>
+            {isArabic ? "متابعة التحويل البنكي" : "Continue bank transfer"}
+          </Button>
+          <Button
+            variant="outline-secondary"
+            onClick={() => navigate("/my-draft-bookings")}
+          >
+            {isArabic ? "العودة إلى مسوداتي" : "Back to my drafts"}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (isManualApprovalPending) {
+    return (
+      <div className="container py-5" dir={isArabic ? "rtl" : "ltr"}>
+        {existingPaymentNotice}
+        <Alert variant="info">
+          <div className="fw-bold">
+            {isArabic ? "طلب الدفع بانتظار الاعتماد" : "Payment request is awaiting approval"}
+          </div>
+          <div className="mt-2">
+            {isArabic
+              ? "لم يتم تسجيل تحصيل مالي. يمكنك تحديث الحالة أو العودة إلى مسوداتك."
+              : "No payment collection has been recorded. Check the status again or return to your drafts."}
+          </div>
+        </Alert>
+        <div className="d-flex flex-wrap gap-2">
+          <Button
+            variant="outline-primary"
+            disabled={statusLoading}
+            onClick={() => restartPollingRef.current?.({ resetAttempts: true })}
+          >
+            {isArabic ? "تحديث الحالة" : "Refresh status"}
+          </Button>
+          <Button
+            variant="outline-secondary"
+            onClick={() => navigate("/my-draft-bookings")}
+          >
+            {isArabic ? "العودة إلى مسوداتي" : "Back to my drafts"}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (isCreditApprovedPendingCollection) {
+    return (
+      <div className="container py-5" dir={isArabic ? "rtl" : "ltr"}>
+        {existingPaymentNotice}
+        <Alert variant="success">
+          <div className="fw-bold">
+            {isArabic ? "تم اعتماد الدفع الآجل" : "Pay-later request approved"}
+          </div>
+          <div className="mt-2">
+            {isArabic
+              ? "تم تأكيد الحجز على الحساب. لم يتم تحصيل مبلغ بعد، وما زال الرصيد مستحقًا."
+              : "The booking is confirmed on credit. No money has been collected yet and the balance remains due."}
+          </div>
+        </Alert>
+        {paymentStatus?.bookingId ? (
+          <Button
+            onClick={() =>
+              navigate(`/booking/${paymentStatus.bookingId}`, { replace: true })
+            }
+          >
+            {isArabic ? "عرض الحجز" : "View booking"}
+          </Button>
+        ) : (
+          <Button
+            variant="outline-secondary"
+            onClick={() => navigate("/my-draft-bookings")}
+          >
+            {isArabic ? "العودة إلى مسوداتي" : "Back to my drafts"}
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  if (isCreditProcessing) {
+    return (
+      <div className="container py-5" dir={isArabic ? "rtl" : "ltr"}>
+        {existingPaymentNotice}
+        <Alert variant="warning">
+          <div className="fw-bold">
+            {isArabic ? "حالة طلب الدفع الآجل غير محسومة" : "Pay-later request status is unresolved"}
+          </div>
+          <div className="mt-2">
+            {isArabic
+              ? "لم يُسجل نجاح دفع أو اعتماد ائتماني. لا تبدأ طلبًا آخر؛ أعد الاستعلام عن المعاملة الحالية."
+              : "No payment success or credit approval is recorded. Do not start another request; check this transaction again."}
+          </div>
+        </Alert>
+        <Button
+          disabled={statusLoading}
+          onClick={() => restartPollingRef.current?.({ resetAttempts: true })}
+        >
+          {isArabic ? "إعادة الاستعلام عن الحالة" : "Check status again"}
+        </Button>
+      </div>
+    );
+  }
+
   /*
   =======================================================
   Authorized
@@ -429,6 +650,7 @@ export default function PublicPaymentResultPage() {
   if (normalizedStatus === "AUTHORIZED") {
     return (
       <div className="container py-5" dir={isArabic ? "rtl" : "ltr"}>
+        {existingPaymentNotice}
         <Alert variant="success">
           <div className="fw-bold">
             {isArabic
@@ -494,6 +716,7 @@ export default function PublicPaymentResultPage() {
     if (!paymentStatus?.bookingId) {
       return (
         <div className="container py-5">
+          {existingPaymentNotice}
           <Alert variant="info">
             {isArabic
               ? "تم تأكيد الدفع، ويجري الآن إنشاء الحجز."
@@ -511,6 +734,7 @@ export default function PublicPaymentResultPage() {
 
     return (
       <div className="container py-5">
+        {existingPaymentNotice}
         <Alert variant="success">
           {isArabic ? "تم الدفع بنجاح" : "Payment completed successfully"}
         </Alert>
@@ -537,6 +761,7 @@ export default function PublicPaymentResultPage() {
   if (FAILED_STATUSES.has(normalizedStatus)) {
     return (
       <div className="container py-5">
+        {existingPaymentNotice}
         <Alert variant="danger">
           <div>
             {isArabic ? "لم تكتمل عملية الدفع" : "Payment was not completed"}
@@ -568,6 +793,7 @@ export default function PublicPaymentResultPage() {
 
   return (
     <div className="container py-5">
+      {existingPaymentNotice}
       <Alert variant={pollingTimedOut ? "info" : "warning"}>
         <div className="d-flex align-items-center gap-2">
           {statusLoading && <Spinner animation="border" size="sm" />}
@@ -591,7 +817,7 @@ export default function PublicPaymentResultPage() {
         </div>
       )}
 
-      {pollingTimedOut && (
+      {(pollingTimedOut || isCreditProcessing) && (
         <Button
           className="mt-3"
           onClick={() => restartPollingRef.current?.({ resetAttempts: true })}

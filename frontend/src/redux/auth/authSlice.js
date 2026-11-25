@@ -7,11 +7,13 @@ import { updateUserProfile } from "../../services/api/admin/auth";
 import { changePasswordUser } from "../../services/api/admin/auth";
 import { exchangeGoogleAuth } from "../../services/api/admin/auth";
 import { getCurrentUser } from "../../services/api/admin/auth";
+import { logoutAuthSession, refreshAccessToken } from "../../services/api/api";
 import {
-  logoutAuthSession,
-  refreshAccessToken,
-} from "../../services/api/api";
-import { clearAuthMemory, setAuthMemory } from "../../services/api/authMemory";
+  clearAuthMemory,
+  getAuthSessionEpoch,
+  setAuthMemory,
+} from "../../services/api/authMemory";
+import i18n from "../../i18n";
 
 const clearStoredSession = () => {
   clearAuthMemory();
@@ -19,11 +21,15 @@ const clearStoredSession = () => {
   localStorage.removeItem("token");
 };
 
-const persistSession = (state, { user, token, csrfToken }) => {
+const persistSession = (
+  state,
+  { user, token, csrfToken },
+  { newSession = false } = {},
+) => {
   state.currentUser = user;
   state.token = token;
   state.bootstrapStatus = "resolved";
-  setAuthMemory({ token, csrfToken });
+  setAuthMemory({ token, csrfToken, newSession });
 };
 
 // 🟢 تسجيل المستخدم الجديد
@@ -48,9 +54,14 @@ export const loginUser = createAsyncThunk(
       const response = await login(loginData);
       return response.data;
     } catch (err) {
-      return handleApiError(err, thunkAPI.rejectWithValue, "en", {
-        fallbackMessage: "Registration failed",
-      });
+      return handleApiError(
+        err,
+        thunkAPI.rejectWithValue,
+        i18n.language === "ar" ? "ar" : "en",
+        {
+          fallbackMessage: "Login failed",
+        },
+      );
     }
   },
 );
@@ -73,20 +84,49 @@ export const fetchCurrentUser = createAsyncThunk(
   "auth/fetchCurrentUser",
   async (_, { rejectWithValue }) => {
     try {
-      const session = await refreshAccessToken();
+      const requestSessionEpoch = getAuthSessionEpoch();
+      // Always obtain a current CSRF cookie while bootstrapping. Besides
+      // protecting the refresh request, this lets the server safely remove a
+      // legacy /api/auth cookie that may coexist with the current /api cookie.
+      const session = await refreshAccessToken({ forceCsrf: true });
       const response = await getCurrentUser();
-      return { user: response.data.data, token: session.token, csrfToken: session.csrfToken };
+      if (requestSessionEpoch !== getAuthSessionEpoch()) return { stale: true };
+      return {
+        user: response.data.data,
+        token: session.token,
+        csrfToken: session.csrfToken,
+      };
     } catch (error) {
-      return rejectWithValue(error.response?.data || { message: error.message });
+      const status = error?.response?.status;
+      const isNetworkFailure = !error?.response;
+      return rejectWithValue({
+        ...(error?.response?.data || {}),
+        message:
+          error?.response?.data?.message ||
+          error?.message ||
+          "Unable to restore session",
+        status,
+        authInvalid: status === 401,
+        networkError: isNetworkFailure,
+      });
     }
   },
-  { condition: (_, { getState }) => getState().auth.bootstrapStatus !== "loading" },
+  {
+    condition: (_, { getState }) =>
+      getState().auth.bootstrapStatus !== "loading",
+  },
 );
 
 export const logoutCurrentSession = createAsyncThunk(
   "auth/logoutCurrentSession",
   async (_, { dispatch }) => {
-    try { await logoutAuthSession(); } finally { dispatch(logoutUser()); }
+    const logoutRequest = logoutAuthSession();
+    dispatch(logoutUser());
+    try {
+      await logoutRequest;
+    } catch {
+      // Local credentials are cleared immediately; server cookie revocation is best-effort.
+    }
   },
 );
 //updateMyProfile
@@ -149,7 +189,7 @@ const authSlice = createSlice({
       })
       .addCase(registerUser.fulfilled, (state, action) => {
         state.loading = false;
-        persistSession(state, action.payload);
+        persistSession(state, action.payload, { newSession: true });
         state.TypeAction = "register";
         // toast.success("registration successful");
       })
@@ -166,7 +206,7 @@ const authSlice = createSlice({
       .addCase(loginUser.fulfilled, (state, action) => {
         state.loading = false;
 
-        persistSession(state, action.payload);
+        persistSession(state, action.payload, { newSession: true });
         state.TypeAction = "login";
       })
       .addCase(loginUser.rejected, (state, action) => {
@@ -181,7 +221,7 @@ const authSlice = createSlice({
       })
       .addCase(completeGoogleLogin.fulfilled, (state, action) => {
         state.loading = false;
-        persistSession(state, action.payload);
+        persistSession(state, action.payload, { newSession: true });
         state.TypeAction = "login";
       })
       .addCase(completeGoogleLogin.rejected, (state, action) => {
@@ -229,10 +269,25 @@ const authSlice = createSlice({
         state.bootstrapStatus = "loading";
       })
       .addCase(fetchCurrentUser.fulfilled, (state, action) => {
+        if (action.payload?.guest) {
+          state.currentUser = null;
+          state.token = null;
+          state.bootstrapStatus = "resolved";
+          clearStoredSession();
+          return;
+        }
+        if (action.payload?.stale) return;
         persistSession(state, action.payload);
       })
       .addCase(fetchCurrentUser.rejected, (state, action) => {
         if (action.meta.condition) return;
+        if (!action.payload?.authInvalid) {
+          // Do not turn a temporary session-service failure into a guest
+          // redirect. App retries the bootstrap while ProtectedRoute keeps
+          // the protected location pending.
+          state.bootstrapStatus = "retryable";
+          return;
+        }
         state.currentUser = null;
         state.token = null;
         state.bootstrapStatus = "resolved";

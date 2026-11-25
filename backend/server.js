@@ -51,6 +51,7 @@ import paymentProviderRoutes from "./routes/payment/payment-provider-routes.js";
 import paymentConfigurationRoutes from "./routes/payment/payment-configuration-routes.js";
 import publicPaymentConfigurationRoutes from "./routes/payment/public-payment-configuration-routes.js";
 import publicPaymentRoutes from "./routes/payment/public-payment-routes.js";
+import advanceBalanceRoutes from "./routes/payment/advance-balance-routes.js";
 import AdminLookupRoute from "./routes/lookups/admin-lookup-route.js";
 import PrivateFileRoute from "./routes/private-file-routes.js";
 import {
@@ -58,9 +59,11 @@ import {
   getTrustProxy,
   validateStartupEnvironment,
 } from "./config/environment.js";
+import { assertServiceDocumentStorageStartupReady } from "./services/operations/service-document-storage-service.js";
 import { paymentCallbackRateLimiter } from "./middleware/security/rate-limiters.js";
 import { rejectDangerousMongoKeys } from "./middleware/security/reject-dangerous-mongo-keys.js";
 import { handleStripeWebhook } from "./controllers/payment/stripe-webhook-controller.js";
+import { handleHyperPayWebhook } from "./controllers/payment/hyperpay-webhook-controller.js";
 import { handleDuffelWebhook } from "./controllers/trips/duffel-webhook-controller.js";
 import { requestContext } from "./middleware/request-context.js";
 import {
@@ -125,6 +128,16 @@ app.post(
   paymentCallbackRateLimiter,
   express.raw({ type: "application/json" }),
   handleStripeWebhook,
+);
+/*
+HyperPay يرسل body مشفرًا (plain hex أو JSON wrapper).
+يجب إبقاؤه خامًا قبل express.json() لكي يتحقق AES-GCM من سلامته.
+*/
+app.post(
+  "/api/payment/webhooks/hyperpay",
+  paymentCallbackRateLimiter,
+  express.raw({ type: ["text/plain", "application/json"], limit: "256kb" }),
+  handleHyperPayWebhook,
 );
 app.post(
   "/api/webhooks/flight-providers/duffel",
@@ -215,6 +228,7 @@ app.use("/api", BookingRoute);
 app.use("/api", InventoryRoute);
 
 app.use("/api", PaymentTransactionRoute);
+app.use("/api", advanceBalanceRoutes);
 
 app.use("/api", BookingLogRoute);
 
@@ -314,6 +328,7 @@ export const startServer = async ({
     }),
 } = {}) => {
   validateStartupEnvironment();
+  await assertServiceDocumentStorageStartupReady();
   isShuttingDown = false;
   await connect();
   httpServer = listen();

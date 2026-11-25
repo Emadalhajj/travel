@@ -79,6 +79,7 @@ export const createDraft = async (req, res, next) => {
     const draft = await createDraftBooking({
       data: req.body,
       userId: req.user?._id,
+      actor: req.user,
       req,
     });
 

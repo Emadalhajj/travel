@@ -1,21 +1,30 @@
-import { NavLink } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 
-const tabClass = ({ isActive }) =>
-  `rounded-full px-5 py-2 text-sm font-bold transition ${
-    isActive
-      ? "bg-emerald-600 text-white"
-      : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
-  }`;
+import UniversalTabs from "../../common/UniversalTabs";
 
 export default function MyBookingsTabs({ isArabic = true }) {
+  const { pathname } = useLocation();
+
   return (
-    <nav className="mb-6 flex flex-wrap gap-2">
-      <NavLink to="/my-bookings" className={tabClass}>
-        {isArabic ? "الحجوزات" : "Bookings"}
-      </NavLink>
-      <NavLink to="/my-draft-bookings" className={tabClass}>
-        {isArabic ? "المسودات" : "Drafts"}
-      </NavLink>
-    </nav>
+    <div className="mb-6">
+      <UniversalTabs
+        ariaLabel={isArabic ? "قوائم الحجوزات" : "Booking views"}
+        dir={isArabic ? "rtl" : "ltr"}
+        variant="pills"
+        value={pathname === "/my-draft-bookings" ? "drafts" : "bookings"}
+        items={[
+          {
+            value: "bookings",
+            label: isArabic ? "الحجوزات" : "Bookings",
+            to: "/my-bookings",
+          },
+          {
+            value: "drafts",
+            label: isArabic ? "المسودات" : "Drafts",
+            to: "/my-draft-bookings",
+          },
+        ]}
+      />
+    </div>
   );
 }

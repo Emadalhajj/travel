@@ -13,6 +13,7 @@ import {
 import { createAuditLog } from "../services/audit/audit-log-service.js";
 import { AUDIT_ACTIONS } from "../constants/audit/audit-actions.js";
 import { AUDIT_ENTITIES } from "../constants/audit/audit-entities.js";
+import { resolveVisaCountry } from "../services/validators/newVisa-Validation.js";
 
 // 🟢 جلب جميع  التأشيرات
 export const getAllVisas = asyncHandler(async (req, res) => {
@@ -33,10 +34,11 @@ export const createVisa = asyncHandler(async (req, res) => {
     name,
     description,
     price,
+    estimatedExternalFees,
     duration,
     validity,
     visaType,
-    country,
+    countryCode,
     isActive,
     isAlwaysAvailable,
     pricingPolicy,
@@ -48,13 +50,17 @@ export const createVisa = asyncHandler(async (req, res) => {
     !description?.ar ||
     !description?.en ||
     !visaType ||
-    !country?.ar ||
-    !country?.en
+    !countryCode
   ) {
     return res
       .status(400)
       .json({ message: "جميع الحقول المطلوبة يجب تعبئتها" });
   }
+  const country = resolveVisaCountry(countryCode);
+  if (!country) {
+    return res.status(400).json({ message: "رمز الدولة غير صالح" });
+  }
+
   // جمع مسارات الصور الجديدة
   const imagePaths =
     req.files?.images?.map((file) => `/uploads/visa/${file.filename}`) || [];
@@ -68,13 +74,12 @@ export const createVisa = asyncHandler(async (req, res) => {
     name,
     description,
     price: parseFloat(price),
+    ...(estimatedExternalFees === undefined ? {} : { estimatedExternalFees: parseFloat(estimatedExternalFees) }),
     duration,
     validity,
     createdBy: req.user._id,
-    country: {
-      ar: country?.ar || req.body.country?.ar || "المملكة العربية السعودية",
-      en: country?.en || req.body.country?.en || "Saudi Arabia",
-    },
+    countryCode: country.code,
+    country: { ar: country.ar, en: country.en },
     visaType,
     images: imagePaths, // ← مصفوفة من المسارات
     isActive: isActive ?? true, // استخدم القيمة المرسلة أو القيمة الافتراضية true
@@ -118,6 +123,12 @@ export const updateVisa = asyncHandler(async (req, res) => {
     requireActive: targetIsActive !== false,
   });
   const beforeUpdate = existingVisa.toObject();
+  const country = data.countryCode
+    ? resolveVisaCountry(data.countryCode)
+    : null;
+  if (data.countryCode && !country) {
+    return res.status(400).json({ message: "رمز الدولة غير صالح" });
+  }
 
   // 1. الصور الجديدة
   const newImagePaths =
@@ -153,6 +164,12 @@ export const updateVisa = asyncHandler(async (req, res) => {
   const updateData = {
     ...data,
     price: data.price === undefined ? undefined : parseFloat(data.price),
+    ...(country
+      ? {
+        countryCode: country.code,
+        country: { ar: country.ar, en: country.en },
+      }
+      : {}),
     updatedBy: req.user._id,
   };
 

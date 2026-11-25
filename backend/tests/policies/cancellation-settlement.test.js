@@ -112,6 +112,27 @@ test("eligible zero-refund decision skips provider and permits cancellation", as
   assert.equal(setup.state.calls.cancel, 1);
 });
 
+test("approved CREDIT cancellation permits a zero-capture debt settlement and finalizes cancellation", async () => {
+  const setup = harness({ authoritative: decision({
+    grossPaid: 0, refundableBeforeDeductions: 75, penalties: 25,
+    refundNow: 0, refundableAmount: 0, retainedAmount: 25,
+    approvedRetainedAmount: 25, isCreditSettlement: true,
+    creditTotalAmount: 100, creditRemainingDebt: 25,
+    creditRefundDue: 0, settlementStatus: "NOT_STARTED",
+  }) });
+  let invoked = 0;
+  setup.dependencies.settleCredit = async () => {
+    invoked += 1;
+    setup.state.booking.cancellationDecision.settlementStatus = "SETTLED";
+    return { booking: setup.state.booking, refundPending: false };
+  };
+  const result = await execute(setup);
+  assert.equal(invoked, 1);
+  assert.equal(setup.state.calls.refund.length, 0);
+  assert.equal(setup.state.calls.cancel, 1);
+  assert.equal(result.booking.bookingStatus, "cancelled");
+});
+
 test("blocked Visa neither refunds nor cancels", async () => {
   const setup = harness({ authoritative: decision({ eligible: false,
     blockedReason: "VISA_ALREADY_ISSUED", refundNow: 0, refundableAmount: 0,

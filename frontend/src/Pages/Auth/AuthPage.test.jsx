@@ -6,7 +6,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import "../../i18n";
 import authReducer from "../../redux/auth/authSlice";
 import AuthPage from "./AuthPage";
-import { register } from "../../services/api";
+import { login, register } from "../../services/api";
 
 jest.mock("../../services/api", () => ({
   login: jest.fn(),
@@ -95,6 +95,40 @@ test("successful registration creates a session and leaves the auth page", async
   await waitFor(() => {
     expect(localStorage.getItem("token")).toBeNull();
   });
+});
+
+test("login failure clears a previous registration error instead of showing it twice", async () => {
+  register.mockRejectedValue(new Error("Registration failed"));
+  login.mockRejectedValue(new Error("Login failed"));
+  renderAuthPage();
+
+  fireEvent.change(screen.getByLabelText("Username"), {
+    target: { value: "traveler" },
+  });
+  fireEvent.change(screen.getAllByLabelText("Email")[0], {
+    target: { value: "traveler@example.com" },
+  });
+  fireEvent.change(screen.getAllByLabelText("Password")[0], {
+    target: { value: "secret1" },
+  });
+  fireEvent.change(screen.getByLabelText("Confirm Password"), {
+    target: { value: "secret1" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Register" }));
+  expect(await screen.findByText("Registration failed")).toBeTruthy();
+
+  fireEvent.change(screen.getAllByLabelText("Email")[1], {
+    target: { value: "traveler@example.com" },
+  });
+  fireEvent.change(screen.getAllByLabelText("Password")[1], {
+    target: { value: "secret1" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Login" }));
+
+  await waitFor(() => {
+    expect(screen.getAllByText("Login failed")).toHaveLength(1);
+  });
+  expect(screen.queryByText("Registration failed")).toBeNull();
 });
 
 test("password visibility controls reveal only their own auth field", () => {

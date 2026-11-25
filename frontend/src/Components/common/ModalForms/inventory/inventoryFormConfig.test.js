@@ -84,3 +84,9 @@ test("period and TripDeparture fields are mutually exclusive", () => {
   expect(field(config, "blocked").visibleWhen).toBeUndefined();
   expect(field(config, "notes").visibleWhen).toBeUndefined();
 });
+
+test("period end date must be after the start date", () => {
+  const endDate = field(inventoryFormConfig(), "endDate");
+  expect(endDate.min({ startDate: "2031-06-10" })).toBe("2031-06-11");
+  expect(endDate.min({ startDate: "" })).toBeUndefined();
+});

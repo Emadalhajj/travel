@@ -29,6 +29,7 @@ const lifecycleDependencies = ({ current, updateResult } = {}) => ({
   compareAndSetBooking: async (_filter, update) => updateResult?.(update),
   createBookingLog: async () => {},
   createAudit: async () => {},
+  captureConfirmationBrandingSnapshot: async () => ({ companyNameEn: "Historical Identity" }),
   findPaymentTransactions: async () => [],
 });
 
@@ -111,6 +112,69 @@ test("booking completion succeeds through the central transition", async () => {
     }),
   });
   assert.equal(result.bookingStatus, BOOKING_STATUS.COMPLETED);
+});
+
+test("admin confirmation persists a durable confirmation-document intent", async () => {
+  const current = booking({
+    bookingStatus: BOOKING_STATUS.PENDING,
+    confirmedAt: null,
+  });
+  let statusUpdate;
+  const result = await transitionBookingStatusService({
+    bookingId: BOOKING_ID,
+    nextStatus: BOOKING_STATUS.CONFIRMED,
+    userId: "admin-1",
+    dependencies: {
+      ...lifecycleDependencies({
+        current,
+        updateResult: (update) => {
+          statusUpdate = update;
+          return {
+          ...current,
+          bookingStatus: update.$set.bookingStatus,
+          confirmedAt: update.$set.confirmedAt,
+          };
+        },
+      }),
+    },
+  });
+  assert.equal(result.bookingStatus, BOOKING_STATUS.CONFIRMED);
+  assert.ok(result.confirmedAt);
+  assert.equal(statusUpdate.$set.confirmationDocumentGenerationIntent.status, "pending");
+  assert.equal(statusUpdate.$set.confirmationDocumentGenerationIntent.event, "booking_confirmation_document");
+  assert.equal(
+    statusUpdate.$set.confirmationDocumentGenerationIntent.brandingSnapshot.companyNameEn,
+    "Historical Identity",
+  );
+});
+
+test("repeating admin confirmation does not generate a document inline", async () => {
+  const current = booking({ confirmedAt: new Date("2030-01-01T00:00:00.000Z") });
+  let writes = 0;
+  const result = await transitionBookingStatusService({
+    bookingId: BOOKING_ID,
+    nextStatus: BOOKING_STATUS.CONFIRMED,
+    dependencies: {
+      ...lifecycleDependencies({ current, updateResult: async () => { writes += 1; } }),
+    },
+  });
+  assert.equal(result, current);
+  assert.equal(writes, 0);
+});
+
+test("a concurrent admin confirmation leaves generation to the durable worker", async () => {
+  const current = booking({ bookingStatus: BOOKING_STATUS.PENDING, confirmedAt: null });
+  const confirmed = booking({ confirmedAt: new Date("2030-01-01T00:00:00.000Z") });
+  let reads = 0;
+  const result = await transitionBookingStatusService({
+    bookingId: BOOKING_ID,
+    nextStatus: BOOKING_STATUS.CONFIRMED,
+    dependencies: {
+      ...lifecycleDependencies({ current, updateResult: () => null }),
+      findBooking: async () => (reads++ === 0 ? current : confirmed),
+    },
+  });
+  assert.equal(result, confirmed);
 });
 
 test("booking cancellation atomically cancels active fulfillment", async () => {

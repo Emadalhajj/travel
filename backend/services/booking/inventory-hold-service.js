@@ -76,7 +76,7 @@ export const createInventoryHoldServiceLayer = ({
   releaseSeats = releaseProgramSeats,
   now = () => new Date(),
 } = {}) => {
-  const reserveResource = async ({ resource, req }) => {
+  const reserveResource = async ({ resource, req, session = null }) => {
     if (resource.reservationMode === INVENTORY_RESERVATION_MODES.SINGLE) {
       return reserveSingleInventoryRecord({
         Inventory: InventoryModel,
@@ -86,6 +86,7 @@ export const createInventoryHoldServiceLayer = ({
         requested: resource.quantity,
         defaultTotal: resource.defaultTotal,
         req,
+        session,
       });
     }
 
@@ -98,10 +99,11 @@ export const createInventoryHoldServiceLayer = ({
       requested: resource.quantity,
       defaultTotal: resource.defaultTotal,
       req,
+      session,
     });
   };
 
-  const releaseResource = async ({ resource, req }) => {
+  const releaseResource = async ({ resource, req, session = null }) => {
     if (resource.reservationMode === INVENTORY_RESERVATION_MODES.SINGLE) {
       return releaseSingleInventoryRecord({
         Inventory: InventoryModel,
@@ -110,6 +112,7 @@ export const createInventoryHoldServiceLayer = ({
         date: resource.date,
         released: resource.quantity,
         req,
+        session,
       });
     }
 
@@ -121,32 +124,38 @@ export const createInventoryHoldServiceLayer = ({
       endDate: resource.endDate,
       released: resource.quantity,
       req,
+      session,
     });
   };
 
-  const waitForConcurrentHold = async (key) => {
+  const waitForConcurrentHold = async (key, session = null) => {
     for (let attempt = 0; attempt < 40; attempt += 1) {
-      const existing = await HoldModel.findOne({
+      let query = HoldModel.findOne({
         idempotencyKey: key,
         isActive: true,
       });
+      if (session) query = query.session(session);
+      const existing = await query;
       if (!existing || existing.status !== INVENTORY_HOLD_STATUSES.CREATING) {
         return existing;
       }
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    return HoldModel.findOne({ idempotencyKey: key, isActive: true });
+    const query = HoldModel.findOne({ idempotencyKey: key, isActive: true });
+    if (session) query.session(session);
+    return query;
   };
 
-  const releaseResources = async ({ hold, req, expiration = false }) => {
+  const releaseResources = async ({ hold, req, expiration = false, session = null }) => {
     const resources = [...(hold.inventoryReservations || [])].reverse();
 
     for (const resource of resources) {
       if (resource.releasedAt) continue;
-      await releaseResource({ resource, req });
+      await releaseResource({ resource, req, session });
       await HoldModel.updateOne(
         { _id: hold._id, "inventoryReservations._id": resource._id },
         { $set: { "inventoryReservations.$.releasedAt": now() } },
+        { ...(session ? { session } : {}) },
       );
     }
 
@@ -155,10 +164,12 @@ export const createInventoryHoldServiceLayer = ({
         programId: hold.programReservation.program,
         seats: hold.programReservation.seats,
         req,
+        session,
       });
       await HoldModel.updateOne(
         { _id: hold._id },
         { $set: { "programReservation.releasedAt": now() } },
+        { ...(session ? { session } : {}) },
       );
     }
 
@@ -175,11 +186,17 @@ export const createInventoryHoldServiceLayer = ({
           failureReason: "",
         },
       },
-      { new: true },
+      { new: true, ...(session ? { session } : {}) },
     );
   };
 
-  const releaseHold = async ({ holdId, reason = "", req = null, expiration = false }) => {
+  const releaseHold = async ({
+    holdId,
+    reason = "",
+    req = null,
+    expiration = false,
+    session = null,
+  }) => {
     const releaseFilter = {
       _id: holdId,
       status: {
@@ -199,18 +216,20 @@ export const createInventoryHoldServiceLayer = ({
           releaseReason: String(reason || "").trim(),
         },
       },
-      { new: true },
+      { new: true, ...(session ? { session } : {}) },
     );
 
     if (!hold) {
-      hold = await HoldModel.findById(holdId);
+      let holdQuery = HoldModel.findById(holdId);
+      if (session) holdQuery = holdQuery.session(session);
+      hold = await holdQuery;
       if (!hold) throw new AppError("INVENTORY_HOLD_NOT_FOUND", 404, "holdId");
       if (terminalStatuses.has(hold.status)) return hold;
       throw new AppError("INVENTORY_HOLD_PROCESSING", 409, "status");
     }
 
     try {
-      return await releaseResources({ hold: asPlain(hold), req, expiration });
+      return await releaseResources({ hold: asPlain(hold), req, expiration, session });
     } catch (error) {
       await HoldModel.updateOne(
         { _id: hold._id, status: INVENTORY_HOLD_STATUSES.RELEASING },
@@ -220,6 +239,7 @@ export const createInventoryHoldServiceLayer = ({
             failureReason: error?.message || "Inventory hold release failed",
           },
         },
+        { ...(session ? { session } : {}) },
       );
       throw error;
     }
@@ -229,6 +249,7 @@ export const createInventoryHoldServiceLayer = ({
     draftBooking,
     reason = "booking_cancelled",
     req = null,
+    session = null,
   }) => {
     if (!draftBooking) {
       throw new AppError("INVENTORY_HOLD_OWNERSHIP_REQUIRED", 400, "draftBooking");
@@ -251,11 +272,13 @@ export const createInventoryHoldServiceLayer = ({
           releaseReason: String(reason || "booking_cancelled").trim(),
         },
       },
-      { new: true },
+      { new: true, ...(session ? { session } : {}) },
     );
 
     if (!hold) {
-      hold = await HoldModel.findOne({ draftBooking });
+      let holdQuery = HoldModel.findOne({ draftBooking });
+      if (session) holdQuery = holdQuery.session(session);
+      hold = await holdQuery;
       if (!hold) return null;
       if (hold.status === INVENTORY_HOLD_STATUSES.RELEASED) return hold;
       if (hold.status === INVENTORY_HOLD_STATUSES.RELEASING) {
@@ -265,7 +288,7 @@ export const createInventoryHoldServiceLayer = ({
     }
 
     try {
-      return await releaseResources({ hold: asPlain(hold), req });
+      return await releaseResources({ hold: asPlain(hold), req, session });
     } catch (error) {
       await HoldModel.updateOne(
         { _id: hold._id, status: INVENTORY_HOLD_STATUSES.RELEASING },
@@ -277,6 +300,7 @@ export const createInventoryHoldServiceLayer = ({
               error?.message || "Committed inventory release failed",
           },
         },
+        { ...(session ? { session } : {}) },
       );
       throw error;
     }
@@ -291,6 +315,7 @@ export const createInventoryHoldServiceLayer = ({
     inventoryReservations = [],
     expiresAt = null,
     req = null,
+    session = null,
   }) => {
     const key = String(idempotencyKey || "").trim();
     if (!key) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", 400, "idempotencyKey");
@@ -316,10 +341,10 @@ export const createInventoryHoldServiceLayer = ({
         status: INVENTORY_HOLD_STATUSES.CREATING,
         ...resources,
         expiresAt: expiry,
-      }]);
+      }], session ? { session } : undefined);
     } catch (error) {
       if (error?.code !== 11000) throw error;
-      const existing = await waitForConcurrentHold(key);
+      const existing = await waitForConcurrentHold(key, session);
       if (
         existing?.status === INVENTORY_HOLD_STATUSES.HELD &&
         new Date(existing.expiresAt) <= now()
@@ -329,6 +354,7 @@ export const createInventoryHoldServiceLayer = ({
           reason: "expired_before_checkout_reuse",
           req,
           expiration: true,
+          session,
         });
         return createHold({
           idempotencyKey: key,
@@ -339,6 +365,7 @@ export const createInventoryHoldServiceLayer = ({
           inventoryReservations,
           expiresAt,
           req,
+          session,
         });
       }
       if (existing?.status === INVENTORY_HOLD_STATUSES.HELD) {
@@ -355,29 +382,31 @@ export const createInventoryHoldServiceLayer = ({
           programId: resources.programReservation.program,
           seats: resources.programReservation.seats,
           req,
+          session,
         });
         programReserved = true;
       }
 
       for (const resource of resources.inventoryReservations) {
-        await reserveResource({ resource, req });
+        await reserveResource({ resource, req, session });
         reservedInventory.push(resource);
       }
 
       return await HoldModel.findOneAndUpdate(
         { _id: hold._id, status: INVENTORY_HOLD_STATUSES.CREATING },
         { $set: { status: INVENTORY_HOLD_STATUSES.HELD, heldAt: now() } },
-        { new: true },
+        { new: true, ...(session ? { session } : {}) },
       );
     } catch (error) {
       for (const resource of reservedInventory.reverse()) {
-        await releaseResource({ resource, req });
+        await releaseResource({ resource, req, session });
       }
       if (programReserved) {
         await releaseSeats({
           programId: resources.programReservation.program,
           seats: resources.programReservation.seats,
           req,
+          session,
         });
       }
       await HoldModel.findOneAndUpdate(
@@ -391,13 +420,13 @@ export const createInventoryHoldServiceLayer = ({
             failureReason: error?.message || "Inventory hold creation failed",
           },
         },
-        { new: true },
+        { new: true, ...(session ? { session } : {}) },
       );
       throw error;
     }
   };
 
-  const commitHold = async ({ holdId, allowExpired = false }) => {
+  const commitHold = async ({ holdId, allowExpired = false, session = null }) => {
     const committedAt = now();
     const activeHoldFilter = {
       _id: holdId,
@@ -419,11 +448,13 @@ export const createInventoryHoldServiceLayer = ({
           committedAt,
         },
       },
-      { new: true },
+      { new: true, ...(session ? { session } : {}) },
     );
     if (committed) return committed;
 
-    const hold = await HoldModel.findById(holdId);
+    let holdQuery = HoldModel.findById(holdId);
+    if (session) holdQuery = holdQuery.session(session);
+    const hold = await holdQuery;
     if (!hold) throw new AppError("INVENTORY_HOLD_NOT_FOUND", 404, "holdId");
     if (hold.status === INVENTORY_HOLD_STATUSES.COMMITTED) return hold;
     throw new AppError("INVENTORY_HOLD_NOT_ACTIVE", 409, "status");
@@ -476,13 +507,16 @@ export const createInventoryHoldServiceLayer = ({
     draftBooking = null,
     paymentTransaction = null,
     allowExpired = false,
+    session = null,
   }) => {
     const filter = {};
     if (holdId) filter._id = holdId;
     if (draftBooking) filter.draftBooking = draftBooking;
     if (paymentTransaction) filter.paymentTransaction = paymentTransaction;
 
-    const hold = await HoldModel.findOne(filter);
+    let holdQuery = HoldModel.findOne(filter);
+    if (session) holdQuery = holdQuery.session(session);
+    const hold = await holdQuery;
     const isCommitted = hold?.status === INVENTORY_HOLD_STATUSES.COMMITTED;
     const isValidActiveHold =
       hold?.status === INVENTORY_HOLD_STATUSES.HELD &&
@@ -499,7 +533,7 @@ export const createInventoryHoldServiceLayer = ({
     return hold;
   };
 
-  const findActiveHold = async ({ paymentTransaction, draftBooking = null }) => {
+  const findActiveHold = async ({ paymentTransaction, draftBooking = null, session = null }) => {
     const filter = {
       paymentTransaction,
       status: INVENTORY_HOLD_STATUSES.HELD,
@@ -507,15 +541,20 @@ export const createInventoryHoldServiceLayer = ({
       expiresAt: { $gt: now() },
     };
     if (draftBooking) filter.draftBooking = draftBooking;
-    return HoldModel.findOne(filter);
+    const query = HoldModel.findOne(filter);
+    if (session) query.session(session);
+    return query;
   };
 
-  const findHoldByPaymentTransaction = async ({ paymentTransaction }) =>
-    HoldModel.findOne({ paymentTransaction }).sort({ createdAt: -1 });
+  const findHoldByPaymentTransaction = async ({ paymentTransaction, session = null }) => {
+    const query = HoldModel.findOne({ paymentTransaction }).sort({ createdAt: -1 });
+    if (session) query.session(session);
+    return query;
+  };
 
-  const findReleasableHoldsByDraft = async ({ draftBooking }) => {
+  const findReleasableHoldsByDraft = async ({ draftBooking, session = null }) => {
     if (!draftBooking) return [];
-    return HoldModel.find({
+    const query = HoldModel.find({
       draftBooking,
       isActive: true,
       status: {
@@ -525,6 +564,8 @@ export const createInventoryHoldServiceLayer = ({
         ],
       },
     }).sort({ createdAt: 1, _id: 1 });
+    if (session) query.session(session);
+    return query;
   };
 
   const findHoldsForRecovery = async ({ recoveryNow = now(), limit = 100 } = {}) =>
@@ -545,7 +586,7 @@ export const createInventoryHoldServiceLayer = ({
       .sort({ expiresAt: 1, _id: 1 })
       .limit(Math.max(1, Math.min(Number(limit) || 100, 500)));
 
-  const updateHoldExpiry = async ({ holdId, expiresAt }) => {
+  const updateHoldExpiry = async ({ holdId, expiresAt, session = null }) => {
     const requestedExpiry = new Date(expiresAt);
     if (Number.isNaN(requestedExpiry.getTime()) || requestedExpiry <= now()) {
       throw new AppError("INVENTORY_HOLD_EXPIRY_INVALID", 400, "expiresAt");
@@ -563,10 +604,12 @@ export const createInventoryHoldServiceLayer = ({
         },
       },
       { $max: { expiresAt: requestedExpiry } },
-      { new: true },
+      { new: true, ...(session ? { session } : {}) },
     );
     if (updated) return updated;
-    const hold = await HoldModel.findById(holdId);
+    let holdQuery = HoldModel.findById(holdId);
+    if (session) holdQuery = holdQuery.session(session);
+    const hold = await holdQuery;
     if (!hold) throw new AppError("INVENTORY_HOLD_NOT_FOUND", 404, "holdId");
     throw new AppError("PAYMENT_HOLD_MISMATCH", 409, "inventoryHold");
   };

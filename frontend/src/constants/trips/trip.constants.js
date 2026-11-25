@@ -2,6 +2,15 @@ export const TRIP_TYPES = Object.freeze({ AIR: "AIR", LAND: "LAND", SEA: "SEA" }
 export const TRIP_SCOPES = Object.freeze({ DOMESTIC: "DOMESTIC", INTERNATIONAL: "INTERNATIONAL" });
 export const TRIP_SOURCES = Object.freeze({ MANUAL: "MANUAL", API: "API" });
 
+export const TRANSPORT_TYPES_BY_TRIP_TYPE = Object.freeze({
+  [TRIP_TYPES.AIR]: ["plane"],
+  [TRIP_TYPES.LAND]: ["bus", "van", "car", "train", "other"],
+  [TRIP_TYPES.SEA]: ["ship"],
+});
+
+export const getCompatibleTransportVehicleTypes = (tripType) =>
+  TRANSPORT_TYPES_BY_TRIP_TYPE[tripType] || [];
+
 export const TRIP_SUBTYPES_BY_TYPE = Object.freeze({
   AIR: ["FLIGHT"],
   LAND: ["TOUR", "ACTIVITY", "TRANSFER", "TRANSPORT"],
@@ -72,7 +81,7 @@ export const buildTripSegments = (trip = {}) => {
     to: points[index + 1],
     departureAt: "",
     arrivalAt: "",
-    transportId: trip.type === TRIP_TYPES.LAND ? transportId : "",
+    transportId,
     carrierName: "",
     serviceNumber: "",
   }));

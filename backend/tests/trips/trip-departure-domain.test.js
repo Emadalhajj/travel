@@ -256,6 +256,50 @@ test("TripDeparture completes create, read, list, update, delete and restore", a
   }
 });
 
+test("new departures inherit a Trip pricing policy once without changing explicit overrides", async () => {
+  const parentPolicy = {
+    tax: { enabled: true, rate: 15, inclusive: false },
+    discount: { enabled: true, type: "PERCENTAGE", value: 10 },
+    couponEligible: true,
+  };
+  const store = installStore({ trip: { _id: tripId, pricingPolicy: parentPolicy } });
+  try {
+    const inherited = await createTripDepartureService({
+      data: {
+        tripId,
+        departureAt: "2026-10-10T08:00:00.000Z",
+        arrivalAt: "2026-10-10T12:00:00.000Z",
+        pricing: { basePrice: 350, currency: "SAR" },
+        capacity: { totalSeats: 40 },
+      },
+      userId,
+      req: request,
+    });
+    assert.deepEqual(inherited.pricingPolicy, parentPolicy);
+
+    const override = await createTripDepartureService({
+      data: {
+        tripId,
+        departureAt: "2026-10-11T08:00:00.000Z",
+        arrivalAt: "2026-10-11T12:00:00.000Z",
+        pricing: { basePrice: 350, currency: "SAR" },
+        pricingPolicy: { couponEligible: false },
+        capacity: { totalSeats: 40 },
+      },
+      userId,
+      req: request,
+    });
+    assert.deepEqual(override.pricingPolicy, { couponEligible: false });
+    assert.deepEqual(parentPolicy, {
+      tax: { enabled: true, rate: 15, inclusive: false },
+      discount: { enabled: true, type: "PERCENTAGE", value: 10 },
+      couponEligible: true,
+    });
+  } finally {
+    store.restore();
+  }
+});
+
 test("only a draft departure can be deleted or restored", async () => {
   for (const status of ["SCHEDULED", "CANCELLED", "COMPLETED"]) {
     const document = makeDocument({
@@ -372,6 +416,30 @@ test("TripDeparture derives segment endpoints from the parent Trip route", async
         { from: "عدن", to: "مكة", serviceNumber: undefined },
       ],
     );
+  } finally {
+    store.restore();
+  }
+});
+
+test("TripDeparture normalizes an unassigned optional segment transport to null", async () => {
+  const store = installStore({ trip: { _id: tripId, type: "AIR" } });
+
+  try {
+    const departure = await createTripDepartureService({
+      data: {
+        tripId,
+        departureAt: "2026-10-10T08:00:00.000Z",
+        segments: [{
+          from: "ADE",
+          to: "JED",
+          transportId: "",
+        }],
+      },
+      userId,
+      req: request,
+    });
+
+    assert.equal(departure.segments[0].transportId, null);
   } finally {
     store.restore();
   }

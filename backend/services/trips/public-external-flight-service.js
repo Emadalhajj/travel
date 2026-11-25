@@ -6,6 +6,7 @@ import {
   revalidateExternalFlightOffer,
 } from "./external-flight-revalidation-service.js";
 import { calculatePricingQuote } from "../pricing/pricing-calculator.js";
+import { buildSalesAttributionSnapshot } from "../booking/sales-attribution-service.js";
 
 const getPublicProvider = () =>
   String(process.env.PUBLIC_FLIGHT_PROVIDER || "DUFFEL").trim().toUpperCase();
@@ -30,6 +31,7 @@ export const createPublicExternalFlightDraft = async ({
   offerId,
   expected,
   userId,
+  actor = null,
 }, dependencies = {}) => {
   const provider = getPublicProvider();
   const result = await revalidateExternalFlightOffer(
@@ -45,10 +47,12 @@ export const createPublicExternalFlightDraft = async ({
   const expiresAt = providerExpiry && providerExpiry < defaultExpiry
     ? providerExpiry
     : defaultExpiry;
+  const salesAttribution = buildSalesAttributionSnapshot({ actor, bookingOwnerUserId: userId });
 
   const createDraft = dependencies.createDraft || ((data) => DraftBooking.create(data));
   return createDraft({
     user: userId,
+    ...(salesAttribution ? { salesAttribution } : {}),
     bookingContext: "SERVICE",
     serviceType: "FLIGHT",
     travelers: buildTravelers(snapshot),

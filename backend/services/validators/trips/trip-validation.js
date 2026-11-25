@@ -1,5 +1,6 @@
 import Joi from "joi";
 import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from "../../../constants/currencies.js";
+import { productPricingPolicyValidation } from "../pricing/product-pricing-policy-validation.js";
 import {
   arabicTextSchema,
   englishTextSchema,
@@ -190,6 +191,8 @@ export const createTripSchema = Joi.object({
       .default(DEFAULT_CURRENCY),
   }).required(),
 
+  pricingPolicy: productPricingPolicyValidation.optional(),
+
   /* ======================
    * CAPACITY - LEGACY
    *
@@ -259,7 +262,7 @@ export const createTripSchema = Joi.object({
   vehicleType: objectIdSchema.optional(),
 
   transportId: Joi.when("type", {
-    is: "LAND",
+    is: Joi.valid("LAND", "SEA"),
     then: objectIdSchema.required(),
     otherwise: objectIdSchema.allow(null, "").optional(),
   }),

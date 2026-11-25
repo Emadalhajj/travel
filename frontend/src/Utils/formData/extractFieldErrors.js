@@ -14,6 +14,16 @@ const normalizeErrorPath = (path) =>
   String(path || "").replace(/\[(\d+)\]/g, ".$1");
 
 export const extractFieldErrors = (error, { fallbackMessage = "" } = {}) => {
+  if (
+    error &&
+    typeof error === "object" &&
+    typeof error.data === "string" &&
+    !error.response &&
+    !error.payload
+  ) {
+    return { _form: error.data };
+  }
+
   const rawErrors =
     error?.errors ||
     error?.payload?.errors ||
@@ -70,7 +80,9 @@ export const extractFieldErrors = (error, { fallbackMessage = "" } = {}) => {
       entries.length > 0 && entries.every(([key]) => /^\d+$/.test(key));
 
     if (isIndexedErrorObject) {
-      const message = entries.map(([, value]) => toErrorMessage(value)).join("\n");
+      const message = entries
+        .map(([, value]) => toErrorMessage(value))
+        .join("\n");
       return message || rawMessage ? { _form: message || rawMessage } : {};
     }
 

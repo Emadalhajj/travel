@@ -391,6 +391,9 @@ const validateProviderCredentials =
       const accessToken = String(
         credentials.accessToken || "",
       ).trim();
+      const webhookSecret = String(
+        credentials.webhookSecret || "",
+      ).trim();
 
       if (entityId.length < 20) {
         invalidFields["credentials.entityId"] =
@@ -403,6 +406,11 @@ const validateProviderCredentials =
       ) {
         invalidFields["credentials.accessToken"] =
           "Access Token غير صالح. أدخل التوكن الحقيقي دون كلمة Bearer";
+      }
+
+      if (webhookSecret && !/^[0-9a-f]{64}$/i.test(webhookSecret)) {
+        invalidFields["credentials.webhookSecret"] =
+          "Webhook Secret لـ HyperPay يجب أن يكون 64 حرف hexadecimal";
       }
     }
 

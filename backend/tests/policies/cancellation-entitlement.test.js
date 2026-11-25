@@ -101,6 +101,64 @@ test("Visa deducts confirmed external fees", () => {
   assert.equal(calculate(booking).refundNow, 874.45);
 });
 
+test("new Visa snapshots apply independent percentages and deduct verified external fees only when enabled", () => {
+  const visa = component({ serviceType: "VISA" });
+  visa.policy.policy.beforeFulfillmentStep = { step: "VISA_ISSUED", refundType: "PERCENTAGE", refundValue: 50, deductVerifiedExternalFees: true };
+  visa.policy.policy.atOrAfterFulfillmentStep = { step: "VISA_ISSUED", refundType: "PERCENTAGE", refundValue: 10, deductVerifiedExternalFees: false };
+  const booking = bookingOf([visa], { states: [{ sourceType: "VISA", sourceId: "VISA-1", currentStep: "UNDER_PROCESSING", status: "in_progress" }], evidence: [{
+    sourceType: "VISA", sourceId: "VISA-1", assessmentStatus: "CONFIRMED", externalFees: 125, supplierCosts: 0, currency: "SAR",
+  }] });
+  const before = calculate(booking);
+  assert.equal(before.breakdown[0].refundableBeforeDeductions, 500);
+  assert.equal(before.breakdown[0].externalFees, 125);
+  assert.equal(before.refundNow, 375);
+  booking.componentFulfillmentStates[0].currentStep = "VISA_ISSUED";
+  const after = calculate(booking);
+  assert.equal(after.breakdown[0].externalFees, 0);
+  assert.equal(after.refundNow, 100);
+  visa.policy.policy.atOrAfterFulfillmentStep = { step: "VISA_ISSUED", refundType: "PERCENTAGE", refundValue: 50, deductVerifiedExternalFees: true };
+  const afterWithFeeDeduction = calculate(booking);
+  assert.equal(afterWithFeeDeduction.breakdown[0].externalFees, 125);
+  assert.equal(afterWithFeeDeduction.refundNow, 375);
+});
+
+test("Visa deducts only confirmed booking fees once, including an explicit confirmed zero", () => {
+  const visa = component({ serviceType: "VISA" });
+  visa.policy.policy.beforeFulfillmentStep = { step: "VISA_ISSUED", refundType: "PERCENTAGE", refundValue: 50, deductVerifiedExternalFees: true };
+  const state = { sourceType: "VISA", sourceId: "VISA-1", currentStep: "UNDER_PROCESSING", status: "in_progress" };
+  const zeroFee = bookingOf([visa], { states: [state], evidence: [{
+    sourceType: "VISA", sourceId: "VISA-1", assessmentStatus: "CONFIRMED", externalFees: 0, supplierCosts: 0, currency: "SAR",
+  }] });
+  assert.equal(calculate(zeroFee).refundNow, 500);
+  zeroFee.cancellationCostEvidence = [{
+    sourceType: "VISA", sourceId: "VISA-1", assessmentStatus: "CONFIRMED", externalFees: 100, supplierCosts: 0, currency: "SAR",
+  }, {
+    sourceType: "VISA", sourceId: "VISA-1", assessmentStatus: "CONFIRMED", externalFees: 100, supplierCosts: 0, currency: "SAR",
+  }];
+  const decision = calculate(zeroFee);
+  assert.equal(decision.breakdown[0].externalFees, 100);
+  assert.equal(decision.refundNow, 400);
+});
+
+test("new Visa snapshots support 0%, 10%, 50%, and 100% before and after issuance without an unauthorized refund", () => {
+  const visa = component({ serviceType: "VISA" });
+  const booking = bookingOf([visa], { states: [{ sourceType: "VISA", sourceId: "VISA-1", currentStep: "UNDER_PROCESSING", status: "in_progress" }] });
+  visa.policy.policy.beforeFulfillmentStep = { step: "VISA_ISSUED", refundType: "PERCENTAGE", refundValue: 0, deductVerifiedExternalFees: false };
+  visa.policy.policy.atOrAfterFulfillmentStep = { step: "VISA_ISSUED", refundType: "PERCENTAGE", refundValue: 0, deductVerifiedExternalFees: false };
+  for (const [percentage, expected] of [[0, 0], [10, 100], [50, 500], [100, 1000]]) {
+    visa.policy.policy.beforeFulfillmentStep.refundValue = percentage;
+    let decision = calculate(booking);
+    assert.equal(decision.refundNow, expected);
+    if (!expected) assert.equal(decision.blockedReason, "VISA_REFUND_NOT_ALLOWED");
+    booking.componentFulfillmentStates[0].currentStep = "VISA_ISSUED";
+    visa.policy.policy.atOrAfterFulfillmentStep.refundValue = percentage;
+    decision = calculate(booking);
+    assert.equal(decision.refundNow, expected);
+    if (!expected) assert.equal(decision.blockedReason, "VISA_ALREADY_ISSUED");
+    booking.componentFulfillmentStates[0].currentStep = "UNDER_PROCESSING";
+  }
+});
+
 test("Visa at-or-after issuance percentage is taken from the frozen policy snapshot", () => {
   const visa = component({ serviceType: "VISA" });
   visa.policy.policy.atOrAfterFulfillmentStep.refundValue = 25;

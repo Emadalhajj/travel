@@ -33,6 +33,9 @@ import PaymentConfiguration from "../../models/payments/payment-configuration-mo
 import PaymentProvider from "../../models/payments/payment-provider-model.js";
 
 import PaymentMethod from "../../models/payments/payment-method-model.js";
+import AppError from "../../utils/AppError.js";
+import { USER_ROLES } from "../../constants/auth/roles.js";
+import { PAYMENT_METHOD_CODES } from "../../constants/payments/payment-method-codes.js";
 
 import BankAccount from "../../models/payments/bank-account-model.js";
 
@@ -103,6 +106,17 @@ const createServiceError = ({
   }
 
   return error;
+};
+
+const assertCreditConfigurationMutationAuthorized = ({ actor, paymentMethodCode }) => {
+  if (
+    [PAYMENT_METHOD_CODES.CREDIT, PAYMENT_METHOD_CODES.ADVANCE_BALANCE].includes(
+      String(paymentMethodCode || "").toUpperCase(),
+    ) &&
+    actor?.role !== USER_ROLES.SUPER_ADMIN
+  ) {
+    throw new AppError("CREDIT_POLICY_UPDATE_FORBIDDEN", 403, "creditPolicy");
+  }
 };
 
 /*
@@ -807,6 +821,7 @@ Create Payment Configuration
 export const createPaymentConfigurationService = async ({
   payload,
   userId,
+  actor = null,
   req,
 }) => {
   const normalizedPayload = normalizePaymentConfigurationPayload(payload);
@@ -815,6 +830,10 @@ export const createPaymentConfigurationService = async ({
     schema: createPaymentConfigurationSchema,
 
     data: normalizedPayload,
+  });
+  assertCreditConfigurationMutationAuthorized({
+    actor,
+    paymentMethodCode: validatedData.paymentMethodCode,
   });
 
   const relationValidatedData =
@@ -837,7 +856,9 @@ export const createPaymentConfigurationService = async ({
   await createAuditLog({
     req,
 
-    action: AUDIT_ACTIONS.CREATE,
+    action: [PAYMENT_METHOD_CODES.CREDIT, PAYMENT_METHOD_CODES.ADVANCE_BALANCE].includes(relationValidatedData.paymentMethodCode)
+      ? AUDIT_ACTIONS.CREDIT_POLICY_UPDATED
+      : AUDIT_ACTIONS.CREATE,
 
     entity:
       AUDIT_ENTITIES.PAYMENT_CONFIGURATION,
@@ -874,6 +895,7 @@ export const updatePaymentConfigurationService = async ({
   configurationId,
   payload,
   userId,
+  actor = null,
   req,
 }) => {
   validateObjectId(configurationId, "configurationId");
@@ -909,6 +931,34 @@ export const updatePaymentConfigurationService = async ({
 
     ...validatedUpdateData,
   };
+  if (validatedUpdateData.creditPolicy !== undefined) {
+    completeData.creditPolicy = {
+      ...(beforeUpdate.creditPolicy || {}),
+      ...validatedUpdateData.creditPolicy,
+      customer: {
+        ...(beforeUpdate.creditPolicy?.customer || {}),
+        ...(validatedUpdateData.creditPolicy?.customer || {}),
+      },
+      agent: {
+        ...(beforeUpdate.creditPolicy?.agent || {}),
+        ...(validatedUpdateData.creditPolicy?.agent || {}),
+      },
+    };
+  }
+  if (validatedUpdateData.advanceBalancePolicy !== undefined) {
+    completeData.advanceBalancePolicy = {
+      ...(beforeUpdate.advanceBalancePolicy || {}),
+      ...validatedUpdateData.advanceBalancePolicy,
+      customer: {
+        ...(beforeUpdate.advanceBalancePolicy?.customer || {}),
+        ...(validatedUpdateData.advanceBalancePolicy?.customer || {}),
+      },
+      agent: {
+        ...(beforeUpdate.advanceBalancePolicy?.agent || {}),
+        ...(validatedUpdateData.advanceBalancePolicy?.agent || {}),
+      },
+    };
+  }
 
   /*
     حقول النظام لا تدخل في التحقق الكامل.
@@ -936,6 +986,10 @@ export const updatePaymentConfigurationService = async ({
   const relationValidatedData = await validatePaymentConfigurationRelations(
     completeValidatedData,
   );
+  assertCreditConfigurationMutationAuthorized({
+    actor,
+    paymentMethodCode: relationValidatedData.paymentMethodCode,
+  });
 
   if (
     relationValidatedData.sectionCode !== configuration.sectionCode ||
@@ -961,7 +1015,9 @@ export const updatePaymentConfigurationService = async ({
   await createAuditLog({
     req,
 
-    action: AUDIT_ACTIONS.UPDATE,
+    action: relationValidatedData.paymentMethodCode === PAYMENT_METHOD_CODES.CREDIT
+      ? AUDIT_ACTIONS.CREDIT_POLICY_UPDATED
+      : AUDIT_ACTIONS.UPDATE,
 
     entity:
       AUDIT_ENTITIES.PAYMENT_CONFIGURATION,
@@ -988,6 +1044,7 @@ export const updatePaymentConfigurationStatusService = async ({
   configurationId,
   payload,
   userId,
+  actor = null,
   req,
 }) => {
   validateObjectId(configurationId, "configurationId");
@@ -1013,6 +1070,7 @@ export const updatePaymentConfigurationStatusService = async ({
       field: "configurationId",
     });
   }
+  assertCreditConfigurationMutationAuthorized({ actor, paymentMethodCode: configuration.paymentMethodCode });
 
   const beforeUpdate = configuration.toObject();
 
@@ -1039,8 +1097,9 @@ export const updatePaymentConfigurationStatusService = async ({
   await createAuditLog({
     req,
 
-    action:
-      AUDIT_ACTIONS.STATUS_CHANGE,
+    action: configuration.paymentMethodCode === PAYMENT_METHOD_CODES.CREDIT
+      ? AUDIT_ACTIONS.CREDIT_POLICY_UPDATED
+      : AUDIT_ACTIONS.STATUS_CHANGE,
 
     entity:
       AUDIT_ENTITIES.PAYMENT_CONFIGURATION,
@@ -1069,6 +1128,7 @@ Soft Delete فقط.
 export const deletePaymentConfigurationService = async ({
   configurationId,
   userId,
+  actor = null,
   req,
 }) => {
   validateObjectId(configurationId, "configurationId");
@@ -1088,6 +1148,7 @@ export const deletePaymentConfigurationService = async ({
       field: "configurationId",
     });
   }
+  assertCreditConfigurationMutationAuthorized({ actor, paymentMethodCode: configuration.paymentMethodCode });
 
   const beforeDelete = configuration.toObject();
 

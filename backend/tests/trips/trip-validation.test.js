@@ -25,6 +25,16 @@ test("land trips accept a valid transport reference", () => {
   assert.equal(error, undefined);
 });
 
+test("sea trips require a transport reference", () => {
+  const { error } = createTripSchema.validate({
+    ...baseTrip,
+    type: "SEA",
+    subtype: "FERRY",
+  }, { abortEarly: false });
+
+  assert.equal(error?.details.some(({ path }) => path.join(".") === "transportId"), true);
+});
+
 test("trip names enforce their configured language and allow uppercase acronyms in Arabic", () => {
   const valid = createTripSchema.validate({
     ...baseTrip,

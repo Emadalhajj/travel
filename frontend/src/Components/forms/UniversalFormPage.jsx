@@ -70,6 +70,8 @@ const UniversalFormPage = forwardRef(function UniversalFormPage(
     errors,
 
     loading,
+    saveLabel,
+    savingLabel,
 
     /*
   =========================================================
@@ -78,6 +80,10 @@ const UniversalFormPage = forwardRef(function UniversalFormPage(
   */
 
     onCancel,
+
+    onFormStateChange,
+
+    children,
   },
   ref,
 ) {
@@ -133,7 +139,10 @@ const UniversalFormPage = forwardRef(function UniversalFormPage(
             errors={errors}
             loading={loading}
             onSave={onSave}
+            onFormStateChange={onFormStateChange}
           />
+
+          {children}
         </Card.Body>
 
         {/* =========================================
@@ -157,7 +166,9 @@ const UniversalFormPage = forwardRef(function UniversalFormPage(
               loading={loading}
               showLabel
               label={
-                loading ? (isArabic ? "جارٍ الحفظ..." : "Saving...") : undefined
+                loading
+                  ? (savingLabel || (isArabic ? "جارٍ الحفظ..." : "Saving..."))
+                  : saveLabel
               }
             />
           </div>

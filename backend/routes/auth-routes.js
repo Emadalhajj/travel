@@ -28,7 +28,9 @@ import { validate } from "../middleware/validate.js";
 import { uploadUserProfile } from "../middleware/upload/index.js";
 import { protect } from "../middleware/authMiddleware.js";
 import {
+  authSessionRateLimiter,
   authRateLimiter,
+  loginRateLimiter,
   passwordResetRateLimiter,
   uploadRateLimiter,
 } from "../middleware/security/rate-limiters.js";
@@ -39,8 +41,13 @@ const uploadAndParse = [
   uploadUserProfile.fields([{ name: "profileImage", maxCount: 1 }]),
 ];
 
-authRouter.post("/register", authRateLimiter, validate(resisterValidation), register);
-authRouter.post("/login", authRateLimiter, validate(loginValidation), login);
+authRouter.post(
+  "/register",
+  authRateLimiter,
+  validate(resisterValidation),
+  register,
+);
+authRouter.post("/login", loginRateLimiter, validate(loginValidation), login);
 authRouter.post(
   "/forgot-password",
   passwordResetRateLimiter,
@@ -65,10 +72,25 @@ authRouter.get(
   }),
   googleCallback,
 );
-authRouter.post("/auth/google/exchange", authRateLimiter, requireAuthCookieSecurity, exchangeGoogleAuth);
-authRouter.get("/auth/csrf", authRateLimiter, getAuthCsrfToken);
-authRouter.post("/auth/refresh", authRateLimiter, requireAuthCookieSecurity, refreshAuthSession);
-authRouter.post("/auth/logout", authRateLimiter, requireAuthCookieSecurity, logout);
+authRouter.post(
+  "/auth/google/exchange",
+  loginRateLimiter,
+  requireAuthCookieSecurity,
+  exchangeGoogleAuth,
+);
+authRouter.get("/auth/csrf", authSessionRateLimiter, getAuthCsrfToken);
+authRouter.post(
+  "/auth/refresh",
+  authSessionRateLimiter,
+  requireAuthCookieSecurity,
+  refreshAuthSession,
+);
+authRouter.post(
+  "/auth/logout",
+  authSessionRateLimiter,
+  requireAuthCookieSecurity,
+  logout,
+);
 authRouter.get("/users/me", protect, getCurrentUser);
 authRouter.patch(
   "/users/me",

@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
+import { getProductPrice } from "../../../../../Utils/products/productSelection";
 
 export default function usePackageForm() {
   const [basicInfo, setBasicInfo] = useState({
@@ -83,12 +84,7 @@ export default function usePackageForm() {
           descriptionAr: product.descriptionAr || product.description || "",
           descriptionEn: product.descriptionEn || product.description || "",
           image,
-          priceAtTime:
-            product.priceAtTime ||
-            product.price ||
-            product.basePrice ||
-            product.pricing?.basePrice ||
-            0,
+          priceAtTime: getProductPrice(product),
           refundAllocationWeight: null,
           currency: product.currency || product.pricing?.currency || "SAR",
           quantity: Number(basicInfo.maxCapacity || 1),

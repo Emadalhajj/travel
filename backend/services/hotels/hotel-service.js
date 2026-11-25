@@ -31,13 +31,36 @@ const normalizeHotel = (data = {}) => ({
   nameAr: normalizeString(data.nameAr),
   nameEn: normalizeString(data.nameEn),
   contact: data.contact ? Object.fromEntries(Object.entries(data.contact).map(([k, v]) => [k, String(v || "").trim()])) : undefined,
-  facilities: normalizeArray(data.facilities).filter(Boolean),
+  facilities: normalizeArray(data.facilities).map((facility) =>
+    facility && typeof facility === "object"
+      ? { nameAr: normalizeString(facility.nameAr), nameEn: normalizeString(facility.nameEn) }
+      : normalizeString(facility),
+  ).filter((facility) => typeof facility === "string" ? Boolean(facility) : facility.nameAr && facility.nameEn),
   roomTypes: normalizeArray(data.roomTypes).filter(Boolean),
   location: data.location ? { ...data.location, coordinates: data.location.coordinates ? {
     lat: data.location.coordinates.lat || undefined,
     lng: data.location.coordinates.lng || undefined,
   } : undefined } : undefined,
 });
+
+export const listPublicMapHotels = async () => {
+  const hotels = await Hotel.find({
+    isActive: true,
+    isDeleted: { $ne: true },
+    "location.coordinates.lat": { $gte: -90, $lte: 90 },
+    "location.coordinates.lng": { $gte: -180, $lte: 180 },
+  }).select("nameAr nameEn descriptionAr descriptionEn stars images location.coordinates").lean();
+  return hotels.map((hotel) => ({
+    id: hotel._id,
+    nameAr: hotel.nameAr || "",
+    nameEn: hotel.nameEn || "",
+    descriptionAr: hotel.descriptionAr || "",
+    descriptionEn: hotel.descriptionEn || "",
+    stars: Number(hotel.stars || 0),
+    image: hotel.images?.[0] || "",
+    coordinates: hotel.location?.coordinates,
+  }));
+};
 
 const assertUniqueHotel = ({ data, excludeId, isArabic }) => validateUniqueFields({
   Model: Hotel,

@@ -15,6 +15,10 @@ import {
   recalculatePendingCancellationEntitlement,
   uploadBookingServiceDocuments,
   redeliverBookingServiceDocuments,
+  getConfirmationRecoveryReport,
+  recoverMissingConfirmationDocuments,
+  repairMissingConfirmationFile,
+  getOrphanConfirmationFileReport,
 } from "../../controllers/operations/booking-operations-controller.js";
 import { uploadBookingServiceDocuments as uploadServiceDocumentsMiddleware } from "../../middleware/upload/index.js";
 import { uploadRateLimiter } from "../../middleware/security/rate-limiters.js";
@@ -88,6 +92,34 @@ bookingOperationsRoute.post(
   protect,
   authorize(OPERATIONS_READ_ROLES),
   redeliverBookingServiceDocuments,
+);
+
+bookingOperationsRoute.get(
+  "/operations/booking-confirmations/recovery-report",
+  protect,
+  authorize(OPERATIONS_READ_ROLES),
+  getConfirmationRecoveryReport,
+);
+
+bookingOperationsRoute.post(
+  "/operations/booking-confirmations/recover",
+  protect,
+  authorize(OPERATIONS_READ_ROLES),
+  recoverMissingConfirmationDocuments,
+);
+
+bookingOperationsRoute.post(
+  "/operations/bookings/:bookingId/service-documents/:documentId/repair-confirmation-file",
+  protect,
+  authorize(OPERATIONS_READ_ROLES),
+  repairMissingConfirmationFile,
+);
+
+bookingOperationsRoute.get(
+  "/operations/booking-confirmations/orphan-file-report",
+  protect,
+  authorize(OPERATIONS_READ_ROLES),
+  getOrphanConfirmationFileReport,
 );
 
 bookingOperationsRoute.get(

@@ -88,6 +88,7 @@ export default function AuthPage() {
   const handleSubmitLogin = async (e) => {
     e.preventDefault();
     dispatch(clearError());
+    setFormError(null);
     setLoginError(null);
 
     try {
@@ -145,7 +146,7 @@ export default function AuthPage() {
             {t("auth.createAccount")}
           </h2>
 
-          {(formError || (TypeAction !== "login" && error)) && (
+          {(formError || (TypeAction === "register" && error)) && (
             <div className="bg-red-100 text-red-700 text-sm p-3 rounded mb-4 shadow">
               {formError || error}
             </div>

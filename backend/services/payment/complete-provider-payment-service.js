@@ -67,6 +67,7 @@ import {
   sendPaymentFailedNotification,
   sendPaymentReceivedNotification,
 } from "../notifications/payment-notification-service.js";
+import { buildPaymentReceivedNotificationIntent } from "../notifications/notification-service.js";
 import { appendConfirmedFinancialEvent } from "./payment-financial-event-service.js";
 import {
   FINANCIAL_EVENT_TYPES,
@@ -412,6 +413,26 @@ export const completeProviderPaymentService = async ({
     bookingId: transaction.booking || null,
   });
 
+  /*
+  طلبا Capture متزامنان قد يثبتان نفس الحدث المالي، ثم يكمل أحدهما
+  التحويل إلى Booking قبل أن يحاول الآخر تغيير الحالة. لا نستخدم نسخة
+  المعاملة التي قرئت قبل ذلك؛ نعيد قراءتها حتى يبقى الانتقال الذري هو
+  مصدر الحقيقة ولا يتحول SUCCESS إلى CAPTURED.
+  */
+  transaction = await findPaymentTransactionService({
+    transactionId: transaction._id,
+    includeEvents: true,
+  });
+
+  if (SUCCESS_STATUSES.has(transaction.status) && transaction.booking) {
+    return buildSafePaymentCompletionResult({
+      transaction,
+      booking: transaction.booking,
+      verificationStatus: "SUCCESS",
+      reused: true,
+    });
+  }
+
   if (
     !PAYMENT_CONFIRMED_STATUSES.has(
       transaction.status,
@@ -614,6 +635,10 @@ export const completeProviderPaymentService = async ({
         verification.providerReference,
       extraUpdates: {
         booking: booking._id,
+        notificationDeliveryIntent: buildPaymentReceivedNotificationIntent({
+          transactionId: transaction._id,
+          recipientEmail: booking.customer?.email || "",
+        }),
       },
     });
 

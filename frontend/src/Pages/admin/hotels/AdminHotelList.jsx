@@ -255,7 +255,14 @@ export default function AdminHotelList() {
       {
         label: isArabic ? "المرافق" : "Facilities",
         value: Array.isArray(currentHotel.facilities)
-          ? currentHotel.facilities.join(", ")
+          ? currentHotel.facilities
+              .map((facility) => (
+                typeof facility === "object"
+                  ? facility?.[isArabic ? "nameAr" : "nameEn"] || facility?.nameAr || facility?.nameEn || ""
+                  : facility
+              ))
+              .filter(Boolean)
+              .join(isArabic ? "، " : " • ")
           : currentHotel.facilities || "",
       },
       {

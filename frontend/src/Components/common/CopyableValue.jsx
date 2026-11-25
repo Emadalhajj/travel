@@ -35,6 +35,7 @@ export default function CopyableValue({
   value,
   isArabic = true,
   dir = "ltr",
+  compact = false,
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -60,10 +61,18 @@ export default function CopyableValue({
   };
 
   return (
-    <div className="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2">
+    <div className="flex min-w-0 items-center gap-2 rounded-xl bg-slate-50 px-3 py-2">
       <div className="min-w-0 flex-1 text-sm text-slate-700">
-        <span className="font-semibold text-slate-500">{label}: </span>
-        <span className="break-all" dir={dir}>{value || "-"}</span>
+        {!compact && <span className="font-semibold text-slate-500">{label}: </span>}
+        <span
+          className={compact
+            ? "block overflow-hidden break-words [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]"
+            : "break-all"}
+          dir={dir}
+          title={value || ""}
+        >
+          {value || "-"}
+        </span>
       </div>
 
       {value && (
@@ -79,7 +88,7 @@ export default function CopyableValue({
           title={`${isArabic ? "نسخ" : "Copy"} ${label}`}
         >
           {copied ? <Check size={14} /> : <Copy size={14} />}
-          <span>{copied ? (isArabic ? "تم النسخ" : "Copied") : (isArabic ? "نسخ" : "Copy")}</span>
+          {!compact && <span>{copied ? (isArabic ? "تم النسخ" : "Copied") : (isArabic ? "نسخ" : "Copy")}</span>}
         </button>
       )}
     </div>

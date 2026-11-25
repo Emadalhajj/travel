@@ -24,6 +24,12 @@ export const serializeForApi = (formState, config) => {
     const fieldType = fieldMap[fullPath];
     const fieldConfig = fieldConfigMap[fullPath];
 
+    // Some shared form fields only coordinate persisted fields and must not
+    // become part of the API contract themselves.
+    if (fieldConfig?.submit === false) {
+      return undefined;
+    }
+
     // ====================== معالجة المرفقات ======================
     if (fieldType === "file-attachment" || fullPath === "attachments") {
       if (Array.isArray(value)) {

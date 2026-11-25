@@ -1,361 +1,754 @@
-import { NavLink } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useDispatch, useSelector } from "react-redux";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-
 import {
+  CircleDollarSign,
   CreditCard,
+  HandCoins,
   Landmark,
-  Link2,
-  PlugZap,
   ReceiptText,
-  Settings2,
-  FileText,
+  Users,
 } from "lucide-react";
 
+import ActionButton from "../../../Components/common/buttons/ActionButton";
+import UniversalTabs from "../../../Components/common/UniversalTabs";
+import EntityFilter from "../../../Components/common/EntityFilter";
+import ErrorOverlay from "../../../Components/common/feedback/ErrorOverlay";
+import LoadingOverlay from "../../../Components/common/feedback/LoadingOverlay";
+import PaginationComponent from "../../../Components/common/Pagination";
+import UniversalTable from "../../../Components/common/tables/UniversalTable";
 import PageHeader from "../../../Components/layout/PageHeader";
-import StatusBadge from "../../../Components/shared/common/StatusBadge";
+import CurrencyAmounts from "../../../Components/admin/reports/CurrencyAmounts";
+import { apiGetAdminAdvanceBalanceAccounts } from "../../../services/api/advanceBalance";
+import { apiGetPaymentTransactions } from "../../../services/api/admin/paymentTransactions";
+import { apiGetReportsOverview } from "../../../services/api/admin/reports";
+import { fetchUsers } from "../../../redux/auth/usersSlice";
+import useAuthorization from "../../../hooks/auth/useAuthorization";
+import AdminAdvanceBalancesPage from "./AdminAdvanceBalancesPage";
+import AdminPaymentConfigurationsPage from "./AdminPaymentConfigurationsPage";
+import AdminPaymentTransactionsPage from "./AdminPaymentTransactionsPage";
 
-/*
-=====================================================
-Admin Payment Management Page
-=====================================================
+const TAB_KEYS = [
+  "overview",
+  "debts",
+  "collections",
+  "advance-balances",
+  "credit",
+  "transactions",
+];
 
-الصفحة الرئيسية لنظام إدارة الدفع.
+const getTabPath = (tab, params = {}) => {
+  const search = new URLSearchParams({ tab, ...params });
+  return `/admin/payments?${search.toString()}`;
+};
 
-لا تنفذ عمليات CRUD بنفسها، بل تعمل كبوابة موحدة
-للوصول إلى الوحدات المختلفة:
-
-- طرق الدفع.
-- الحسابات البنكية.
-- مزودو الدفع.
-- ربط الطرق بالأقسام والمنتجات.
-- العمليات المالية.
-=====================================================
-*/
-
-export default function AdminPaymentManagementPage() {
-
-  const { i18n } = useTranslation();
-
-  const lang = i18n.language || "ar";
-  const isArabic = lang === "ar";
-
-  /*
-  =====================================================
-  Payment Management Sections
-  =====================================================
-
-  جميع خيارات الصفحة معرفة في مصفوفة واحدة حتى:
-  - لا نكرر تصميم البطاقات.
-  - يسهل إضافة وحدة جديدة.
-  - يبقى شكل الصفحة موحدًا.
-  =====================================================
-  */
-
-  const sections = [
-    {
-      key: "methods",
-
-      titleAr: "طرق الدفع",
-      titleEn: "Payment Methods",
-
-      descriptionAr:
-        "إدارة طرق الدفع الأساسية وتفعيلها أو تعطيلها وترتيب ظهورها.",
-
-      descriptionEn:
-        "Manage payment methods, status, requirements, and display order.",
-
-      path: "/admin/payments/methods",
-
-      icon: CreditCard,
-
-      badgeAr: "الإعدادات الأساسية",
-      badgeEn: "Core Settings",
-    },
-
-    {
-      key: "bankAccounts",
-
-      titleAr: "الحسابات البنكية",
-      titleEn: "Bank Accounts",
-
-      descriptionAr:
-        "إضافة عدة حسابات بنكية وتحديد الحسابات المفعلة والظاهرة للعملاء.",
-
-      descriptionEn:
-        "Manage bank accounts, currencies, visibility, and default accounts.",
-
-      path: "/admin/payments/bank-accounts",
-
-      icon: Landmark,
-
-      badgeAr: "التحويل البنكي",
-      badgeEn: "Bank Transfer",
-    },
-
-    {
-      key: "providers",
-
-      titleAr: "مزودو الدفع",
-      titleEn: "Payment Providers",
-
-      descriptionAr:
-        "إدارة HyperPay ومزودي الدفع الإلكتروني وبيئة الاختبار والتشغيل.",
-
-      descriptionEn:
-        "Manage HyperPay and other online payment provider configurations.",
-
-      path: "/admin/payments/providers",
-
-      icon: PlugZap,
-
-      badgeAr: "الدفع الإلكتروني",
-      badgeEn: "Online Payments",
-    },
-
-    {
-      key: "configurations",
-
-      titleAr: "ربط طرق الدفع",
-      titleEn: "Payment Assignments",
-
-      descriptionAr:
-        "تحديد طرق الدفع المسموحة لكل قسم أو منتج واختيار الحساب أو المزود.",
-
-      descriptionEn:
-        "Assign payment methods, bank accounts, and providers to sections and products.",
-
-      path: "/admin/payments/configurations",
-
-      icon: Link2,
-
-      badgeAr: "الأقسام والمنتجات",
-      badgeEn: "Sections & Products",
-    },
-
-    {
-      key: "legalDocuments",
-      titleAr: "المحتوى القانوني",
-      titleEn: "Legal Content",
-      descriptionAr: "إدارة الشروط والخصوصية وإشعارات الإلغاء والاسترداد حسب القسم.",
-      descriptionEn: "Manage terms, privacy, cancellation and refund notices per section.",
-      path: "/admin/settings/legal-documents",
-      icon: FileText,
-      badgeAr: "السياسات القانونية",
-      badgeEn: "Legal Policies",
-    },
-    {
-      key: "cancellationPolicies",
-      titleAr: "سياسات الإلغاء المالية",
-      titleEn: "Financial Cancellation Policies",
-      descriptionAr: "إدارة قواعد الإلغاء والاسترداد المالية المهيكلة وإصداراتها.",
-      descriptionEn: "Manage structured, versioned cancellation and refund rules.",
-      path: "/admin/settings/cancellation-policies",
-      icon: Settings2,
-      badgeAr: "القواعد المالية",
-      badgeEn: "Financial Rules",
-    },
-    {
-      key: "transactions",
-
-      titleAr: "عمليات الدفع",
-      titleEn: "Payment Transactions",
-
-      descriptionAr:
-        "متابعة العمليات الناجحة والمعلقة والفاشلة والتحويلات قيد المراجعة.",
-
-      descriptionEn:
-        "Review successful, pending, failed, refunded, and bank transfer transactions.",
-
-      path: "/admin/payments/payment-transactions",
-
-      icon: ReceiptText,
-
-      badgeAr: "السجل المالي",
-      badgeEn: "Financial Records",
-    },
-  ];
-
+function FinancialMetric({ label, value, hint }) {
   return (
-    <div className="container-fluid py-4">
-      <PageHeader
-        titleAr="إدارة الدفع"
-        titleEn="Payment Management"
-        subtitleAr="إدارة طرق الدفع والحسابات البنكية ومزودي الدفع وربطها بالأقسام والمنتجات."
-        subtitleEn="Manage payment methods, bank accounts, providers, and payment assignments."
-      />
-
-      {/* وصف آلية النظام */}
-
-      <section className="mb-4 rounded-3 border bg-light p-4">
-        <div className="d-flex align-items-start gap-3">
-          <div className="rounded-circle bg-success bg-opacity-10 p-3 text-success">
-            <Settings2 size={26} />
-          </div>
-
-          <div>
-            <h2 className="h5 fw-bold mb-2">
-              {isArabic
-                ? "كيف يعمل نظام الدفع؟"
-                : "How does payment management work?"}
-            </h2>
-
-            <p className="mb-0 text-muted">
-              {isArabic
-                ? "أنشئ طريقة الدفع أولًا، ثم أضف الحساب البنكي أو مزود الدفع، وبعد ذلك اربط الطريقة بالقسم أو المنتج الذي يمكنه استخدامها."
-                : "Configure payment methods first, add bank accounts or providers, then assign each method to the appropriate section or product."}
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* خطوات الإعداد */}
-
-      <section className="mb-4">
-        <div className="row g-3">
-          <SetupStep
-            number="1"
-            title={
-              isArabic
-                ? "تهيئة طريقة الدفع"
-                : "Configure Method"
-            }
-            description={
-              isArabic
-                ? "تفعيل التحويل أو مدى أو Visa وغيرها."
-                : "Enable bank transfer, Mada, Visa, and other methods."
-            }
-          />
-
-          <SetupStep
-            number="2"
-            title={
-              isArabic
-                ? "إضافة الحساب أو المزود"
-                : "Add Account or Provider"
-            }
-            description={
-              isArabic
-                ? "إضافة الحساب البنكي أو بيانات HyperPay."
-                : "Add a bank account or HyperPay provider configuration."
-            }
-          />
-
-          <SetupStep
-            number="3"
-            title={
-              isArabic
-                ? "ربط الطريقة"
-                : "Assign Method"
-            }
-            description={
-              isArabic
-                ? "اختيار القسم أو المنتج الذي ستظهر فيه الطريقة."
-                : "Choose the section or product where the method is available."
-            }
-          />
-        </div>
-      </section>
-
-      {/* وحدات إدارة الدفع */}
-
-      <section className="row g-4">
-        {sections.map((section) => {
-          const Icon = section.icon;
-
-          return (
-            <div
-              key={section.key}
-              className="col-12 col-md-6 col-xl-4"
-            >
-              <NavLink
-                to={section.path}
-                className="h-100 w-100 border-0 bg-transparent p-0 text-start"
-              >
-                <article className="card h-100 border-0 shadow-sm transition">
-                  <div className="card-body d-flex flex-column p-4">
-                    <div className="d-flex align-items-start justify-content-between gap-3">
-                      <div className="rounded-3 bg-success bg-opacity-10 p-3 text-success">
-                        <Icon size={28} />
-                      </div>
-
-                      <StatusBadge
-                        value={isArabic ? section.badgeAr : section.badgeEn}
-                        isArabic={isArabic}
-                      />
-                    </div>
-
-                    <h2 className="h5 fw-bold mt-4">
-                      {isArabic
-                        ? section.titleAr
-                        : section.titleEn}
-                    </h2>
-
-                    <p className="flex-grow-1 text-muted">
-                      {isArabic
-                        ? section.descriptionAr
-                        : section.descriptionEn}
-                    </p>
-
-                    <div className="mt-3 fw-bold text-success">
-                      {isArabic
-                        ? "فتح الإدارة ←"
-                        : "Open Management →"}
-                    </div>
-                  </div>
-                </article>
-              </NavLink>
-            </div>
-          );
-        })}
-      </section>
-    </div>
+    <article className="h-100 rounded-app border border-line bg-surface p-app-4 shadow-sm">
+      <p className="mb-2 text-sm text-content-muted">{label}</p>
+      <div className="min-h-8 text-lg font-bold text-content">
+        {Array.isArray(value) ? (
+          <CurrencyAmounts values={value} />
+        ) : (
+          (value ?? "—")
+        )}
+      </div>
+      {hint && <p className="mb-0 mt-2 text-xs text-content-muted">{hint}</p>}
+    </article>
   );
 }
 
-/*
-=====================================================
-Setup Step
-=====================================================
+const creditGrantSummary = (grants = [], isArabic) => {
+  if (!grants.length)
+    return isArabic
+      ? "لا توجد منحة فردية محفوظة"
+      : "No saved individual grants";
+  const custom = grants.filter(
+    (grant) => String(grant?.mode).toUpperCase() === "CUSTOM",
+  ).length;
+  const denied = grants.filter(
+    (grant) => String(grant?.mode).toUpperCase() === "DENY",
+  ).length;
+  const inherited = grants.filter(
+    (grant) => String(grant?.mode || "INHERIT").toUpperCase() === "INHERIT",
+  ).length;
+  const parts = [
+    custom && (isArabic ? `${custom} خاصة` : `${custom} custom`),
+    inherited && (isArabic ? `${inherited} وراثة` : `${inherited} inherited`),
+    denied && (isArabic ? `${denied} منع` : `${denied} denied`),
+  ].filter(Boolean);
+  return isArabic
+    ? `${grants.length} إعدادًا · ${parts.join(" · ")}`
+    : `${grants.length} saved · ${parts.join(" · ")}`;
+};
 
-مكون محلي صغير خاص بالصفحة فقط.
+const commercialAccountType = (user) =>
+  user?.commercialProfile?.accountType || "CUSTOMER";
 
-لا يستحق إنشاء ملف مستقل لأنه:
-- يستخدم مرة واحدة.
-- لا يحتوي منطقًا عامًا.
-- لا يكرر مكونًا موجودًا في المشروع.
-=====================================================
-*/
+function CreditDirectory({ isArabic, onManage, refreshToken }) {
+  const dispatch = useDispatch();
+  const { isSuperAdmin } = useAuthorization();
+  const {
+    usersList = [],
+    total = 0,
+    loading = {},
+    error,
+  } = useSelector((state) => state.users || {});
+  const [filters, setFilters] = useState({
+    page: 1,
+    limit: 20,
+    search: "",
+    accountType: "",
+  });
 
-function SetupStep({
-  number,
-  title,
-  description,
-}) {
-  return (
-    <div className="col-12 col-md-4">
-      <div className="h-100 rounded-3 border bg-white p-3 shadow-sm">
-        <div className="d-flex align-items-start gap-3">
-          <span className="d-flex align-items-center justify-content-center rounded-circle bg-success text-white fw-bold"
-            style={{
-              width: 34,
-              height: 34,
-              flexShrink: 0,
-            }}
-          >
-            {number}
-          </span>
+  useEffect(() => {
+    dispatch(
+      fetchUsers({
+        page: filters.page,
+        limit: filters.limit,
+        search: filters.search,
+        isActive: true,
+      }),
+    );
+  }, [dispatch, filters.limit, filters.page, filters.search, refreshToken]);
 
+  const displayedUsers = useMemo(
+    () =>
+      usersList.filter(
+        (user) =>
+          !filters.accountType ||
+          commercialAccountType(user) === filters.accountType,
+      ),
+    [filters.accountType, usersList],
+  );
+  const columns = useMemo(
+    () => [
+      {
+        header: isArabic ? "المستخدم" : "User",
+        render: (user) => (
           <div>
-            <h3 className="h6 fw-bold mb-1">
-              {title}
-            </h3>
-
-            <p className="small text-muted mb-0">
-              {description}
-            </p>
+            <strong>
+              {[user.firstName, user.lastName].filter(Boolean).join(" ") ||
+                user.username ||
+                "—"}
+            </strong>
+            <div className="small text-muted" dir="ltr">
+              {user.email || "—"}
+            </div>
           </div>
+        ),
+      },
+      {
+        header: isArabic ? "التصنيف والاعتماد" : "Classification and approval",
+        render: (user) => {
+          const type = commercialAccountType(user);
+          const approval =
+            type === "AGENT"
+              ? user.commercialProfile?.agentApprovalStatus || "PENDING"
+              : "NOT_APPLICABLE";
+          return (
+            <div>
+              <strong>
+                {type === "AGENT"
+                  ? isArabic
+                    ? "وكيل"
+                    : "Agent"
+                  : isArabic
+                    ? "عميل"
+                    : "Customer"}
+              </strong>
+              <div className="small text-muted">
+                {type === "AGENT"
+                  ? approval
+                  : isArabic
+                    ? "لا ينطبق"
+                    : "Not applicable"}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        header: isArabic ? "ملخص المنح المحفوظة" : "Saved grants summary",
+        wrap: true,
+        render: (user) => {
+          const grants = user.creditSectionGrants || [];
+          return (
+            <div>
+              <strong>{creditGrantSummary(grants, isArabic)}</strong>
+              <div className="small text-muted">
+                {isArabic
+                  ? "افتح التفاصيل لعرض الإعداد لكل قسم."
+                  : "Open details to review each section."}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        header: isArabic ? "إجراء" : "Action",
+        exportable: false,
+        render: (user) =>
+          isSuperAdmin ? (
+            <ActionButton
+              action="manage"
+              label={
+                isArabic
+                  ? "تفاصيل الأهلية والمنح"
+                  : "Eligibility and grant details"
+              }
+              onClick={() => onManage(user)}
+            />
+          ) : (
+            "—"
+          ),
+      },
+    ],
+    [isArabic, isSuperAdmin, onManage],
+  );
+  const filterConfig = useMemo(
+    () => ({
+      search: {
+        placeholder: isArabic
+          ? "ابحث بالاسم أو البريد"
+          : "Search name or email",
+      },
+      accountType: {
+        type: "select",
+        placeholder: isArabic ? "نوع الحساب" : "Account type",
+        options: [
+          { value: "CUSTOMER", labelAr: "عميل", labelEn: "Customer" },
+          { value: "AGENT", labelAr: "وكيل", labelEn: "Agent" },
+        ],
+      },
+    }),
+    [isArabic],
+  );
+
+  return (
+    <section className="position-relative">
+      <EntityFilter
+        filters={filters}
+        setFilters={(next) =>
+          setFilters((current) => ({
+            ...current,
+            ...(typeof next === "function" ? next(current) : next),
+            page: 1,
+          }))
+        }
+        config={filterConfig}
+      />
+      <LoadingOverlay
+        show={Boolean(loading.fetch)}
+        text={
+          isArabic
+            ? "جارٍ تحميل حسابات الائتمان..."
+            : "Loading credit accounts..."
+        }
+      />
+      <ErrorOverlay show={Boolean(error)} message={error} />
+      {!loading.fetch && !error && (
+        <UniversalTable
+          columns={columns}
+          data={displayedUsers}
+          lang={isArabic ? "ar" : "en"}
+          emptyMessage={
+            isArabic ? "لا توجد حسابات مطابقة" : "No matching accounts"
+          }
+        />
+      )}
+      {!loading.fetch && !error && (
+        <div className="mt-4">
+          <PaginationComponent
+            total={total}
+            page={filters.page}
+            limit={filters.limit}
+            totalPages={Math.max(1, Math.ceil(total / filters.limit))}
+            onPageChange={(page) =>
+              setFilters((current) => ({ ...current, page }))
+            }
+            onLimitChange={(limit) =>
+              setFilters((current) => ({ ...current, page: 1, limit }))
+            }
+          />
         </div>
+      )}
+    </section>
+  );
+}
+
+export default function AdminPaymentManagementPage() {
+  const { i18n } = useTranslation();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const isArabic = (i18n.language || "ar") === "ar";
+  const requestedTab = searchParams.get("tab") || "overview";
+  const activeTab = TAB_KEYS.includes(requestedTab) ? requestedTab : "overview";
+  const [overview, setOverview] = useState(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const [overviewError, setOverviewError] = useState("");
+  const [creditPolicyRevision, setCreditPolicyRevision] = useState(0);
+
+  const tabs = useMemo(
+    () => [
+      {
+        key: "overview",
+        icon: CircleDollarSign,
+        labelAr: "نظرة عامة",
+        labelEn: "Overview",
+      },
+      {
+        key: "debts",
+        icon: HandCoins,
+        labelAr: "المديونيات",
+        labelEn: "Debts",
+      },
+      {
+        key: "collections",
+        icon: Landmark,
+        labelAr: "التحصيل",
+        labelEn: "Collections",
+      },
+      {
+        key: "advance-balances",
+        icon: CreditCard,
+        labelAr: "الأرصدة المقدمة",
+        labelEn: "Advance balances",
+      },
+      { key: "credit", icon: Users, labelAr: "الائتمان", labelEn: "Credit" },
+      {
+        key: "transactions",
+        icon: ReceiptText,
+        labelAr: "المعاملات",
+        labelEn: "Transactions",
+      },
+    ],
+    [],
+  );
+
+  const loadOverview = useCallback(async () => {
+    setOverviewLoading(true);
+    setOverviewError("");
+    try {
+      const [reportsResponse, debtsResponse, balancesResponse] =
+        await Promise.all([
+          apiGetReportsOverview(),
+          apiGetPaymentTransactions({
+            creditDebtReport: true,
+            page: 1,
+            limit: 1,
+          }),
+          apiGetAdminAdvanceBalanceAccounts({ page: 1, limit: 1 }),
+        ]);
+      setOverview({
+        payments: reportsResponse?.data?.data?.reports?.payments || {},
+        debts: debtsResponse?.summary || {},
+        advanceAccounts: balancesResponse?.pagination?.total ?? null,
+      });
+    } catch (error) {
+      setOverviewError(
+        error?.response?.data?.message ||
+          error?.message ||
+          (isArabic
+            ? "تعذر تحميل ملخص المركز المالي"
+            : "Unable to load the financial center summary"),
+      );
+    } finally {
+      setOverviewLoading(false);
+    }
+  }, [isArabic]);
+
+  useEffect(() => {
+    if (activeTab === "overview") loadOverview();
+  }, [activeTab, loadOverview]);
+
+  const openCollections = (params = {}) =>
+    navigate(
+      getTabPath("collections", {
+        collectionOnly: "1",
+        collectionView: "general",
+        ...params,
+      }),
+    );
+
+  const renderOverview = () => {
+    const debtSummary = overview?.debts || {};
+    const cashFlow = overview?.payments?.cashFlowMetrics || {};
+    const pendingProofs =
+      overview?.payments?.bankTransfers?.pendingVerification;
+    return (
+      <section className="position-relative">
+        <LoadingOverlay
+          show={overviewLoading}
+          text={
+            isArabic
+              ? "جارٍ تحميل المؤشرات المالية..."
+              : "Loading financial indicators..."
+          }
+        />
+        <ErrorOverlay show={Boolean(overviewError)} message={overviewError} />
+        {!overviewLoading && !overviewError && (
+          <>
+            <div className="mb-4 rounded-app border border-sky-200 bg-sky-50 p-app-4 text-sm text-sky-950">
+              {isArabic
+                ? "المبالغ المعروضة تفصل العملات: التحصيل الصافي مصدره أحداث CAPTURE/REFUND، والمديونيات مصدرها تقرير CREDIT الكامل قبل Pagination. لا يجمع المركز العملات أو يعيد احتساب الحركة نفسها."
+                : "Amounts remain separated by currency: net collection comes from CAPTURE/REFUND events, while debts come from the complete pre-pagination CREDIT report. The center neither combines currencies nor recounts the same movement."}
+            </div>
+            <div className="row g-3">
+              <div className="col-12 col-sm-6 col-xl-4">
+                <FinancialMetric
+                  label={
+                    isArabic
+                      ? "صافي التحصيل المعتمد"
+                      : "Net confirmed collection"
+                  }
+                  value={cashFlow.netCollected}
+                  hint={
+                    isArabic
+                      ? "جميع طرق الدفع؛ بعد الاستردادات المؤكدة."
+                      : "All payment methods, net of confirmed refunds."
+                  }
+                />
+              </div>
+              <div className="col-12 col-sm-6 col-xl-4">
+                <FinancialMetric
+                  label={isArabic ? "تحصيل CREDIT" : "CREDIT collections"}
+                  value={debtSummary.totalCollectedByCurrency}
+                  hint={
+                    isArabic
+                      ? "من تقرير المديونيات المعتمد."
+                      : "From the authoritative debt report."
+                  }
+                />
+              </div>
+              <div className="col-12 col-sm-6 col-xl-4">
+                <FinancialMetric
+                  label={
+                    isArabic
+                      ? "المتبقي من مديونيات CREDIT"
+                      : "Outstanding CREDIT debt"
+                  }
+                  value={debtSummary.totalRemainingByCurrency}
+                  hint={
+                    isArabic
+                      ? "نتائج البحث كاملة قبل Pagination."
+                      : "Full result before pagination."
+                  }
+                />
+              </div>
+              <div className="col-12 col-sm-6 col-xl-4">
+                <FinancialMetric
+                  label={isArabic ? "مديونيات متأخرة" : "Overdue debts"}
+                  value={debtSummary.statusCounts?.OVERDUE ?? "—"}
+                  hint={
+                    isArabic
+                      ? "عدد معاملات CREDIT المتأخرة."
+                      : "Count of overdue CREDIT transactions."
+                  }
+                />
+              </div>
+              <div className="col-12 col-sm-6 col-xl-4">
+                <FinancialMetric
+                  label={
+                    isArabic
+                      ? "إثباتات تحويل بانتظار المراجعة"
+                      : "Bank proofs pending review"
+                  }
+                  value={pendingProofs ?? "—"}
+                  hint={
+                    isArabic
+                      ? "من تقرير التحويلات البنكية."
+                      : "From the bank-transfer report."
+                  }
+                />
+              </div>
+              <div className="col-12 col-sm-6 col-xl-4">
+                <FinancialMetric
+                  label={
+                    isArabic
+                      ? "حسابات الرصيد المقدم"
+                      : "Advance-balance accounts"
+                  }
+                  value={overview?.advanceAccounts ?? "—"}
+                  hint={
+                    isArabic
+                      ? "عدد الحسابات فقط؛ لا يُجمع رصيد صفحات القائمة."
+                      : "Account count only; paged balances are never summed."
+                  }
+                />
+              </div>
+            </div>
+            <div className="mt-4 d-flex flex-wrap gap-2">
+              <ActionButton
+                action="view"
+                label={isArabic ? "فتح المديونيات" : "Open debts"}
+                onClick={() =>
+                  navigate(getTabPath("debts", { creditDebtReport: "1" }))
+                }
+              />
+              <ActionButton
+                action="manage"
+                label={isArabic ? "مراجعة الإثباتات" : "Review proofs"}
+                onClick={() =>
+                  openCollections({
+                    collectionView: "proofs",
+                    status: "PENDING_VERIFICATION",
+                    paymentMethodCode: "BANK_TRANSFER",
+                  })
+                }
+              />
+              <ActionButton
+                action="view"
+                label={
+                  isArabic ? "التقرير المالي الكامل" : "Full financial report"
+                }
+                onClick={() => navigate("/admin/reports")}
+              />
+            </div>
+          </>
+        )}
+      </section>
+    );
+  };
+
+  const renderCollections = () => {
+    const requestedView = searchParams.get("collectionView") || "credit";
+    const collectionView = ["credit", "general", "proofs"].includes(
+      requestedView,
+    )
+      ? requestedView
+      : "credit";
+    const collectionTabs = [
+      {
+        value: "credit",
+        labelAr: "تحصيل مديونيات CREDIT",
+        labelEn: "CREDIT debt collection",
+      },
+      {
+        value: "general",
+        labelAr: "التحصيل العام المعتمد",
+        labelEn: "Confirmed general collection",
+      },
+      {
+        value: "proofs",
+        labelAr: "إثباتات قيد المراجعة",
+        labelEn: "Proofs pending review",
+      },
+    ];
+    const viewPath = (view) =>
+      getTabPath(
+        "collections",
+        view === "credit"
+          ? { collectionView: view }
+          : view === "general"
+            ? { collectionView: view, collectionOnly: "1", status: "CAPTURED" }
+            : {
+                collectionView: view,
+                collectionOnly: "1",
+                status: "PENDING_VERIFICATION",
+                paymentMethodCode: "BANK_TRANSFER",
+              },
+      );
+    return (
+      <>
+        <section className="mb-4 rounded-app border border-line bg-surface-muted p-app-4">
+          <h2 className="mb-2 text-base font-bold text-content">
+            {isArabic
+              ? "مساحة التحصيل والمراجعة"
+              : "Collection and review workspace"}
+          </h2>
+          <p className="mb-0 text-sm text-content-muted">
+            {isArabic
+              ? "تقرير CREDIT يعرض أصل الدين والمحصل والمتبقي من العلاقة المعتمدة. التحصيل العام مقتصر على النقد والتحويلات المؤكدة؛ أما الإثباتات المعلقة فلا تدخل ضمن المحصل."
+              : "The CREDIT report uses the authoritative debt relationship for original, collected, and outstanding amounts. General collection is limited to confirmed cash and bank payments; pending proofs never count as collected."}
+          </p>
+        </section>
+        <div className="mb-4">
+          <UniversalTabs
+            value={collectionView}
+            variant="pills"
+            dir={isArabic ? "rtl" : "ltr"}
+            ariaLabel={isArabic ? "أقسام التحصيل" : "Collection sections"}
+            items={collectionTabs.map((item) => ({
+              value: item.value,
+              label: isArabic ? item.labelAr : item.labelEn,
+              to: viewPath(item.value),
+            }))}
+          />
+        </div>
+        {collectionView === "credit" && (
+          <AdminPaymentTransactionsPage
+            key="collection-credit-debts"
+            financialScope="debts"
+          />
+        )}
+        {collectionView === "general" && (
+          <AdminPaymentTransactionsPage
+            key={`collection-general-${searchParams.toString()}`}
+            financialScope="collections"
+          />
+        )}
+        {collectionView === "proofs" && (
+          <AdminPaymentTransactionsPage
+            key={`collection-proofs-${searchParams.toString()}`}
+            financialScope="collections"
+          />
+        )}
+      </>
+    );
+  };
+
+  const renderCredit = () => {
+    const requestedView = searchParams.get("creditView") || "accounts";
+    const creditView = ["accounts", "policies"].includes(requestedView)
+      ? requestedView
+      : "accounts";
+    const creditTabs = [
+      {
+        value: "accounts",
+        labelAr: "الحسابات والمنح",
+        labelEn: "Accounts and grants",
+      },
+      {
+        value: "policies",
+        labelAr: "سياسات الأقسام",
+        labelEn: "Section policies",
+      },
+    ];
+    return (
+      <>
+        <section className="mb-4 rounded-app border border-line bg-surface-muted p-app-4">
+          <h2 className="mb-2 text-base font-bold text-content">
+            {isArabic ? "حدود ومنح CREDIT" : "CREDIT limits and grants"}
+          </h2>
+          <p className="mb-3 text-sm text-content-muted">
+            {isArabic
+              ? "اعتماد الوكيل وتفعيل سياسة القسم والمنحة الفردية شروط مستقلة: الوكيل يحتاج APPROVED، والمنحة الخاصة لا تتجاوز سياسة CREDIT المعطلة. يفتح الإجراء نموذج المستخدم الحالي ليعرض الأهلية الفعلية والحقل المسبب من Backend."
+              : "Agent approval, section policy enablement, and the individual grant are independent: an agent needs APPROVED, and a custom grant cannot override a disabled CREDIT policy. The action opens the existing user form with backend eligibility and its blocking field."}
+          </p>
+          <div className="d-flex flex-wrap gap-2">
+            <ActionButton
+              action="manage"
+              label={
+                isArabic ? "إدارة حسابات المستخدمين" : "Manage user credit"
+              }
+              onClick={() => navigate("/admin/users")}
+            />
+            <ActionButton
+              action="manage"
+              label={
+                isArabic
+                  ? "سياسات CREDIT حسب القسم"
+                  : "CREDIT policies by section"
+              }
+              onClick={() =>
+                navigate(getTabPath("credit", { creditView: "policies" }))
+              }
+            />
+          </div>
+        </section>
+        <div className="mb-4">
+          <UniversalTabs
+            value={creditView}
+            variant="pills"
+            dir={isArabic ? "rtl" : "ltr"}
+            ariaLabel={isArabic ? "أقسام الائتمان" : "Credit sections"}
+            items={creditTabs.map((item) => ({
+              value: item.value,
+              label: isArabic ? item.labelAr : item.labelEn,
+              to: getTabPath("credit", { creditView: item.value }),
+            }))}
+          />
+        </div>
+        {creditView === "accounts" ? (
+          <CreditDirectory
+            key={`credit-accounts-${creditPolicyRevision}`}
+            isArabic={isArabic}
+            refreshToken={creditPolicyRevision}
+            onManage={(user) =>
+              navigate(
+                `/admin/users?openUserId=${encodeURIComponent(user._id)}&manageCredit=1`,
+              )
+            }
+          />
+        ) : (
+          <section className="rounded-app border border-line bg-surface p-app-4">
+            <p className="mb-4 text-sm text-content-muted">
+              {isArabic
+                ? "هذه هي السياسة الافتراضية للقسم. لا تغيّر المنح الفردية INHERIT / CUSTOM / DENY، وتُعاد الأهلية الفعلية من Backend عند فتح تفاصيل المستخدم."
+                : "This is the section default policy. It does not change saved INHERIT / CUSTOM / DENY grants; effective eligibility is recalculated by the backend when user details are opened."}
+            </p>
+            <AdminPaymentConfigurationsPage
+              creditOnly
+              embedded
+              onCreditPolicySaved={() =>
+                setCreditPolicyRevision((revision) => revision + 1)
+              }
+            />
+          </section>
+        )}
+      </>
+    );
+  };
+
+  return (
+    <div className="container-fluid py-4" dir={isArabic ? "rtl" : "ltr"}>
+      <PageHeader
+        titleAr="المركز المالي"
+        titleEn="Financial Operations Center"
+        subtitleAr="متابعة المديونيات والتحصيل والأرصدة والائتمان والمعاملات من مصدرها التشغيلي المعتمد."
+        subtitleEn="Monitor debts, collections, balances, credit, and transactions from their authoritative operational sources."
+        actions={
+          activeTab === "overview" ? (
+            <ActionButton
+              action="retry"
+              label={isArabic ? "تحديث المؤشرات" : "Refresh indicators"}
+              onClick={loadOverview}
+              loading={overviewLoading}
+            />
+          ) : null
+        }
+      />
+
+      <div className="mb-4">
+        <UniversalTabs
+          value={activeTab}
+          variant="underline"
+          dir={isArabic ? "rtl" : "ltr"}
+          ariaLabel={
+            isArabic ? "تبويبات المركز المالي" : "Financial center tabs"
+          }
+          items={tabs.map((tab) => {
+            const params =
+              tab.key === "debts"
+                ? { creditDebtReport: "1" }
+                : tab.key === "collections"
+                  ? { collectionView: "credit" }
+                  : {};
+            return {
+              value: tab.key,
+              label: isArabic ? tab.labelAr : tab.labelEn,
+              icon: tab.icon,
+              to: getTabPath(tab.key, params),
+            };
+          })}
+        />
       </div>
+
+      {activeTab === "overview" && renderOverview()}
+      {activeTab === "debts" && (
+        <AdminPaymentTransactionsPage key="debts" financialScope="debts" />
+      )}
+      {activeTab === "collections" && renderCollections()}
+      {activeTab === "advance-balances" && <AdminAdvanceBalancesPage />}
+      {activeTab === "credit" && renderCredit()}
+      {activeTab === "transactions" && (
+        <AdminPaymentTransactionsPage
+          key="transactions"
+          financialScope="transactions"
+        />
+      )}
     </div>
   );
 }

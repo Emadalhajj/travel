@@ -12,6 +12,7 @@ import BankAccount from "../../models/payments/bank-account-model.js";
 import TripDeparture from "../../models/transportition/trip-departure-model.js";
 import { TRIP_DEPARTURE_STATUS } from "../../constants/trips/trip-departure.constants.js";
 import { TRIP_SOURCES } from "../../constants/trips/trip.constants.js";
+import { getCompatibleTransportTypesForTrip } from "../transports/transport-capacity-service.js";
 
 const MAX_LIMIT = 100;
 
@@ -48,7 +49,20 @@ export const ADMIN_LOOKUP_DEFINITIONS = Object.freeze({
       };
     },
   },
-  transports: { model: Transport, fields: "nameAr nameEn pricingPolicy.couponEligible" },
+  // Departure scheduling validates the selected vehicle's capacity in the
+  // client before submission, so this lookup must include the authoritative
+  // persisted capacity rather than making an absent field look like zero.
+  transports: {
+    model: Transport,
+    fields: "nameAr nameEn capacity vehicleType",
+    map: (row) => ({
+      _id: row._id,
+      nameAr: row.nameAr || "",
+      nameEn: row.nameEn || "",
+      capacity: Number(row.capacity || 0),
+      vehicleType: row.vehicleType || "",
+    }),
+  },
   "vehicle-rentals": { model: VehicleRental, fields: "nameAr nameEn pricingPolicy.couponEligible" },
   "extra-services": { model: ExtraService, fields: "nameAr nameEn pricingPolicy.couponEligible" },
   visas: { model: Visa, fields: "name.ar name.en pricingPolicy.couponEligible" },
@@ -75,6 +89,7 @@ const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$
 export async function getAdminLookupService({
   type,
   search,
+  tripType,
   limit = 100,
   definitionsMap = ADMIN_LOOKUP_DEFINITIONS,
 }) {
@@ -91,6 +106,10 @@ export async function getAdminLookupService({
     isDeleted: { $ne: true },
     ...(definition.query?.() || {}),
   };
+  if (type === "transports" && tripType) {
+    const vehicleTypes = getCompatibleTransportTypesForTrip(tripType);
+    if (vehicleTypes) query.vehicleType = { $in: vehicleTypes };
+  }
   if (search) {
     const pattern = new RegExp(escapeRegex(search), "i");
     query.$or = type === "visas"

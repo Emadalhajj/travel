@@ -19,6 +19,7 @@ jest.mock("react-redux", () => ({
 }));
 
 jest.mock("react-i18next", () => ({
+  ...jest.requireActual("react-i18next"),
   useTranslation: () => ({
     t: (key, fallback) => {
       if (mockLanguage.current !== "en") return fallback;
@@ -130,6 +131,28 @@ test("continues to render program cards and preserves detail navigation", () => 
   expect(screen.getAllByTestId("program-card")).toHaveLength(2);
   fireEvent.click(screen.getAllByRole("button", { name: "View program" })[0]);
   expect(mockNavigate).toHaveBeenCalledWith("/programs/program-1");
+});
+
+test("filters public programs by the entered search text", () => {
+  renderPage(
+    {
+      programs: [
+        { _id: "program-1", nameEn: "Makkah Stay" },
+        { _id: "program-2", nameEn: "Madinah Visit" },
+      ],
+      loading: false,
+      error: null,
+    },
+    "en",
+  );
+
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search programs" }), {
+    target: { value: "Makkah" },
+  });
+
+  expect(screen.getAllByTestId("program-card")).toHaveLength(1);
+  expect(screen.getByText("Makkah Stay")).toBeInTheDocument();
+  expect(screen.queryByText("Madinah Visit")).not.toBeInTheDocument();
 });
 
 test("preserves fetch-on-mount and clear-error-on-unmount behavior", () => {

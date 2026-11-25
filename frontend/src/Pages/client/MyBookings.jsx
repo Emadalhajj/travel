@@ -17,6 +17,9 @@ import BookingFulfillmentTimeline from "../../Components/shared/booking/BookingF
 import ActionButton from "../../Components/common/buttons/ActionButton";
 import StatusBadge from "../../Components/shared/common/StatusBadge";
 import MyBookingsTabs from "../../Components/shared/booking/MyBookingsTabs";
+import CustomerAccountDashboard from "../../Components/shared/booking/CustomerAccountDashboard";
+import { formatPrice } from "../../Utils/roundPrice";
+import PublicPageLayout from "../../Components/layout/PublicPageLayout";
 
 export default function MyBookings() {
   const dispatch = useDispatch();
@@ -38,116 +41,122 @@ export default function MyBookings() {
   }, [dispatch]);
 
   return (
-    <main
-      className="min-h-screen bg-slate-50 px-4 py-8"
-      dir={isArabic ? "rtl" : "ltr"}
-    >
-      <div className="mx-auto max-w-5xl">
-        <MyBookingsTabs isArabic={isArabic} />
-        <div className="mb-6">
-          <p className="text-sm font-semibold text-emerald-700">
-            {isArabic ? "حجوزاتي" : "My Bookings"}
-          </p>
-          <h1 className="mt-2 text-2xl font-bold text-slate-900">
-            {isArabic ? "عرض حجوزاتي" : "Your bookings"}
-          </h1>
+    <PublicPageLayout containerClassName="max-w-6xl">
+      <MyBookingsTabs isArabic={isArabic} />
+      <div className="mb-6">
+        <p className="text-sm font-semibold text-emerald-700">
+          {isArabic ? "حجوزاتي" : "My Bookings"}
+        </p>
+        <h1 className="mt-2 text-2xl font-bold text-slate-900">
+          {isArabic ? "عرض حجوزاتي" : "Your bookings"}
+        </h1>
+      </div>
+
+      <CustomerAccountDashboard view="bookings" onNavigate={navigate} />
+
+      {(loading || pendingLoading) && (
+        <div className="rounded-xl border border-slate-100 bg-white p-5 text-slate-600">
+          {isArabic ? "جاري تحميل الحجوزات..." : "Loading bookings..."}
         </div>
+      )}
 
-        {(loading || pendingLoading) && (
-          <div className="rounded-xl border border-slate-100 bg-white p-5 text-slate-600">
-            {isArabic ? "جاري تحميل الحجوزات..." : "Loading bookings..."}
+      {!loading && error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-red-700">
+          {error}
+        </div>
+      )}
+
+      {!pendingLoading && pendingError && (
+        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-5 text-red-700">
+          {pendingError}
+        </div>
+      )}
+
+      {!pendingLoading && !pendingError && pendingBookings.length > 0 && (
+        <section
+          className="mb-6 space-y-4"
+          aria-labelledby="pending-transfer-title"
+        >
+          <div>
+            <h2
+              id="pending-transfer-title"
+              className="text-lg font-bold text-slate-900"
+            >
+              {isArabic
+                ? "طلبات بانتظار مراجعة الحوالة"
+                : "Transfers pending review"}
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              {isArabic
+                ? "تم استلام إثبات التحويل، وسيظهر الحجز النهائي بعد اعتماد الإدارة."
+                : "Transfer proof was received. The final booking will appear after it is approved."}
+            </p>
           </div>
-        )}
-
-        {!loading && error && (
-          <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-red-700">
-            {error}
-          </div>
-        )}
-
-        {!pendingLoading && pendingError && (
-          <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-5 text-red-700">
-            {pendingError}
-          </div>
-        )}
-
-        {!pendingLoading && !pendingError && pendingBookings.length > 0 && (
-          <section
-            className="mb-6 space-y-4"
-            aria-labelledby="pending-transfer-title"
-          >
-            <div>
-              <h2
-                id="pending-transfer-title"
-                className="text-lg font-bold text-slate-900"
-              >
-                {isArabic
-                  ? "طلبات بانتظار مراجعة الحوالة"
-                  : "Transfers pending review"}
-              </h2>
-              <p className="mt-1 text-sm text-slate-500">
-                {isArabic
-                  ? "تم استلام إثبات التحويل، وسيظهر الحجز النهائي بعد اعتماد الإدارة."
-                  : "Transfer proof was received. The final booking will appear after it is approved."}
-              </p>
-            </div>
-            {pendingBookings.map((draft) => (
-              <article
-                key={draft._id}
-                className="rounded-xl border border-amber-200 bg-amber-50 p-5 shadow-sm"
-              >
-                <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-                  <div>
-                    <p className="text-xs font-semibold text-amber-700">
-                      {isArabic ? "رقم طلب الحجز" : "Booking request number"}
-                    </p>
-                    <h3 className="mt-1 font-bold text-slate-900">
-                      {draft._id}
-                    </h3>
-                    <div className="mt-3 flex flex-wrap gap-2 text-sm">
-                      <span className="rounded-full bg-amber-100 px-3 py-1 font-semibold text-amber-800">
-                        {isArabic
-                          ? "بانتظار مراجعة الحوالة"
-                          : "Transfer pending review"}
-                      </span>
-                      {draft.paymentReference && (
-                        <span className="rounded-full bg-white px-3 py-1 text-slate-700">
-                          {isArabic ? "المرجع:" : "Reference:"}{" "}
-                          {draft.paymentReference}
-                        </span>
-                      )}
+          {pendingBookings.map((draft) => (
+            <article
+              key={draft._id}
+              className="rounded-xl border border-amber-200 bg-amber-50 p-5 shadow-sm"
+            >
+              <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                <div>
+                  <p className="text-xs font-semibold text-amber-700">
+                    {isArabic ? "رقم طلب الحجز" : "Booking request number"}
+                  </p>
+                  <h3 className="mt-1 font-bold text-slate-900">{draft._id}</h3>
+                  <div className="mt-3 flex flex-wrap gap-2 text-sm">
+                    <span className="rounded-full bg-amber-100 px-3 py-1 font-semibold text-amber-800">
+                      {isArabic
+                        ? "بانتظار مراجعة الحوالة"
+                        : "Transfer pending review"}
+                    </span>
+                    {draft.paymentReference && (
                       <span className="rounded-full bg-white px-3 py-1 text-slate-700">
-                        {draft.pricing?.total || 0}{" "}
-                        {draft.pricing?.currency || "SAR"}
+                        {isArabic ? "المرجع:" : "Reference:"}{" "}
+                        {draft.paymentReference}
                       </span>
-                    </div>
+                    )}
+                    <span className="rounded-full bg-white px-3 py-1 text-slate-700">
+                      {draft.pricing?.total || 0}{" "}
+                      {draft.pricing?.currency || "SAR"}
+                    </span>
                   </div>
-                  <ActionButton
-                    action="view"
-                    showLabel
-                    label={isArabic ? "عرض الطلب" : "View request"}
-                    onClick={() => navigate(`/draft-booking/${draft._id}`)}
-                  />
                 </div>
-              </article>
-            ))}
-          </section>
+                <ActionButton
+                  action="view"
+                  showLabel
+                  label={isArabic ? "عرض الطلب" : "View request"}
+                  onClick={() => navigate(`/draft-booking/${draft._id}`)}
+                />
+              </div>
+            </article>
+          ))}
+        </section>
+      )}
+
+      {!loading &&
+        !pendingLoading &&
+        !error &&
+        !pendingError &&
+        bookings.length === 0 &&
+        pendingBookings.length === 0 && (
+          <div className="rounded-xl border border-slate-100 bg-white p-5 text-slate-600">
+            {isArabic ? "لا توجد حجوزات حتى الآن." : "No bookings yet."}
+          </div>
         )}
 
-        {!loading &&
-          !pendingLoading &&
-          !error &&
-          !pendingError &&
-          bookings.length === 0 &&
-          pendingBookings.length === 0 && (
-            <div className="rounded-xl border border-slate-100 bg-white p-5 text-slate-600">
-              {isArabic ? "لا توجد حجوزات حتى الآن." : "No bookings yet."}
-            </div>
-          )}
+      {!loading && !error && bookings.length > 0 && (
+        <div className="space-y-4">
+          {bookings.map((booking) => {
+            const currency = booking.pricing?.currency || "SAR";
+            const totalAmount = Number(
+              booking.pricing?.totalPrice ?? booking.pricing?.total ?? 0,
+            );
+            const paidAmount = Number(booking.paidAmount ?? 0);
+            const remainingAmount = Number(
+              booking.remainingAmount ?? Math.max(totalAmount - paidAmount, 0),
+            );
 
-        {!loading && !error && bookings.length > 0 && (
-          <div className="space-y-4">
-            {bookings.map((booking) => (
+            return (
               <article
                 key={booking._id}
                 className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm"
@@ -193,9 +202,15 @@ export default function MyBookings() {
                   />
                   <InfoItem
                     label={isArabic ? "الإجمالي" : "Total"}
-                    value={`${booking.pricing?.totalPrice || booking.pricing?.total || 0} ${
-                      booking.pricing?.currency || "SAR"
-                    }`}
+                    value={formatPrice(totalAmount, currency)}
+                  />
+                  <InfoItem
+                    label={isArabic ? "المدفوع" : "Paid"}
+                    value={formatPrice(paidAmount, currency)}
+                  />
+                  <InfoItem
+                    label={isArabic ? "المتبقي" : "Remaining"}
+                    value={formatPrice(remainingAmount, currency)}
                   />
                 </div>
 
@@ -218,11 +233,11 @@ export default function MyBookings() {
                   />
                 </section>
               </article>
-            ))}
-          </div>
-        )}
-      </div>
-    </main>
+            );
+          })}
+        </div>
+      )}
+    </PublicPageLayout>
   );
 }
 

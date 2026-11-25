@@ -146,9 +146,15 @@ export const BOOKING_REQUIREMENTS = Object.freeze({
   },
   EXTRA_SERVICE: {
     customer: section(),
-    travelers: section({ visible: false, required: false }),
+    travelers: section({ fixedCount: true }),
     hosts: section({ visible: false, required: false }),
-    travelerFields: {},
+    travelerFields: basicTravelerFields({ whatsapp: true }),
+    travelersLabelAr: "المستفيد",
+    travelersLabelEn: "Beneficiary",
+    travelersTitleAr: "بيانات المستفيدين",
+    travelersTitleEn: "Beneficiary Information",
+    whatsappLabelAr: "رقم الجوال",
+    whatsappLabelEn: "Mobile number",
     documents: {},
   },
 });

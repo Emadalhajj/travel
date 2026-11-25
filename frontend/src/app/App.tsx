@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect } from "react";
+import React, { lazy, Suspense, useEffect, useRef } from "react";
 import "./App.css";
 import { Navigate, Outlet, Route, Routes, useParams } from "react-router-dom";
 import { ToastContainer } from "react-toastify";
@@ -39,7 +39,9 @@ const PasswordRecoveryPage = lazy(
 );
 const MyBookings = lazy(() => import("../Pages/client/MyBookings"));
 const Profile = lazy(() => import("../Pages/client/Profile"));
-const NotificationsPage = lazy(() => import("../Pages/client/NotificationsPage"));
+const NotificationsPage = lazy(
+  () => import("../Pages/client/NotificationsPage"),
+);
 const AdminUsersPage = lazy(
   () => import("../Pages/admin/Users/AdminUsersPage"),
 );
@@ -97,6 +99,9 @@ const PublicDraftBookingDetailsPage = lazy(
 const PublicBookingPaymentPage = lazy(
   () => import("../Pages/public/booking/PublicBookingPaymentPage"),
 );
+const PublicBookingLegalTermsPage = lazy(
+  () => import("../Pages/public/booking/PublicBookingLegalTermsPage"),
+);
 
 const PublicBankTransferProofPage = lazy(
   () => import("../Pages/public/payment/PublicBankTransferProofPage"),
@@ -119,7 +124,7 @@ const AdminBankAccountsPage = lazy(
   () => import("../Pages/admin/payments/AdminBankAccountsPage"),
 );
 const AdminPaymentManagementPage = lazy(
-  () => import("../Pages/admin/payments/AdminPaymentManagementPage"),
+  () => import("../Pages/admin/payments/AdminPaymentManagementPage.jsx"),
 );
 
 const AdminPaymentMethodsPage = lazy(
@@ -139,8 +144,17 @@ const AdminPaymentTransactionsPage = lazy(
 const AdminPaymentTransactionDetailsPage = lazy(
   () => import("../Pages/admin/payments/AdminPaymentTransactionDetailsPage"),
 );
+const AdminAdvanceBalancesPage = lazy(
+  () => import("../Pages/admin/payments/AdminAdvanceBalancesPage"),
+);
 const AdminLegalDocumentsPage = lazy(
   () => import("../Pages/admin/settings/AdminLegalDocumentsPage"),
+);
+const AdminLegalDocumentFormPage = lazy(
+  () => import("../Pages/admin/settings/AdminLegalDocumentFormPage"),
+);
+const AdminLegalDocumentDetailsPage = lazy(
+  () => import("../Pages/admin/settings/AdminLegalDocumentDetailsPage"),
 );
 const AdminCancellationPoliciesPage = lazy(
   () => import("../Pages/admin/settings/AdminCancellationPoliciesPage"),
@@ -183,7 +197,7 @@ const OfficialLetterEditorPage = lazy(
 );
 const NotFoundPage = lazy(() => import("../Pages/NotFoundPage"));
 
-function LegacyBookingWizardRedirect(): JSX.Element {
+function LegacyBookingWizardRedirect(): React.ReactElement {
   const { programId } = useParams();
   return (
     <Navigate
@@ -193,7 +207,7 @@ function LegacyBookingWizardRedirect(): JSX.Element {
   );
 }
 
-function LegacyAdminHotelRoomsRedirect(): JSX.Element {
+function LegacyAdminHotelRoomsRedirect(): React.ReactElement {
   const { hotelId } = useParams();
   return (
     <Navigate
@@ -205,11 +219,26 @@ function LegacyAdminHotelRoomsRedirect(): JSX.Element {
 
 function App() {
   const dispatch = useDispatch();
-  const bootstrapStatus = useSelector((state: any) => state.auth.bootstrapStatus);
+  const bootstrapStatus = useSelector(
+    (state: any) => state.auth.bootstrapStatus,
+  );
+  const bootstrapRetryAttempt = useRef(0);
 
   useEffect(() => {
     if (bootstrapStatus === "idle") {
+      bootstrapRetryAttempt.current = 0;
       dispatch(fetchCurrentUser() as any);
+    }
+    if (bootstrapStatus === "retryable") {
+      const delay = Math.min(1000 * 2 ** bootstrapRetryAttempt.current, 30_000);
+      bootstrapRetryAttempt.current += 1;
+      const retry = window.setTimeout(() => {
+        dispatch(fetchCurrentUser() as any);
+      }, delay);
+      return () => window.clearTimeout(retry);
+    }
+    if (bootstrapStatus === "resolved") {
+      bootstrapRetryAttempt.current = 0;
     }
   }, [bootstrapStatus, dispatch]);
 
@@ -242,7 +271,11 @@ function App() {
         />
         <Route
           path="/profile"
-          element={<ProtectedRoute><Profile /></ProtectedRoute>}
+          element={
+            <ProtectedRoute>
+              <Profile />
+            </ProtectedRoute>
+          }
         />
         <Route path="/programs" element={<PublicProgramListPage />} />
         <Route path="/programs/:id" element={<PublicProgramDetailsPage />} />
@@ -272,72 +305,86 @@ function App() {
           path="/services/extras"
           element={<PublicServiceCatalogPage serviceType="extras" />}
         />
-        <Route element={<ProtectedRoute><Outlet /></ProtectedRoute>}>
         <Route
-          path="/booking/program/:programId"
-          element={<PublicBookingPage />}
-        />
-        <Route
-          path="/booking/success/:bookingId"
-          element={<PublicBookingSuccessPage />}
-        />
-        <Route path="/my-bookings" element={<MyBookings />} />
-        <Route path="/notifications" element={<NotificationsPage />} />
-        <Route
-          path="/booking/:bookingId"
-          element={<PublicBookingDetailsPage />}
-        />
-        <Route
-          path="/my-draft-bookings"
-          element={<PublicMyDraftBookingsPage />}
-        />
-        <Route
-          path="/custom-package-builder"
-          element={<PublicCustomPackageBuilderPage />}
-        />
-        <Route
-          path="/custom-package"
-          element={<PublicCustomPackageBuilderPage />}
-        />
-        <Route
-          path="/booking-wizard"
-          element={<LegacyBookingWizardRedirect />}
-        />
-        <Route
-          path="/booking-wizard/program/:programId"
-          element={<LegacyBookingWizardRedirect />}
-        />
-        <Route
-          path="/draft-booking/:draftId"
-          element={<PublicDraftBookingDetailsPage />}
-        />
-        <Route
-          path="/booking/payment/:draftId"
-          element={<PublicBookingPaymentPage />}
-        />
-        <Route
-          path="/booking/payment/:draftId/bank-transfer/:transactionId"
-          element={<PublicBankTransferProofPage />}
-        />
-        <Route
-          path="/booking/payment/:draftId/result"
-          element={<PublicPaymentResultPage />}
-        />
+          element={
+            <ProtectedRoute>
+              <Outlet />
+            </ProtectedRoute>
+          }
+        >
+          <Route
+            path="/booking/program/:programId"
+            element={<PublicBookingPage />}
+          />
+          <Route
+            path="/booking/success/:bookingId"
+            element={<PublicBookingSuccessPage />}
+          />
+          <Route path="/my-bookings" element={<MyBookings />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
+          <Route
+            path="/booking/:bookingId"
+            element={<PublicBookingDetailsPage />}
+          />
+          <Route
+            path="/my-draft-bookings"
+            element={<PublicMyDraftBookingsPage />}
+          />
+          <Route
+            path="/custom-package-builder"
+            element={<PublicCustomPackageBuilderPage />}
+          />
+          <Route
+            path="/custom-package"
+            element={<PublicCustomPackageBuilderPage />}
+          />
+          <Route
+            path="/booking-wizard"
+            element={<LegacyBookingWizardRedirect />}
+          />
+          <Route
+            path="/booking-wizard/program/:programId"
+            element={<LegacyBookingWizardRedirect />}
+          />
+          <Route
+            path="/draft-booking/:draftId"
+            element={<PublicDraftBookingDetailsPage />}
+          />
+          <Route
+            path="/booking/payment/:draftId"
+            element={<PublicBookingPaymentPage />}
+          />
+          <Route
+            path="/booking/payment/:draftId/legal-terms"
+            element={<PublicBookingLegalTermsPage />}
+          />
+          <Route
+            path="/booking/payment/:draftId/bank-transfer/:transactionId"
+            element={<PublicBankTransferProofPage />}
+          />
+          <Route
+            path="/payment/bank-transfer/:transactionId/proof"
+            element={<PublicBankTransferProofPage />}
+          />
+          <Route
+            path="/booking/payment/:draftId/result"
+            element={<PublicPaymentResultPage />}
+          />
 
-        <Route
-          path="/booking/custom/:draftId/customer"
-          element={<PublicCustomBookingCustomerPage />}
-        />
+          <Route
+            path="/booking/custom/:draftId/customer"
+            element={<PublicCustomBookingCustomerPage />}
+          />
 
-        <Route
-          path="/booking/draft/:draftId/details"
-          element={<PublicBookingPartyPage />}
-        />
+          <Route
+            path="/booking/draft/:draftId/details"
+            element={<PublicBookingPartyPage />}
+          />
 
-        <Route
-          path="/booking/custom/:draftId/travelers"
-          element={<PublicCustomBookingTravelersPage />}
-        />
+          <Route
+            path="/booking/custom/:draftId/travelers"
+            element={<PublicCustomBookingTravelersPage />}
+          />
         </Route>
 
         {/* Admin Routes توحيد المسارات تحت /admin/... */}
@@ -414,6 +461,10 @@ function App() {
           />
           <Route path="payments" element={<AdminPaymentManagementPage />} />
           <Route
+            path="payments/advance-balances"
+            element={<AdminAdvanceBalancesPage />}
+          />
+          <Route
             path="payments/methods"
             element={<AdminPaymentMethodsPage />}
           />
@@ -425,12 +476,52 @@ function App() {
             path="payments/configurations"
             element={<AdminPaymentConfigurationsPage />}
           />
-          <Route path="settings/legal-documents" element={<AdminLegalDocumentsPage />} />
-          <Route path="settings/cancellation-policies" element={<AdminCancellationPoliciesPage />} />
-          <Route path="settings/cancellation-policies/new" element={<AdminCancellationPolicyFormPage mode="create" />} />
-          <Route path="settings/cancellation-policies/:policyId/clone" element={<AdminCancellationPolicyFormPage mode="clone" />} />
-          <Route path="settings/cancellation-policies/:policyId/edit" element={<AdminCancellationPolicyFormPage mode="edit-as-new-version" />} />
-          <Route path="settings/cancellation-policies/:policyId/versions/new" element={<AdminCancellationPolicyFormPage mode="newVersion" />} />
+          <Route
+            path="settings"
+            element={<Navigate to="/admin/settings/legal-documents" replace />}
+          />
+          <Route
+            path="settings/legal-documents"
+            element={<AdminLegalDocumentsPage />}
+          />
+          <Route
+            path="settings/legal-documents/new"
+            element={<AdminLegalDocumentFormPage mode="create" />}
+          />
+          <Route
+            path="settings/legal-documents/:documentId"
+            element={<AdminLegalDocumentDetailsPage />}
+          />
+          <Route
+            path="settings/legal-documents/:documentId/edit"
+            element={<AdminLegalDocumentFormPage mode="edit" />}
+          />
+          <Route
+            path="settings/legal-documents/:documentId/versions/new"
+            element={<AdminLegalDocumentFormPage mode="version" />}
+          />
+          <Route
+            path="settings/cancellation-policies"
+            element={<AdminCancellationPoliciesPage />}
+          />
+          <Route
+            path="settings/cancellation-policies/new"
+            element={<AdminCancellationPolicyFormPage mode="create" />}
+          />
+          <Route
+            path="settings/cancellation-policies/:policyId/clone"
+            element={<AdminCancellationPolicyFormPage mode="clone" />}
+          />
+          <Route
+            path="settings/cancellation-policies/:policyId/edit"
+            element={
+              <AdminCancellationPolicyFormPage mode="edit-as-new-version" />
+            }
+          />
+          <Route
+            path="settings/cancellation-policies/:policyId/versions/new"
+            element={<AdminCancellationPolicyFormPage mode="newVersion" />}
+          />
           <Route
             path="payments/payment-transactions"
             element={<AdminPaymentTransactionsPage />}
@@ -447,9 +538,18 @@ function App() {
           />
           <Route path="reports" element={<AdminReportsPage />} />
           <Route path="notifications" element={<AdminNotificationsPage />} />
-          <Route path="official-letters" element={<AdminOfficialLettersPage />} />
-          <Route path="official-letters/new" element={<OfficialLetterEditorPage />} />
-          <Route path="official-letters/:id" element={<OfficialLetterEditorPage />} />
+          <Route
+            path="official-letters"
+            element={<AdminOfficialLettersPage />}
+          />
+          <Route
+            path="official-letters/new"
+            element={<OfficialLetterEditorPage />}
+          />
+          <Route
+            path="official-letters/:id"
+            element={<OfficialLetterEditorPage />}
+          />
           <Route
             path="settings/document-branding"
             element={<AdminDocumentBrandingPage />}

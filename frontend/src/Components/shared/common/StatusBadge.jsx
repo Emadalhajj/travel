@@ -1,3 +1,5 @@
+import { getAdminDisplayLabel } from "../../../Utils/adminDisplayLabels";
+
 const TONE_CLASSES = {
   neutral: "border-slate-200 bg-slate-50 text-slate-700",
 
@@ -43,10 +45,8 @@ const STATUS_TONES = {
   /* Payment */
   paid: "success",
   success: "success",
-  sent: "success",
   captured: "success",
   paid_pending_booking: "info",
-  refund_pending: "warning",
   partial: "info",
   rejected: "danger",
   refunded: "violet",
@@ -54,6 +54,7 @@ const STATUS_TONES = {
 
   /* Time */
   expired: "orange",
+  sending: "info",
 };
 
 const LABELS = {
@@ -66,11 +67,6 @@ const LABELS = {
     inactive: {
       ar: "غير نشط",
       en: "Inactive",
-    },
-
-    failed: {
-      ar: "فشل التنفيذ",
-      en: "Failed",
     },
   },
 
@@ -98,6 +94,26 @@ const LABELS = {
     completed: {
       ar: "مكتمل",
       en: "Completed",
+    },
+
+    in_progress: {
+      ar: "قيد التنفيذ",
+      en: "In progress",
+    },
+
+    action_required: {
+      ar: "يتطلب إجراء",
+      en: "Action required",
+    },
+
+    ready: {
+      ar: "جاهز",
+      en: "Ready",
+    },
+
+    failed: {
+      ar: "فشل",
+      en: "Failed",
     },
 
     cancelled: {
@@ -177,15 +193,12 @@ const LABELS = {
       en: "Paid, pending booking",
     },
 
-    refund_pending: {
-      ar: "الاسترداد قيد المعالجة",
-      en: "Refund pending",
-    },
-
     failed: {
       ar: "فشل الدفع",
       en: "Failed",
     },
+
+    sending: { ar: "جارٍ الإرسال", en: "Sending" },
 
     rejected: {
       ar: "مرفوضة",
@@ -273,11 +286,8 @@ const LABELS = {
       en: "Completed",
     },
   },
-  notification: {
-    pending: { ar: "قيد الإرسال", en: "Pending" },
-    sent: { ar: "تم الإرسال", en: "Sent" },
-    failed: { ar: "فشل الإرسال", en: "Failed" },
-  },
+
+  notification: {},
 };
 
 export default function StatusBadge({
@@ -301,7 +311,13 @@ export default function StatusBadge({
 
   const resolvedLabel =
     label ||
-    (statusLabel ? (isArabic ? statusLabel.ar : statusLabel.en) : value) ||
+    (statusLabel
+      ? isArabic
+        ? statusLabel.ar
+        : statusLabel.en
+      : type === "notification"
+        ? getAdminDisplayLabel(value, isArabic)
+        : value) ||
     "-";
 
   return (

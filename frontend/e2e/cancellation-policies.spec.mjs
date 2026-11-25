@@ -12,8 +12,15 @@ async function login(page) {
   await page.goto("/authpage");
   await page.locator("#login-email").fill(process.env.E2E_ADMIN_EMAIL);
   await page.locator("#login-password").fill(process.env.E2E_ADMIN_PASSWORD);
+  const completed = page.waitForResponse((response) =>
+    response.request().method() === "POST" &&
+    response.url().includes("/api/login") &&
+    response.status() === 200,
+  );
   await page.getByRole("button", { name: /^(Login|تسجيل الدخول)$/i }).click();
+  await completed;
   await expect(page).not.toHaveURL(/authpage/);
+  await expect(page.locator('[aria-label="Profile"], [aria-label="الملف الشخصي"]')).toBeVisible();
 }
 
 async function setLanguage(page, language) {

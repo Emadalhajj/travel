@@ -177,6 +177,40 @@ export const hotelFormConfig = () => ({
       order: 8,
       defaultValue: 39.8262,
     },
+    {
+      // This visual field updates the persisted coordinate inputs above; it
+      // is intentionally excluded from the serialized hotel payload.
+      name: "location.coordinates.map",
+      coordinatesPath: "location.coordinates",
+      labelAr: "تحديد الموقع على الخريطة",
+      labelEn: "Select location on map",
+      type: "hotel-map",
+      submit: false,
+      col: 12,
+      order: 8,
+    },
+    {
+      name: "distanceFromHaram.value",
+      labelAr: "المسافة عن الحرم",
+      labelEn: "Distance from the Haram",
+      type: "number",
+      min: 0,
+      col: 6,
+      order: 9,
+    },
+    {
+      name: "distanceFromHaram.unit",
+      labelAr: "وحدة المسافة",
+      labelEn: "Distance unit",
+      type: "select",
+      col: 6,
+      defaultValue: "m",
+      options: [
+        { value: "m", labelAr: "متر", labelEn: "Meters" },
+        { value: "km", labelAr: "كيلومتر", labelEn: "Kilometers" },
+      ],
+      order: 9,
+    },
 
     {
       name: "contact.phone",
@@ -216,6 +250,8 @@ export const hotelFormConfig = () => ({
       labelAr: "السمات",
       labelEn: "Facilities",
       type: "checkbox-group",
+      valueMode: "array",
+      allowCustomLocalized: true,
       col: 12,
       options: [
         { key: "wifi", labelAr: "واي فاي", labelEn: "WiFi" },

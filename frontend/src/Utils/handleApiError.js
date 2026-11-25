@@ -50,6 +50,7 @@ export const handleApiError = (
             : "Request failed"),
         field:
           response.field || null,
+        code: response.code || null,
         errors:
           formattedErrors,
       });
@@ -78,6 +79,7 @@ export const handleApiError = (
           message,
           field:
             response?.field || null,
+          code: response?.code || null,
           errors: {},
         }
       : message,

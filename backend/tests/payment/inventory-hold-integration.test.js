@@ -31,6 +31,7 @@ test("bank and manual payments acquire the same deterministic inventory hold", a
   assert.ok(source.indexOf("initializeNonProviderPaymentResources", manual) > manual);
   assert.ok(source.includes("releaseInventoryHoldService"));
   assert.ok(source.includes("markPaymentTransactionFailedService"));
+  assert.match(source, /paymentReference:\s*createPaymentReference\(draft\._id\)/);
 });
 
 test("all public payment paths revalidate accommodation before pricing and transaction creation", async () => {
@@ -127,9 +128,12 @@ test("draft conversion uses only InventoryHold for external and direct conversio
 
   assert.ok(source.includes("inventoryHoldId = null"));
   assert.ok(source.includes("booking-conversion:${draft._id}"));
-  assert.ok(source.includes("ownsInventoryHold = Boolean(inventoryHold)"));
-  assert.ok(source.includes("if (ownsInventoryHold && inventoryHold?._id)"));
+  assert.ok(source.includes("ownedSession.withTransaction"));
+  assert.ok(source.includes("convertDraftToBookingInSession"));
+  assert.ok(source.includes("Booking.create([{"));
+  assert.ok(source.includes("}], { session })"));
   assert.ok(source.includes("await commitInventoryHoldService"));
+  assert.ok(source.includes("session,"));
   assert.equal(source.includes("reserveInventoryFromDraft"), false);
   assert.equal(source.includes("rollbackInventoryReservations"), false);
   assert.equal(source.includes("reserveInventory("), false);

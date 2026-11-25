@@ -11,6 +11,7 @@ const objectId = Joi.string().hex().length(24).allow(null, "");
 const ruleFields = {
   refundType: Joi.string().valid(...CANCELLATION_POLICY_REFUND_TYPES).required(),
   refundValue: Joi.when("refundType", { is: "PERCENTAGE", then: Joi.number().min(0).max(100).required(), otherwise: Joi.number().min(0).max(100).optional() }),
+  deductVerifiedExternalFees: Joi.boolean().default(false),
   step: Joi.string().trim().max(100).allow("").optional(),
 };
 const windowRule = Joi.object({ minimumHoursBefore: Joi.number().min(0).required(), ...ruleFields });

@@ -13,6 +13,7 @@ export const createPublicFlightDraft = asyncHandler(async (req, res) => {
   const data = await createPublicExternalFlightDraft({
     ...req.body,
     userId: req.user._id,
+    actor: req.user,
   });
   res.status(201).json({ success: true, data });
 });

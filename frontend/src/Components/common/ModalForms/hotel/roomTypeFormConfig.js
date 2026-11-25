@@ -460,6 +460,8 @@ export const roomTypeFormConfig = (hotels = [] ) => ({
       labelAr: "مرافق الغرفة",
       labelEn: "Room Amenities",
       type: "checkbox-group",
+      valueMode: "array",
+      allowCustomLocalized: true,
       col: 12,
       order: 8,
       options: [

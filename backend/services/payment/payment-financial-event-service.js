@@ -142,12 +142,16 @@ export const createFinancialEventServiceLayer = ({
   PaymentTransactionModel = PaymentTransaction,
   now = () => new Date(),
 } = {}) => {
-  const appendConfirmedFinancialEventWithResult = async ({ transactionId, ...input }) => {
+  const appendConfirmedFinancialEventWithResult = async ({
+    transactionId,
+    session = null,
+    ...input
+  }) => {
     const event = { ...normalizeFinancialEvent(input), createdAt: now() };
     const updated = await PaymentTransactionModel.findOneAndUpdate(
       buildFinancialEventAppendFilter({ transactionId, event }),
       { $push: { financialEvents: event } },
-      { new: true, runValidators: true },
+      { new: true, runValidators: true, ...(session ? { session } : {}) },
     ).select("+financialEvents");
 
     if (updated) {
@@ -157,10 +161,12 @@ export const createFinancialEventServiceLayer = ({
       };
     }
 
-    const current = await PaymentTransactionModel.findOne({
+    let currentQuery = PaymentTransactionModel.findOne({
       _id: transactionId,
       isDeleted: false,
     }).select("currency +financialEvents");
+    if (session) currentQuery = currentQuery.session(session);
+    const current = await currentQuery;
     if (!current) throw new AppError("PAYMENT_TRANSACTION_NOT_FOUND", 404, "transactionId");
     const existing = current.financialEvents?.find(
       (item) => item.operationKey === event.operationKey,

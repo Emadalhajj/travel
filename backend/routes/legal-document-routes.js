@@ -1,9 +1,9 @@
 import express from "express";
 import { authorize, protect } from "../middleware/authMiddleware.js";
 import { validate } from "../middleware/validate.js";
-import { createLegalDocumentValidation, publicLegalDocumentValidation, updateLegalDocumentValidation } from "../services/validators/legal-document-validation.js";
+import { createLegalDocumentValidation, previewLegalDocumentNoticeValidation, publicLegalDocumentValidation, updateLegalDocumentValidation } from "../services/validators/legal-document-validation.js";
 import AppError from "../utils/AppError.js";
-import { createAdminLegalDocument, deleteAdminLegalDocument, getAdminLegalDocuments, getPublicLegalDocuments, updateAdminLegalDocument } from "../controllers/legal-document-controller.js";
+import { createAdminLegalDocument, createAdminLegalDocumentVersion, deleteAdminLegalDocument, getAdminLegalDocument, getAdminLegalDocuments, getPublicLegalDocuments, previewAdminLegalDocumentNotice, publishAdminLegalDocument, updateAdminLegalDocument } from "../controllers/legal-document-controller.js";
 const router = express.Router();
 const validatePublicQuery = (req, _res, next) => {
   const { error, value } = publicLegalDocumentValidation.validate(req.query, { abortEarly: false, stripUnknown: true });
@@ -14,7 +14,11 @@ const validatePublicQuery = (req, _res, next) => {
 router.get("/public/legal-documents", validatePublicQuery, getPublicLegalDocuments);
 router.use("/admin/legal-documents", protect, authorize("admin", "superAdmin"));
 router.get("/admin/legal-documents", getAdminLegalDocuments);
+router.post("/admin/legal-documents/notice-preview", validate(previewLegalDocumentNoticeValidation), previewAdminLegalDocumentNotice);
+router.post("/admin/legal-documents/:id/publish", publishAdminLegalDocument);
+router.get("/admin/legal-documents/:id", getAdminLegalDocument);
 router.post("/admin/legal-documents", validate(createLegalDocumentValidation), createAdminLegalDocument);
+router.post("/admin/legal-documents/:id/versions", validate(createLegalDocumentValidation), createAdminLegalDocumentVersion);
 router.patch("/admin/legal-documents/:id", validate(updateLegalDocumentValidation), updateAdminLegalDocument);
 router.delete("/admin/legal-documents/:id", deleteAdminLegalDocument);
 export default router;

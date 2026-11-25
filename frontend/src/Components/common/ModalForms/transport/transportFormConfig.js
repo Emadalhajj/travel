@@ -98,17 +98,18 @@ export const transportFormConfig = {
       labelAr: "نشط",
       labelEn: "Active",
       type: "checkbox",
+      defaultValue: true,
       col: 6,
     },
     {
-  name: "isAlwaysAvailable",
-  labelAr: "وسيلة النقل دائمة التوفر",
-  labelEn: "Transport is always available",
-  type: "checkbox",
-  col: 6,
-  defaultValue: true,
-  order: 6,
-}
+      name: "isAlwaysAvailable",
+      labelAr: "وسيلة النقل دائمة التوفر",
+      labelEn: "Transport is always available",
+      type: "checkbox",
+      col: 6,
+      defaultValue: true,
+      order: 6,
+    },
   ],
 
   // الحقول المشروطة حسب النوع

@@ -9,6 +9,12 @@ export const INVENTORY_TYPE_OPTIONS = [
 
 const isTripDeparture = (state) => state?.inventoryType === "tripDeparture";
 const isPeriodInventory = (state) => !isTripDeparture(state);
+const nextDay = (value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ""))) return undefined;
+  const date = new Date(`${value}T12:00:00`);
+  date.setDate(date.getDate() + 1);
+  return date.toISOString().slice(0, 10);
+};
 
 const mapOptions = (items = []) => items.map((item) => ({
   value: item.value || item._id,
@@ -84,7 +90,7 @@ export const inventoryFormConfig = ({
         },
       },
       { name: "startDate", labelAr: "تاريخ البداية", labelEn: "Start Date", type: "date", col: 6, required: true, order: 3, visibleWhen: isPeriodInventory },
-      { name: "endDate", labelAr: "تاريخ النهاية", labelEn: "End Date", type: "date", col: 6, required: true, order: 3, visibleWhen: isPeriodInventory },
+      { name: "endDate", labelAr: "تاريخ النهاية", labelEn: "End Date", type: "date", col: 6, required: true, order: 3, min: (state) => nextDay(state?.startDate), visibleWhen: isPeriodInventory },
       {
         name: "date",
         labelAr: "تاريخ المغادرة",

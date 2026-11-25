@@ -6,14 +6,16 @@ import { startServer } from "../../server.js";
 
 const read = (relativePath) => fs.readFileSync(new URL(relativePath, import.meta.url), "utf8");
 
-test("release commands keep the default test gate complete and the worker independent", () => {
+test("release commands isolate cross-module E2E from the default test gate and keep the worker independent", () => {
   const packageJson = JSON.parse(read("../../package.json"));
+  const rootPackageJson = JSON.parse(read("../../../package.json"));
 
   assert.equal(packageJson.scripts.start, "node server.js");
   assert.equal(packageJson.scripts["start:recovery"], "node jobs/payment-recovery-worker.js");
   assert.equal(packageJson.scripts["smoke:runtime"], "node scripts/smoke/runtime-smoke.js");
-  assert.equal(packageJson.scripts.test, "node --test --test-concurrency=1");
+  assert.equal(packageJson.scripts.test, "node --test --test-concurrency=1 --test-skip-pattern=\"^cross-module regression\"");
   assert.equal(packageJson.scripts["test:payment"], "node --test tests/payment/*.test.js");
+  assert.equal(rootPackageJson.scripts["test:cross-module"], "npm run test:e2e:cross-module");
 });
 
 test("runtime smoke contract is read-only and covers probes, CORS, and private static guards", () => {

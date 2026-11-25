@@ -198,7 +198,15 @@ export const validateBookingParty = ({
       ).trim().toUpperCase();
       const identity = documentNumber ? `${documentType}:${documentNumber}` : "";
       if (identity && travelerIdentities.has(identity)) {
-        errors[`travelers.${index}.documentNumber`] = isArabic
+        // Umrah/Visa use passportNumber while flight uses documentNumber.
+        // Attach the duplicate error to the field rendered by the active
+        // requirements so validation never blocks progress invisibly.
+        const identityField = isRequirementVisible(
+          activeRequirements.travelerFields?.documentNumber,
+        )
+          ? "documentNumber"
+          : "passportNumber";
+        errors[`travelers.${index}.${identityField}`] = isArabic
           ? "هذا المسافر مضاف مسبقًا"
           : "This traveler has already been added";
       }

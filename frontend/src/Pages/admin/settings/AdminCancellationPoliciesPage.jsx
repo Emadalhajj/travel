@@ -68,23 +68,30 @@ export const policyScopeLabel = (policy, ar) => {
   return values.length ? values.join(" · ") : ar ? "عام" : "Default";
 };
 
-const Detail = ({ label, value }) => (
-  <div>
-    <dt className="text-secondary small">{label}</dt>
-    <dd className="fw-semibold text-break">{value ?? "—"}</dd>
+const Detail = ({ label, value, children }) => (
+  <div className="min-w-0 rounded-app border border-line bg-surface p-app-3">
+    <dt className="text-xs font-medium leading-body text-content-muted">{label}</dt>
+    <dd className="mb-0 mt-app-1 break-words text-sm font-semibold leading-body text-content">
+      {(children ?? value) || "—"}
+    </dd>
   </div>
 );
 const RuleRow = ({ rule, ar, label }) =>
   rule ? (
-    <tr>
-      <td>
+    <tr className="border-t border-line">
+      <td className="px-app-3 py-app-2 text-start text-content">
         {label ||
           (ar
             ? `${rule.minimumHoursBefore} ساعة أو أكثر`
             : `${rule.minimumHoursBefore} hours or more`)}
       </td>
-      <td>{refundLabel(rule.refundType, ar)}</td>
-      <td>{ruleValue(rule)}</td>
+      <td className="px-app-3 py-app-2 text-start text-content-muted">{refundLabel(rule.refundType, ar)}</td>
+      <td className="px-app-3 py-app-2 text-start text-content-muted">
+        {ruleValue(rule)}
+        {rule.deductVerifiedExternalFees && <span className="mt-1 block text-xs text-content-subtle">
+          {ar ? "تُخصم الرسوم الخارجية المثبتة" : "Verified external fees are deducted"}
+        </span>}
+      </td>
     </tr>
   ) : null;
 
@@ -139,7 +146,7 @@ export default function AdminCancellationPoliciesPage() {
     }),
     [ar],
   );
-  const columns = [
+  const columns = useMemo(() => [
     {
       accessor: "name",
       header: ar ? "السياسة" : "Policy",
@@ -183,7 +190,7 @@ export default function AdminCancellationPoliciesPage() {
       accessor: "actions",
       header: ar ? "الإجراءات" : "Actions",
       render: (row) => (
-        <div className="d-flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-app-2">
           <ActionButton action="view" onClick={() => setViewing(row)} />
           <ActionButton
             action="clone"
@@ -202,10 +209,10 @@ export default function AdminCancellationPoliciesPage() {
         </div>
       ),
     },
-  ];
+  ], [ar, navigate]);
   const fail = (e) => toast.error(e.response?.data?.message || e.message);
   return (
-    <div className="container-fluid py-4">
+    <div className="container-fluid py-app-4">
       <PageHeader
         titleAr="سياسات الإلغاء المالية"
         titleEn="Financial Cancellation Policies"
@@ -221,30 +228,42 @@ export default function AdminCancellationPoliciesPage() {
           </AdminPageActions>
         }
       />
-      <EntityFilter
-        filters={filters}
-        setFilters={setFilters}
-        config={filterConfig}
-      />
-      <LoadingOverlay show={loading} />
-      <ErrorOverlay show={Boolean(error)} message={error} />
-      <UniversalTable columns={columns} data={items} lang={i18n.language} />
+      <div className="relative space-y-app-4" aria-busy={loading}>
+        <EntityFilter
+          filters={filters}
+          setFilters={setFilters}
+          config={filterConfig}
+          className="my-0"
+        />
+        {error && <div className="flex flex-wrap items-center gap-app-3">
+          <ErrorOverlay show message={error} className="flex-1" />
+          <ActionButton action="retry" size="sm" showLabel onClick={load} />
+        </div>}
+        <UniversalTable columns={columns} data={items} lang={i18n.language} emptyMessage={ar ? "لا توجد سياسات إلغاء" : "No cancellation policies"} />
+        <LoadingOverlay show={loading} />
+      </div>
       <Modal
         show={Boolean(viewing)}
         onHide={() => setViewing(null)}
         centered
         size="lg"
+        scrollable
+        fullscreen="sm-down"
         dir={ar ? "rtl" : "ltr"}
+        aria-labelledby="cancellation-policy-details-title"
+        contentClassName="overflow-hidden !rounded-app-lg border-0 bg-surface shadow-app-lg"
       >
-        <Modal.Header closeButton>
-          <Modal.Title>{policyDisplayName(viewing, ar)}</Modal.Title>
+        <Modal.Header closeButton className="items-center border-b border-line bg-surface px-app-4 py-app-3 md:px-app-6">
+          <Modal.Title as="h2" id="cancellation-policy-details-title" className="min-w-0 break-words text-lg font-bold leading-heading text-content">
+            {policyDisplayName(viewing, ar)}
+          </Modal.Title>
         </Modal.Header>
-        <Modal.Body className="overflow-auto" style={{ maxHeight: "75vh" }}>
+        <Modal.Body className="bg-surface p-app-4 md:p-app-6">
           {viewing && (
-            <div className="d-grid gap-4">
-              <section>
-                <h6>{ar ? "المعلومات الأساسية" : "Basic information"}</h6>
-                <dl className="row row-cols-1 row-cols-md-2 g-3 mb-0">
+            <div className="space-y-app-6" dir={ar ? "rtl" : "ltr"}>
+              <section className="space-y-app-3">
+                <h3 className="m-0 text-base font-semibold leading-heading text-content">{ar ? "المعلومات الأساسية" : "Basic information"}</h3>
+                <dl className="grid grid-cols-1 gap-app-3 sm:grid-cols-2">
                   <Detail
                     label={ar ? "الاسم" : "Policy name"}
                     value={policyDisplayName(viewing, ar)}
@@ -254,23 +273,14 @@ export default function AdminCancellationPoliciesPage() {
                     label={ar ? "الإصدار" : "Version"}
                     value={viewing.version}
                   />
-                  <Detail
-                    label={ar ? "الحالة" : "Status"}
-                    value={
-                      viewing.isActive
-                        ? ar
-                          ? "نشط"
-                          : "Active"
-                        : ar
-                          ? "غير نشط"
-                          : "Inactive"
-                    }
-                  />
+                  <Detail label={ar ? "الحالة" : "Status"}>
+                    <StatusBadge value={viewing.isActive ? "active" : "inactive"} isArabic={ar} />
+                  </Detail>
                 </dl>
               </section>
-              <section>
-                <h6>{ar ? "نطاق التطبيق" : "Applicability"}</h6>
-                <dl className="row row-cols-1 row-cols-md-2 g-3 mb-0">
+              <section className="space-y-app-3">
+                <h3 className="m-0 text-base font-semibold leading-heading text-content">{ar ? "نطاق التطبيق" : "Applicability"}</h3>
+                <dl className="grid grid-cols-1 gap-app-3 sm:grid-cols-2">
                   <Detail
                     label={ar ? "القسم" : "Section"}
                     value={localizedOption(
@@ -289,16 +299,10 @@ export default function AdminCancellationPoliciesPage() {
                   />
                 </dl>
               </section>
-              <section>
-                <h6>{ar ? "فترة السريان" : "Effective period"}</h6>
-                <p className="mb-0">
-                  {formatDate(viewing.effectiveFrom, ar)} —{" "}
-                  {formatDate(viewing.effectiveTo, ar)}
-                </p>
-              </section>
-              <section>
-                <h6>{ar ? "إعدادات الحساب" : "Calculation settings"}</h6>
-                <dl className="row row-cols-1 row-cols-md-2 g-3 mb-0">
+              <section className="space-y-app-3">
+                <h3 className="m-0 text-base font-semibold leading-heading text-content">{ar ? "السريان والحساب" : "Effective period and calculation"}</h3>
+                <dl className="grid grid-cols-1 gap-app-3 sm:grid-cols-2">
+                  <Detail label={ar ? "فترة السريان" : "Effective period"} value={`${formatDate(viewing.effectiveFrom, ar)} — ${formatDate(viewing.effectiveTo, ar)}`} />
                   <Detail
                     label={ar ? "مرجع الوقت" : "Anchor"}
                     value={localizedOption(anchors, viewing.anchor, ar)}
@@ -309,18 +313,30 @@ export default function AdminCancellationPoliciesPage() {
                   />
                 </dl>
               </section>
-              <section>
-                <h6>{ar ? "نوافذ الإلغاء" : "Cancellation windows"}</h6>
-                <div className="table-responsive">
-                  <table className="table table-sm align-middle">
+              {viewing.serviceType === "VISA" ? <section className="space-y-app-3">
+                <h3 className="m-0 text-base font-semibold leading-heading text-content">{ar ? "قواعد استرداد التأشيرة" : "Visa refund rules"}</h3>
+                <dl className="grid grid-cols-1 gap-app-3 sm:grid-cols-2">
+                  <Detail label={ar ? "قبل إصدار التأشيرة" : "Before visa issuance"} value={ruleValue(viewing.beforeFulfillmentStep)}>
+                    <span>{ruleValue(viewing.beforeFulfillmentStep)}</span>
+                    {viewing.beforeFulfillmentStep?.deductVerifiedExternalFees && <span className="mt-1 block text-xs font-normal text-content-muted">{ar ? "مع خصم الرسوم الخارجية المثبتة" : "Less verified external fees"}</span>}
+                  </Detail>
+                  <Detail label={ar ? "عند/بعد إصدار التأشيرة" : "At/after visa issuance"} value={ruleValue(viewing.atOrAfterFulfillmentStep)}>
+                    <span>{ruleValue(viewing.atOrAfterFulfillmentStep)}</span>
+                    {viewing.atOrAfterFulfillmentStep?.deductVerifiedExternalFees && <span className="mt-1 block text-xs font-normal text-content-muted">{ar ? "مع خصم الرسوم الخارجية المثبتة" : "Less verified external fees"}</span>}
+                  </Detail>
+                </dl>
+              </section> : <section className="space-y-app-3">
+                <h3 className="m-0 text-base font-semibold leading-heading text-content">{ar ? "نوافذ الإلغاء" : "Cancellation windows"}</h3>
+                <div className="overflow-x-auto rounded-app border border-line">
+                  <table className="w-full min-w-[34rem] border-collapse text-sm leading-body">
                     <thead>
-                      <tr>
-                        <th>{ar ? "قبل الخدمة بـ" : "Hours before"}</th>
-                        <th>{ar ? "نوع الاسترداد" : "Refund type"}</th>
-                        <th>{ar ? "القيمة" : "Value"}</th>
+                      <tr className="bg-surface-muted text-content">
+                        <th scope="col" className="px-app-3 py-app-2 text-start font-semibold">{ar ? "قبل الخدمة بـ" : "Hours before"}</th>
+                        <th scope="col" className="px-app-3 py-app-2 text-start font-semibold">{ar ? "نوع الاسترداد" : "Refund type"}</th>
+                        <th scope="col" className="px-app-3 py-app-2 text-start font-semibold">{ar ? "القيمة" : "Value"}</th>
                       </tr>
                     </thead>
-                    <tbody>
+                    <tbody className="bg-surface">
                       {(viewing.windows || []).map((rule, index) => (
                         <RuleRow
                           key={`${rule.minimumHoursBefore}-${index}`}
@@ -330,18 +346,18 @@ export default function AdminCancellationPoliciesPage() {
                       ))}
                       {!viewing.windows?.length && (
                         <tr>
-                          <td colSpan="3">—</td>
+                          <td colSpan="3" className="px-app-3 py-app-4 text-center text-content-muted">—</td>
                         </tr>
                       )}
                     </tbody>
                   </table>
                 </div>
-              </section>
-              <section>
-                <h6>{ar ? "قواعد إضافية" : "Additional rules"}</h6>
-                <div className="table-responsive">
-                  <table className="table table-sm">
-                    <tbody>
+              </section>}
+              <section className="space-y-app-3">
+                <h3 className="m-0 text-base font-semibold leading-heading text-content">{ar ? "قواعد إضافية" : "Additional rules"}</h3>
+                {(viewing.noShow || viewing.fulfillmentStarted || viewing.serviceType !== "VISA") && <div className="overflow-x-auto rounded-app border border-line">
+                  <table className="w-full min-w-[34rem] border-collapse text-sm leading-body">
+                    <tbody className="bg-surface">
                       <RuleRow
                         rule={viewing.noShow}
                         ar={ar}
@@ -352,35 +368,36 @@ export default function AdminCancellationPoliciesPage() {
                         ar={ar}
                         label={ar ? "بدء التنفيذ" : "Fulfillment started"}
                       />
-                      <RuleRow
+                      {viewing.serviceType !== "VISA" && <RuleRow
                         rule={viewing.beforeFulfillmentStep}
                         ar={ar}
-                        label={`${ar ? "قبل" : "Before"} ${viewing.beforeFulfillmentStep?.step || ""}`}
-                      />
-                      <RuleRow
+                        label={ar ? "قبل مرحلة التنفيذ" : "Before fulfillment step"}
+                      />}
+                      {viewing.serviceType !== "VISA" && <RuleRow
                         rule={viewing.atOrAfterFulfillmentStep}
                         ar={ar}
-                        label={`${ar ? "عند/بعد" : "At/after"} ${viewing.atOrAfterFulfillmentStep?.step || ""}`}
-                      />
+                        label={ar ? "عند/بعد مرحلة التنفيذ" : "At/after fulfillment step"}
+                      />}
                     </tbody>
                   </table>
-                </div>
-                <Detail
-                  label={
-                    ar
-                      ? "حلول إلغاء المورد"
-                      : "Supplier cancellation resolutions"
-                  }
-                  value={
-                    (viewing.supplierCancellation?.resolutions || []).join(
-                      "، ",
-                    ) || "—"
-                  }
-                />
+                </div>}
+                <dl className="grid grid-cols-1 gap-app-3 sm:grid-cols-2">
+                  <Detail
+                    label={ar ? "حلول إلغاء المورد" : "Supplier cancellation resolutions"}
+                    value={(viewing.supplierCancellation?.resolutions || []).join("، ") || "—"}
+                  />
+                  <Detail
+                    label={ar ? "تكاليف المورد المثبتة" : "Verified supplier costs"}
+                    value={viewing.deductions?.irreversibleSupplierCostsAllowed ? (ar ? "مسموح بها" : "Allowed") : (ar ? "غير مفعلة" : "Not enabled")}
+                  />
+                </dl>
               </section>
             </div>
           )}
         </Modal.Body>
+        <Modal.Footer className="flex flex-wrap justify-end gap-app-2 border-t border-line bg-surface-muted px-app-4 py-app-3 md:px-app-6">
+          <ActionButton action="close" showLabel onClick={() => setViewing(null)} />
+        </Modal.Footer>
       </Modal>
       <ConfirmDialog
         show={Boolean(statusTarget)}

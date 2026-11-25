@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   apiGetAvailablePackageProducts,
+  apiGetPublicAvailableProducts,
   apiSearchPublicAccommodations,
 } from "../../services/api/admin/availability";
 
@@ -25,6 +26,7 @@ endDate
 6- الخدمات الإضافية
 
 ملاحظة:
+  apiGetPublicAvailableProducts,
 إذا كان لديك API مختلف للـ Availability
 غيّر فقط أسماء المسارات داخل fetchAvailableProducts.
 
@@ -44,36 +46,67 @@ const emptyProducts = {
 };
 
 const AVAILABILITY_DEBOUNCE_MS = 250;
+const AVAILABILITY_REQUEST_TIMEOUT_MS = 20000;
 
 const buildAvailabilityQuery = ({
-  startDate, endDate, pilgrimsCount = 1, category, mode,
-  adults, children, roomsCount, search, city, country, minPrice, maxPrice,
-  stars, hotelType, bedType, mealPlan, facilities, sort, page, limit,
+  startDate,
+  endDate,
+  pilgrimsCount = 1,
+  category,
+  mode,
+  adults,
+  children,
+  roomsCount,
+  search,
+  city,
+  country,
+  minPrice,
+  maxPrice,
+  stars,
+  hotelType,
+  bedType,
+  mealPlan,
+  facilities,
+  sort,
+  page,
+  limit,
 }) => ({
   ...(startDate ? { startDate } : {}),
   ...(endDate ? { endDate } : {}),
   pilgrimsCount: Math.max(1, Number(pilgrimsCount) || 1),
   ...(category ? { category } : {}),
   ...(mode ? { mode } : {}),
-  ...(category === "roomTypes" ? {
-    ...(startDate ? { checkIn: startDate } : {}),
-    ...(endDate ? { checkOut: endDate } : {}),
-    adults: Math.max(1, Number(adults) || 1),
-    children: Math.max(0, Number(children) || 0),
-    roomsCount: Math.max(1, Number(roomsCount) || 1),
-    ...(search ? { search } : {}), ...(city ? { city } : {}),
-    ...(country ? { country } : {}), ...(minPrice ? { minPrice } : {}),
-    ...(maxPrice ? { maxPrice } : {}), ...(stars ? { stars } : {}),
-    ...(hotelType ? { hotelType } : {}), ...(bedType ? { bedType } : {}),
-    ...(mealPlan ? { mealPlan } : {}), ...(facilities ? { facilities } : {}),
-    ...(sort ? { sort } : {}), ...(page ? { page } : {}), ...(limit ? { limit } : {}),
-  } : {}),
+  ...(category === "roomTypes"
+    ? {
+        ...(startDate ? { checkIn: startDate } : {}),
+        ...(endDate ? { checkOut: endDate } : {}),
+        adults: Math.max(1, Number(adults) || 1),
+        children: Math.max(0, Number(children) || 0),
+        roomsCount: Math.max(1, Number(roomsCount) || 1),
+        ...(search ? { search } : {}),
+        ...(city ? { city } : {}),
+        ...(country ? { country } : {}),
+        ...(minPrice ? { minPrice } : {}),
+        ...(maxPrice ? { maxPrice } : {}),
+        ...(stars ? { stars } : {}),
+        ...(hotelType ? { hotelType } : {}),
+        ...(bedType ? { bedType } : {}),
+        ...(mealPlan ? { mealPlan } : {}),
+        ...(facilities ? { facilities } : {}),
+        ...(sort ? { sort } : {}),
+        ...(page ? { page } : {}),
+        ...(limit ? { limit } : {}),
+      }
+    : {}),
 });
 
 export default function useAvailableProducts() {
   const [availableProducts, setAvailableProducts] = useState(emptyProducts);
   const [productsPagination, setProductsPagination] = useState({
-    page: 1, limit: 10, total: 0, totalPages: 0,
+    page: 1,
+    limit: 10,
+    total: 0,
+    totalPages: 0,
   });
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [productsError, setProductsError] = useState(null);
@@ -83,112 +116,122 @@ export default function useAvailableProducts() {
   const scheduledQueryKeyRef = useRef("");
   const successfulQueryKeyRef = useRef("");
 
-  useEffect(() => () => {
-    if (debounceTimerRef.current) {
-      window.clearTimeout(debounceTimerRef.current);
-    }
-    abortControllerRef.current?.abort();
-    requestSequenceRef.current += 1;
-    scheduledQueryKeyRef.current = "";
-  }, []);
-
-  const fetchProductsByDate = useCallback(
-    (input) => {
-      const query = buildAvailabilityQuery(input);
-      const queryKey = JSON.stringify(query);
-
-      if (query.mode !== "browse" && (!query.startDate || !query.endDate)) {
-        if (debounceTimerRef.current) {
-          window.clearTimeout(debounceTimerRef.current);
-        }
-        abortControllerRef.current?.abort();
-        requestSequenceRef.current += 1;
-        scheduledQueryKeyRef.current = "";
-        successfulQueryKeyRef.current = "";
-        setAvailableProducts(emptyProducts);
-        setProductsError(null);
-        setLoadingProducts(false);
-        return;
-      }
-
-      if (
-        queryKey === scheduledQueryKeyRef.current ||
-        queryKey === successfulQueryKeyRef.current
-      ) {
-        return;
-      }
-
+  useEffect(
+    () => () => {
       if (debounceTimerRef.current) {
         window.clearTimeout(debounceTimerRef.current);
       }
       abortControllerRef.current?.abort();
-
-      const requestSequence = requestSequenceRef.current + 1;
-      requestSequenceRef.current = requestSequence;
-      scheduledQueryKeyRef.current = queryKey;
-      setLoadingProducts(true);
-      setProductsError(null);
-
-      debounceTimerRef.current = window.setTimeout(async () => {
-        const controller = new AbortController();
-        abortControllerRef.current = controller;
-
-        try {
-          const request = query.category === "roomTypes"
-            ? apiSearchPublicAccommodations
-            : apiGetAvailablePackageProducts;
-          const res = await request(query, {
-            signal: controller.signal,
-          });
-
-          if (requestSequence !== requestSequenceRef.current) return;
-
-          const responseData = res.data?.data || {};
-          const data = query.category === "roomTypes"
-            ? { roomTypes: Array.isArray(responseData) ? responseData : [] }
-            : responseData;
-          setAvailableProducts({
-            visas: data.visas || [],
-            hotels: data.hotels || [],
-            roomTypes: data.roomTypes || [],
-            flights: data.flights || [],
-            transports: data.transports || [],
-            trips: data.trips || [],
-            ziyarats: data.ziyarats || data.ziyarat || [],
-            extraServices: data.extraServices || [],
-            services: data.services || [],
-            vehicleRentals: data.vehicleRentals || [],
-          });
-          if (query.category === "roomTypes") {
-            const pagination = res.data?.pagination || {};
-            setProductsPagination({
-              page: Number(pagination.page || 1),
-              limit: Number(pagination.limit || 10),
-              total: Number(pagination.total || 0),
-              totalPages: Number(pagination.totalPages ?? pagination.pages ?? 0),
-            });
-          }
-          successfulQueryKeyRef.current = queryKey;
-        } catch (err) {
-          if (controller.signal.aborted || requestSequence !== requestSequenceRef.current) {
-            return;
-          }
-          setProductsError(
-            err?.response?.data?.message ||
-              err?.message ||
-              "حدث خطأ أثناء تحميل المنتجات المتاحة",
-          );
-          setAvailableProducts(emptyProducts);
-          scheduledQueryKeyRef.current = "";
-        } finally {
-          if (requestSequence === requestSequenceRef.current) {
-            setLoadingProducts(false);
-          }
-        }
-      }, AVAILABILITY_DEBOUNCE_MS);
+      requestSequenceRef.current += 1;
+      scheduledQueryKeyRef.current = "";
     },
     [],
   );
+
+  const fetchProductsByDate = useCallback((input) => {
+    const query = buildAvailabilityQuery(input);
+    const queryKey = JSON.stringify(query);
+
+    if (query.mode !== "browse" && (!query.startDate || !query.endDate)) {
+      if (debounceTimerRef.current) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+      abortControllerRef.current?.abort();
+      requestSequenceRef.current += 1;
+      scheduledQueryKeyRef.current = "";
+      successfulQueryKeyRef.current = "";
+      setAvailableProducts(emptyProducts);
+      setProductsError(null);
+      setLoadingProducts(false);
+      return;
+    }
+
+    if (
+      queryKey === scheduledQueryKeyRef.current ||
+      queryKey === successfulQueryKeyRef.current
+    ) {
+      return;
+    }
+
+    if (debounceTimerRef.current) {
+      window.clearTimeout(debounceTimerRef.current);
+    }
+    abortControllerRef.current?.abort();
+
+    const requestSequence = requestSequenceRef.current + 1;
+    requestSequenceRef.current = requestSequence;
+    scheduledQueryKeyRef.current = queryKey;
+    setLoadingProducts(true);
+    setProductsError(null);
+
+    debounceTimerRef.current = window.setTimeout(async () => {
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      try {
+        const request =
+          query.category === "roomTypes"
+            ? apiSearchPublicAccommodations
+            : input.publicOnly
+              ? apiGetPublicAvailableProducts
+              : apiGetAvailablePackageProducts;
+        const res = await request(query, {
+          signal: controller.signal,
+          timeout: AVAILABILITY_REQUEST_TIMEOUT_MS,
+        });
+
+        if (requestSequence !== requestSequenceRef.current) return;
+
+        const responseData = res.data?.data || {};
+        const data =
+          query.category === "roomTypes"
+            ? { roomTypes: Array.isArray(responseData) ? responseData : [] }
+            : responseData;
+        setAvailableProducts({
+          visas: data.visas || [],
+          hotels: data.hotels || [],
+          roomTypes: data.roomTypes || [],
+          flights: data.flights || [],
+          transports: data.transports || [],
+          trips: data.trips || [],
+          ziyarats: data.ziyarats || data.ziyarat || [],
+          extraServices: data.extraServices || [],
+          services: data.services || [],
+          vehicleRentals: data.vehicleRentals || [],
+        });
+        if (query.category === "roomTypes") {
+          const pagination = res.data?.pagination || {};
+          setProductsPagination({
+            page: Number(pagination.page || 1),
+            limit: Number(pagination.limit || 10),
+            total: Number(pagination.total || 0),
+            totalPages: Number(pagination.totalPages ?? pagination.pages ?? 0),
+          });
+        }
+        successfulQueryKeyRef.current = queryKey;
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          requestSequence !== requestSequenceRef.current
+        ) {
+          return;
+        }
+        setProductsError(
+          err?.code === "ECONNABORTED" || /timeout/i.test(err?.message || "")
+            ? "انتهت مهلة تحميل الخدمات. تحقق من الاتصال وحاول مجدداً."
+            : err?.response?.data?.message ||
+                err?.message ||
+                "حدث خطأ أثناء تحميل المنتجات المتاحة",
+        );
+        setAvailableProducts(emptyProducts);
+        scheduledQueryKeyRef.current = "";
+      } finally {
+        if (requestSequence === requestSequenceRef.current) {
+          setLoadingProducts(false);
+        }
+      }
+    }, AVAILABILITY_DEBOUNCE_MS);
+  }, []);
 
   return {
     availableProducts,

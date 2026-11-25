@@ -5,6 +5,7 @@ import {
 
 import {
   apiGetPublicPaymentConfigurations,
+  apiGetEligiblePublicPaymentConfigurations,
 } from "../../services/api/public/paymentConfiguration";
 
 import {
@@ -22,9 +23,9 @@ export const fetchPublicPaymentConfigurations =
       },
     ) => {
       try {
-        return await apiGetPublicPaymentConfigurations(
-          params,
-        );
+        return await (params?.authenticated
+          ? apiGetEligiblePublicPaymentConfigurations(params)
+          : apiGetPublicPaymentConfigurations(params));
       } catch (error) {
         return handleApiError(
           error,
@@ -40,6 +41,8 @@ const initialState = {
   loading: false,
 
   error: null,
+
+  requestScope: null,
 };
 
 const publicPaymentConfigurationSlice =
@@ -57,20 +60,36 @@ const publicPaymentConfigurationSlice =
         builder
           .addCase(
             fetchPublicPaymentConfigurations.pending,
-            (state) => {
+            (state, action) => {
+              const requestScope = action.meta.arg?.userScope || "guest";
+              if (
+                state.requestScope &&
+                state.requestScope !== requestScope
+              ) {
+                // Never leave a previous account's filtered methods visible
+                // while the new account's eligibility request is in flight.
+                state.items = [];
+              }
               state.loading =
                 true;
 
               state.error =
                 null;
+
+              state.requestScope =
+                requestScope;
             },
           )
           .addCase(
             fetchPublicPaymentConfigurations.fulfilled,
-            (
-              state,
-              action,
-            ) => {
+            (state, action) => {
+              const requestScope = action.meta.arg?.userScope || "guest";
+              if (
+                state.requestScope &&
+                state.requestScope !== requestScope
+              ) {
+                return;
+              }
               state.loading =
                 false;
 
@@ -86,8 +105,17 @@ const publicPaymentConfigurationSlice =
               state,
               action,
             ) => {
+              const requestScope = action.meta.arg?.userScope || "guest";
+              if (
+                state.requestScope &&
+                state.requestScope !== requestScope
+              ) {
+                return;
+              }
               state.loading =
                 false;
+
+              state.items = [];
 
               state.error =
                 action.payload?.message ||

@@ -614,7 +614,7 @@ const renderPageChrome = ({ doc, view, qrImage, pageIndex, pageCount }) => {
         lineBreak: false,
       },
     );
-  const numberLabel = view.isArabic ? "رقم الخطاب" : "Letter No.";
+  const numberLabel = view.isArabic ? " رقم الصادر " : "Letter No.";
   const dateLabel = view.isArabic ? "التاريخ" : "Date";
   const displayedNumber =
     view.letterNumber ||

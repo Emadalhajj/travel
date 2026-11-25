@@ -1,4 +1,5 @@
 import Notification from "../../models/notification-model.js";
+import Joi from "joi";
 import User from "../../models/user-model.js";
 import Booking from "../../models/booking/booking-model.js";
 import {
@@ -19,6 +20,34 @@ import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
 import { AUDIT_ENTITIES } from "../../constants/audit/audit-entities.js";
 
 export const NOTIFICATION_RETRY_LEASE_MS = 5 * 60 * 1000;
+
+const ambiguousTransportCodes = new Set([
+  "ETIMEDOUT",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "ESOCKET",
+  "EPIPE",
+]);
+
+const normalizeEmailSnapshot = (value) => String(value || "").trim().toLowerCase();
+const notificationRecipientEmailSchema = Joi.string()
+  .trim()
+  .lowercase()
+  .email({ tlds: { allow: false } })
+  .max(254)
+  .required();
+const isValidEmailSnapshot = (value) => !notificationRecipientEmailSchema
+  .validate(value)
+  .error;
+
+// A transport failure after the provider may have accepted DATA is not safe to
+// retry automatically.  The record stays SENDING for explicit admin review.
+export const isAmbiguousNotificationDeliveryError = (error) => {
+  const code = String(error?.code || "").toUpperCase();
+  const message = String(error?.message || "").toUpperCase();
+  return ambiguousTransportCodes.has(code) ||
+    /TIMED?\s*OUT|CONNECTION\s*(RESET|ABORTED)|SOCKET|EPIPE/.test(message);
+};
 
 export const buildNotificationRetryPolicy = ({
   status,
@@ -46,6 +75,7 @@ export const buildNotificationRetryFilter = ({
   notificationId,
   now = new Date(),
   retryLeaseMs = NOTIFICATION_RETRY_LEASE_MS,
+  acknowledgePriorDelivery = false,
 }) => ({
   _id: notificationId,
   isDeleted: false,
@@ -60,6 +90,9 @@ export const buildNotificationRetryFilter = ({
       status: NOTIFICATION_STATUS.PENDING,
       retryClaimedAt: null,
     },
+    ...(acknowledgePriorDelivery ? [{
+      status: NOTIFICATION_STATUS.SENDING,
+    }] : []),
   ],
 });
 
@@ -67,6 +100,39 @@ const normalizeDeduplicationKey = (value) => {
   const key = String(value || "").trim();
   return key || null;
 };
+
+const buildNotificationDeliveryIntent = ({ event, eventId, recipientEmail = "", now = new Date() }) => ({
+  event,
+  eventId: String(eventId),
+  deduplicationBase: event === "booking_confirmed"
+    ? `booking:${eventId}:confirmed`
+    : `payment:${eventId}:received`,
+  recipientEmail: normalizeEmailSnapshot(recipientEmail),
+  status: "pending",
+  claimId: "",
+  claimedAt: null,
+  recordedAt: null,
+  createdAt: now,
+});
+
+// These values are embedded with the durable state transition. They are not
+// notifications themselves, so a crash before Notification.create is safely
+// recoverable by the existing payment-recovery worker.
+export const buildBookingConfirmedNotificationIntent = ({ bookingId, recipientEmail, now }) =>
+  buildNotificationDeliveryIntent({
+    event: "booking_confirmed",
+    eventId: bookingId,
+    recipientEmail,
+    now,
+  });
+
+export const buildPaymentReceivedNotificationIntent = ({ transactionId, recipientEmail, now }) =>
+  buildNotificationDeliveryIntent({
+    event: "payment_received",
+    eventId: transactionId,
+    recipientEmail,
+    now,
+  });
 
 export const createNotificationServiceLayer = ({
   NotificationModel = Notification,
@@ -95,7 +161,9 @@ export const createNotificationServiceLayer = ({
         .lean()
       : null;
     return {
-      email: user?.email || booking?.customer?.email || "",
+      // Deferred mail has an immutable recipient snapshot.  Do not let a
+      // profile update redirect a payment notification after it was queued.
+      email: notification.delivery?.recipientEmail || user?.email || booking?.customer?.email || "",
       phone: user?.phone || booking?.customer?.phone || "",
       whatsapp: user?.whatsapp || user?.phone || booking?.customer?.whatsapp || booking?.customer?.phone || "",
     };
@@ -122,8 +190,14 @@ export const createNotificationServiceLayer = ({
     metadata = {},
     createdBy,
     deduplicationKey = null,
+    delivery = null,
   }) => {
     const normalizedKey = normalizeDeduplicationKey(deduplicationKey);
+    const deferredEmail = channel === NOTIFICATION_CHANNELS.EMAIL && Boolean(delivery?.deferred);
+    const recipientEmail = normalizeEmailSnapshot(
+      delivery?.recipientEmail,
+    );
+    const recipientInvalid = deferredEmail && !isValidEmailSnapshot(recipientEmail);
     const payload = {
       user,
       booking,
@@ -139,6 +213,8 @@ export const createNotificationServiceLayer = ({
       status:
         channel === NOTIFICATION_CHANNELS.DATABASE
           ? NOTIFICATION_STATUS.SENT
+          : recipientInvalid
+            ? NOTIFICATION_STATUS.FAILED
           : NOTIFICATION_STATUS.PENDING,
       sentAt:
         channel === NOTIFICATION_CHANNELS.DATABASE
@@ -147,7 +223,18 @@ export const createNotificationServiceLayer = ({
       retryClaimedAt:
         channel === NOTIFICATION_CHANNELS.DATABASE
           ? null
-          : now(),
+          : deferredEmail
+            ? null
+            : now(),
+      ...(recipientInvalid ? { failedReason: "Notification recipient email is unavailable" } : {}),
+      ...(deferredEmail ? {
+        delivery: {
+          deferred: true,
+          recipientEmail,
+          claimedAt: null,
+          attemptCount: 0,
+        },
+      } : {}),
     };
 
     try {
@@ -218,6 +305,79 @@ export const createNotificationServiceLayer = ({
     return notification;
   };
 
+  const claimAndDeliverDeferredEmail = async ({ notificationId }) => {
+    const claimedAt = now();
+    const claimQuery = NotificationModel.findOneAndUpdate(
+      {
+        _id: notificationId,
+        isDeleted: false,
+        channel: NOTIFICATION_CHANNELS.EMAIL,
+        status: NOTIFICATION_STATUS.PENDING,
+        "delivery.deferred": true,
+      },
+      {
+        $set: {
+          status: NOTIFICATION_STATUS.SENDING,
+          retryClaimedAt: claimedAt,
+          "delivery.claimedAt": claimedAt,
+        },
+        $inc: { "delivery.attemptCount": 1 },
+      },
+      { new: true },
+    );
+    const notification = typeof claimQuery?.select === "function"
+      // `delivery.recipientEmail` is intentionally `select: false`. Selecting
+      // the parent path is not sufficient in Mongoose for that nested private
+      // field, so opt it in explicitly for this internal delivery worker only.
+      ? await claimQuery.select("+delivery.recipientEmail")
+      : await claimQuery;
+
+    if (!notification) return { status: "skipped", notification: null };
+
+    const recipient = await resolveNotificationRecipient(notification);
+    if (!isValidEmailSnapshot(recipient.email)) {
+      const failed = await NotificationModel.findOneAndUpdate(
+        { _id: notification._id, status: NOTIFICATION_STATUS.SENDING, "delivery.claimedAt": claimedAt },
+        { $set: { status: NOTIFICATION_STATUS.FAILED, failedReason: "Notification recipient email is unavailable" } },
+        { new: true },
+      );
+      return { status: failed ? "failed" : "sending", notification: failed || notification };
+    }
+
+    try {
+      await deliverExternalNotification({ notification, recipient });
+      // If this write fails after SMTP success, leave SENDING.  A subsequent
+      // worker must never repeat an outcome that may already be delivered.
+      const sent = await NotificationModel.findOneAndUpdate(
+        { _id: notification._id, status: NOTIFICATION_STATUS.SENDING, "delivery.claimedAt": claimedAt },
+        {
+          $set: { status: NOTIFICATION_STATUS.SENT, sentAt: now() },
+          $unset: { retryClaimedAt: 1 },
+        },
+        { new: true },
+      );
+      return sent
+        ? { status: "sent", notification: sent }
+        : { status: "sending", notification };
+    } catch (error) {
+      if (isAmbiguousNotificationDeliveryError(error)) {
+        return { status: "sending", notification };
+      }
+      const failed = await NotificationModel.findOneAndUpdate(
+        { _id: notification._id, status: NOTIFICATION_STATUS.SENDING, "delivery.claimedAt": claimedAt },
+        {
+          $set: {
+            status: NOTIFICATION_STATUS.FAILED,
+            failedReason: sanitizeFailureReason(error?.message, "Notification delivery failed"),
+          },
+          $unset: { retryClaimedAt: 1 },
+        },
+        { new: true },
+      );
+      return { status: failed ? "failed" : "sending", notification: failed || notification };
+    }
+  };
+
   const markNotificationAsRead = async ({ notification }) => {
     notification.isRead = true;
     notification.readAt = now();
@@ -241,7 +401,7 @@ export const createNotificationServiceLayer = ({
     return { modifiedCount: result.modifiedCount || 0, readAt };
   };
 
-  const auditRetry = async ({ notification, requestedBy, req, result }) => {
+  const auditRetry = async ({ notification, requestedBy, req, result, acknowledgedPriorDelivery = false }) => {
     try {
       await auditAdapter({
         req: req || (requestedBy ? { user: { _id: requestedBy } } : null),
@@ -253,7 +413,7 @@ export const createNotificationServiceLayer = ({
           status: notification.status,
           retryAttempts: notification.retryAttempts,
         },
-        metadata: { operation: "retry", result },
+        metadata: { operation: "retry", result, acknowledgedPriorDelivery },
       });
     } catch (error) {
       operationalLogger.error(
@@ -265,23 +425,31 @@ export const createNotificationServiceLayer = ({
     }
   };
 
-  const retryNotification = async ({ notificationId, requestedBy = null, req = null }) => {
+  const retryNotification = async ({ notificationId, requestedBy = null, req = null, acknowledgePriorDelivery = false }) => {
     // Delivery is at-least-once after a stale claim: a provider may have accepted
     // the message immediately before the process stopped recording SENT.
     const claimedAt = now();
-    const notification = await NotificationModel.findOneAndUpdate(
-      buildNotificationRetryFilter({ notificationId, now: claimedAt, retryLeaseMs }),
+    const retryQuery = NotificationModel.findOneAndUpdate(
+      buildNotificationRetryFilter({ notificationId, now: claimedAt, retryLeaseMs, acknowledgePriorDelivery }),
       {
         $set: {
           status: NOTIFICATION_STATUS.PENDING,
           retryClaimedAt: claimedAt,
           retryClaimedBy: requestedBy,
+          ...(acknowledgePriorDelivery
+            ? { "delivery.manualResendAcknowledgedAt": claimedAt }
+            : {}),
         },
         $unset: { failedReason: 1 },
         $inc: { retryAttempts: 1 },
       },
       { new: true },
     );
+    // A manual retry must retain the original approved recipient as well;
+    // never silently redirect a persisted delivery to a changed profile email.
+    const notification = typeof retryQuery?.select === "function"
+      ? await retryQuery.select("+delivery.recipientEmail")
+      : await retryQuery;
     if (!notification) {
       const error = new Error("Only failed external notifications can be retried");
       error.code = "NOTIFICATION_NOT_RETRYABLE";
@@ -310,6 +478,7 @@ export const createNotificationServiceLayer = ({
       requestedBy,
       req,
       result: notification.status,
+      acknowledgedPriorDelivery: acknowledgePriorDelivery,
     });
     return notification;
   };
@@ -321,6 +490,7 @@ export const createNotificationServiceLayer = ({
     getUnreadCount,
     markAllNotificationsAsRead,
     retryNotification,
+    claimAndDeliverDeferredEmail,
   };
 };
 
@@ -344,3 +514,5 @@ export const markNotificationAsRead = notificationServices.markNotificationAsRea
 export const getUnreadCount = notificationServices.getUnreadCount;
 export const markAllNotificationsAsRead = notificationServices.markAllNotificationsAsRead;
 export const retryNotificationService = notificationServices.retryNotification;
+export const claimAndDeliverDeferredNotificationService =
+  notificationServices.claimAndDeliverDeferredEmail;

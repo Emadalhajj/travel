@@ -57,7 +57,8 @@ test("production startup requires explicit VAT configuration review without a ha
       NODE_ENV: "production", DB_URL: "mongodb://db/app", DB_NAME: "app",
       JWT_SECRET: "secret", JWT_EXPI_IN: "1h", JWT_EXPIRES_IN: "1h",
       FRONTEND_URL: "https://example.test", EMAIL_ENABLED: "false",
-      WHATSAPP_ENABLED: "false",
+      WHATSAPP_ENABLED: "false", SERVICE_DOCUMENT_STORAGE_MODE: "single-node",
+      SERVICE_DOCUMENT_STORAGE_PATH: process.cwd(),
     });
     delete process.env.VAT_CONFIGURATION_REVIEWED;
     assert.throws(validateStartupEnvironment, /VAT_CONFIGURATION_REVIEWED=true/);

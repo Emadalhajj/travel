@@ -13,6 +13,9 @@ import { transitionBookingStatusService } from "./booking-lifecycle-service.js";
 import { createAuditLog } from "../audit/audit-log-service.js";
 import { logBookingCancelled } from "./booking-log-service.js";
 import { sendBookingCancelledNotification } from "../notifications/booking-notification-service.js";
+import { settleCreditCancellationService } from "../payment/credit-account-service.js";
+import { refundAdvanceBalanceBookingPaymentService } from "../payment/advance-balance-service.js";
+import { PAYMENT_METHOD_CODES } from "../../constants/payments/payment-method-codes.js";
 
 const round = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
 const activeOperation = (transaction) =>
@@ -34,7 +37,7 @@ export const executeCancellationSettlementService = async ({ bookingId, userId =
   const deps = {
     findBooking: (filter) => Booking.findOne(filter),
     findPayments: (filter) => PaymentTransaction.find(filter)
-      .select("status currency +financialEvents +financialOperation"),
+      .select("status currency methodCode booking user +financialEvents +financialOperation"),
     updateDecision: (filter, fields) => Booking.findOneAndUpdate(filter,
       { $set: Object.fromEntries(Object.entries(fields)
         .map(([key, value]) => [`cancellationDecision.${key}`, value])), $inc: { __v: 1 } },
@@ -43,6 +46,8 @@ export const executeCancellationSettlementService = async ({ bookingId, userId =
       "cancellationDecision.cancelledAt": cancelledAt,
     } }),
     refundPayment: refundPaymentTransactionAdminService,
+    refundAdvanceBalancePayment: refundAdvanceBalanceBookingPaymentService,
+    settleCredit: settleCreditCancellationService,
     cancelBooking: transitionBookingStatusService,
     createAudit: createAuditLog,
     logCancellation: ({ booking: value }) => logBookingCancelled({ BookingLog, booking: value, req }),
@@ -64,7 +69,42 @@ export const executeCancellationSettlementService = async ({ bookingId, userId =
     return { cancellationDecision: updated?.cancellationDecision || { ...decision, settlementStatus: "RESOLUTION_PRESERVED" }, booking: updated || booking };
   }
   if (!decision.eligible) throw new AppError("CANCELLATION_NOT_ELIGIBLE", 409, "cancellationDecision");
-  if (decision.settlementStatus === "SETTLED") return { cancellationDecision: decision, booking, idempotent: true };
+  if (decision.settlementStatus === "SETTLED" && !decision.isCreditSettlement) {
+    return { cancellationDecision: decision, booking, idempotent: true };
+  }
+
+  // CREDIT has an approved debt even when it has no capture evidence. Its
+  // reservation/account settlement must happen atomically before the normal
+  // lifecycle transition; refunds remain explicitly pending until an admin
+  // confirms the real cash return or outgoing bank transfer.
+  if (decision.isCreditSettlement) {
+    const credit = await deps.settleCredit({
+      bookingId: booking._id,
+      cancellationDecision: decision,
+      adminUserId: userId,
+      req,
+      now: deps.now(),
+    });
+    const cancelled = await deps.cancelBooking({ bookingId: booking._id,
+      nextStatus: BOOKING_STATUS.CANCELLED, userId, req });
+    const cancelledAt = cancelled.cancelledAt || deps.now();
+    await deps.finalizeDecision(booking._id, cancelledAt);
+    await Promise.all([
+      deps.logCancellation({ booking: cancelled }),
+      deps.notifyCancellation(cancelled),
+    ]);
+    await deps.createAudit({ req, action: AUDIT_ACTIONS.CANCELLATION_SETTLED,
+      entity: AUDIT_ENTITIES.BOOKING, entityId: booking._id,
+      metadata: { settlementStatus: credit.refundPending ? "CREDIT_REFUND_PENDING" : "SETTLED" } });
+    return {
+      cancellationDecision: {
+        ...(credit.booking?.cancellationDecision?.toObject?.() || credit.booking?.cancellationDecision || decision),
+        cancelledAt,
+      },
+      booking: cancelled,
+      blockedReason: credit.refundPending ? "CANCELLATION_REFUND_PENDING" : "",
+    };
+  }
 
   const requiredRefundAmount = round(decision.alreadyRefunded + decision.approvedRefundAmount);
   const operationReferences = [];
@@ -80,7 +120,10 @@ export const executeCancellationSettlementService = async ({ bookingId, userId =
       const amount = Math.min(remaining, available);
       const operationKey = `cancellation:${booking._id}:refund:${transaction._id}`;
       operationReferences.push(operationKey);
-      const result = await deps.refundPayment({ transactionId: transaction._id,
+      const result = transaction.methodCode === PAYMENT_METHOD_CODES.ADVANCE_BALANCE
+        ? await deps.refundAdvanceBalancePayment({ transactionId: transaction._id,
+          amount, operationKey, userId, req })
+        : await deps.refundPayment({ transactionId: transaction._id,
         amount, operationKey, reason: `Approved cancellation settlement: ${decision.reason || ""}`,
         userId, req });
       if (result.status === PAYMENT_TRANSACTION_STATUSES.REFUND_PENDING || activeOperation(result)) break;

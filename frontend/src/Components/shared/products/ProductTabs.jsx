@@ -17,9 +17,10 @@ endDate
 لأن عرض المنتجات يعتمد على الفترة الزمنية.
 */
 import React, { useState } from "react";
-import { Tabs, Tab, Alert, Spinner } from "react-bootstrap";
+import { Alert, Spinner } from "react-bootstrap";
 import { useTranslation } from "react-i18next";
 
+import UniversalTabs from "../../common/UniversalTabs";
 import ProductCategoryPanel from "./ProductCategoryPanel";
 
 const PRODUCT_CATEGORIES = [
@@ -66,6 +67,14 @@ export default function ProductTabs({
   const isArabic = lang === "ar";
 
   const [activeTab, setActiveTab] = useState("visas");
+  const categories = PRODUCT_CATEGORIES.filter(
+    ({ key }) => mode === "admin" || key !== "transports",
+  );
+  const activeCategory =
+    categories.find(({ key }) => key === activeTab) || categories[0];
+  const activeCategoryIndex = categories.findIndex(
+    ({ key }) => key === activeCategory.key,
+  );
 
   if (!startDate || !endDate) {
     return (
@@ -110,32 +119,37 @@ export default function ProductTabs({
         </Alert>
       )}
 
-      <Tabs
-        activeKey={activeTab}
-        onSelect={(key) => setActiveTab(key)}
-        className="mb-4"
+      <div className="mb-4">
+        <UniversalTabs
+          id="available-services"
+          value={activeCategory.key}
+          onChange={setActiveTab}
+          variant="pills"
+          dir={isArabic ? "rtl" : "ltr"}
+          ariaLabel={isArabic ? "الخدمات المتاحة" : "Available services"}
+          items={categories.map((category) => ({
+            value: category.key,
+            label: isArabic ? category.labelAr : category.labelEn,
+          }))}
+        />
+      </div>
+      <div
+        id="available-services-panel"
+        role="tabpanel"
+        aria-labelledby={`available-services-tab-${activeCategoryIndex}`}
+        tabIndex={0}
       >
-        {PRODUCT_CATEGORIES.filter(
-          ({ key }) => mode === "admin" || key !== "transports",
-        ).map((category) => (
-          <Tab
-            key={category.key}
-            eventKey={category.key}
-            title={isArabic ? category.labelAr : category.labelEn}
-          >
-            <ProductCategoryPanel
-              category={category}
-              products={availableProducts?.[category.key] || []}
-              selectedItems={selectedItems}
-              onAddItem={onAddItem}
-              onRemoveItem={onRemoveItem}
-              lang={lang}
-              mode={mode}
-              travelersCount={travelersCount}
-            />
-          </Tab>
-        ))}
-      </Tabs>
+        <ProductCategoryPanel
+          category={activeCategory}
+          products={availableProducts?.[activeCategory.key] || []}
+          selectedItems={selectedItems}
+          onAddItem={onAddItem}
+          onRemoveItem={onRemoveItem}
+          lang={lang}
+          mode={mode}
+          travelersCount={travelersCount}
+        />
+      </div>
     </div>
   );
 }

@@ -8,6 +8,10 @@ import {
   createHyperPayCheckout,
   refundHyperPayPayment,
 } from "../../services/payment/hyperpay-service.js";
+import {
+  createPaymentProviderSchema,
+  validatePaymentProviderData,
+} from "../../services/validators/payment/payment-provider-validation.js";
 
 const providerConfig = {
   baseUrl: "https://test.oppwa.com",
@@ -120,3 +124,69 @@ test("provider failure rejects the operation", async () => {
     global.fetch = originalFetch;
   }
 });
+
+test("rejects a malformed configured HyperPay webhook secret", () => {
+  assert.throws(
+    () => validatePaymentProviderData({
+      schema: createPaymentProviderSchema,
+      data: {
+        code: "HYPERPAY",
+        nameAr: "هايبر باي",
+        nameEn: "HyperPay",
+        environment: "TEST",
+        baseUrl: "https://eu-test.oppwa.com",
+        supportedPaymentMethods: ["MADA"],
+        credentials: {
+          entityId: "entity-id-long-enough",
+          accessToken: "access-token-long-enough",
+          webhookSecret: "invalid",
+        },
+      },
+    }),
+    (error) => error.field === "credentials.webhookSecret",
+  );
+});
+
+test("refund accepts a successful pending provider response without completing it locally", async () => {
+  await withFetchMock(
+    {
+      id: "refund-pending-id",
+      paymentType: "RF",
+      amount: "10.00",
+      currency: "SAR",
+      result: { code: "000.200.000", description: "pending" },
+    },
+    async () => {
+      const result = await refundHyperPayPayment({
+        referencedPaymentId: "original-payment-id",
+        amount: 10,
+        currency: "SAR",
+        providerConfig,
+      });
+      assert.equal(result.operationStatus, "PENDING");
+      assert.equal(result.providerReference, "refund-pending-id");
+    },
+  );
+});
+
+for (const [name, operation] of [
+  ["capture", captureHyperPayPayment],
+  ["cancel", cancelHyperPayPayment],
+]) {
+  test(`${name} rejects pending provider responses`, async () => {
+    await withFetchMock(
+      { result: { code: "000.200.000", description: "pending" } },
+      async () => {
+        await assert.rejects(
+          operation({
+            referencedPaymentId: "original-payment-id",
+            amount: 10,
+            currency: "SAR",
+            providerConfig,
+          }),
+          (error) => error.code === "HYPERPAY_OPERATION_FAILED",
+        );
+      },
+    );
+  });
+}

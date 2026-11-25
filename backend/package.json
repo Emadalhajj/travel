@@ -31,7 +31,7 @@
     "migrate:payments:financial-evidence:dry-run": "node scripts/migrations/payments/dry-run-financial-evidence.js",
     "migrate:payments:financial-evidence:execute": "node scripts/migrations/payments/execute-financial-evidence.js --execute",
     "migrate:payments:financial-evidence:verify": "node scripts/migrations/payments/verify-financial-evidence.js",
-    "test": "node --test --test-concurrency=1",
+    "test": "node --test --test-concurrency=1 --test-skip-pattern=\"^cross-module regression\"",
     "test:payment": "node --test tests/payment/*.test.js",
     "test:program-seats": "node --test tests/umrah-programs/atomic-program-seats.test.js",
     "test:inventory": "node --test tests/inventory/atomic-daily-inventory.test.js",

@@ -31,4 +31,23 @@ describe("useAdminLookups", () => {
     expect(apiGetAdminLookup).toHaveBeenCalledTimes(1);
     expect(result.current.lookups.hotels).toEqual(rows);
   });
+
+  it("refreshes an operational lookup when explicitly requested", async () => {
+    apiGetAdminLookup
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ _id: "plane-1", vehicleType: "plane" }]);
+    const { result } = renderHook(() => useAdminLookups());
+    const params = { tripType: "AIR" };
+
+    await act(async () => {
+      await result.current.loadLookup("transport", params);
+      await result.current.loadLookup("transport", params, { force: true });
+    });
+
+    expect(apiGetAdminLookup).toHaveBeenCalledTimes(2);
+    expect(apiGetAdminLookup).toHaveBeenLastCalledWith("transport", params);
+    expect(result.current.lookups.transport).toEqual([
+      { _id: "plane-1", vehicleType: "plane" },
+    ]);
+  });
 });

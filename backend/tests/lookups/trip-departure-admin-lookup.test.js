@@ -51,3 +51,51 @@ test("TripDeparture admin lookup returns only the field contract", async () => {
     total: 40,
   }]);
 });
+
+test("Transport lookup applies the trip-compatible vehicle filter", async () => {
+  const captured = {};
+  const query = {
+    select() { return this; },
+    sort() { return this; },
+    limit() { return this; },
+    async lean() { return []; },
+  };
+  const model = { find(filter) { captured.filter = filter; return query; } };
+
+  await getAdminLookupService({
+    type: "transports",
+    tripType: "AIR",
+    definitionsMap: { transports: { ...ADMIN_LOOKUP_DEFINITIONS.transports, model } },
+  });
+
+  assert.deepEqual(captured.filter.vehicleType, { $in: ["plane"] });
+});
+
+test("Transport admin lookup includes capacity for departure scheduling", async () => {
+  const captured = {};
+  const query = {
+    select(value) { captured.fields = value; return this; },
+    sort() { return this; },
+    limit() { return this; },
+    async lean() {
+      return [{ _id: "transport-1", nameAr: "طائرة", nameEn: "Aircraft", capacity: 350, vehicleType: "plane" }];
+    },
+  };
+  const model = { find() { return query; } };
+
+  const result = await getAdminLookupService({
+    type: "transports",
+    definitionsMap: {
+      transports: { ...ADMIN_LOOKUP_DEFINITIONS.transports, model },
+    },
+  });
+
+  assert.match(captured.fields, /\bcapacity\b/);
+  assert.deepEqual(result, [{
+    _id: "transport-1",
+    nameAr: "طائرة",
+    nameEn: "Aircraft",
+    capacity: 350,
+    vehicleType: "plane",
+  }]);
+});

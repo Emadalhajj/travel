@@ -38,7 +38,11 @@ const normalizeRoom = (data, current = {}) => ({
     pricingPeriods: normalizePeriods(data.pricing?.pricingPeriods) },
   size: optionalNumber(data.size), totalRooms: Math.max(1, Number(data.totalRooms) || 1),
   bedType: data.bedType || current.bedType || "quad", mealPlan: data.mealPlan || current.mealPlan || "room_only",
-  amenities: normalizeArray(data.amenities), isActive: normalizeBoolean(data.isActive),
+  amenities: normalizeArray(data.amenities).map((amenity) =>
+    amenity && typeof amenity === "object"
+      ? { nameAr: normalizeString(amenity.nameAr), nameEn: normalizeString(amenity.nameEn) }
+      : normalizeString(amenity),
+  ).filter((amenity) => typeof amenity === "string" ? Boolean(amenity) : amenity.nameAr && amenity.nameEn), isActive: normalizeBoolean(data.isActive),
   availability: { availablePeriods: normalizeArray(data.availability?.availablePeriods).map((p) => ({ ...p, isActive: normalizeBoolean(p.isActive) })) },
 });
 const validateDomain = async ({ data, excludeId, isArabic }) => {

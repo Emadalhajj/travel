@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { toast } from "react-toastify";
 import { useTranslation } from "react-i18next";
@@ -61,6 +62,8 @@ const prepareInventoryForForm = (item, formConfig) => ({
 
 export default function AdminInventoryList() {
   const dispatch = useDispatch();
+  const location = useLocation();
+  const navigate = useNavigate();
   const { i18n } = useTranslation();
   const lang = i18n.language || "ar";
   const isArabic = lang === "ar";
@@ -69,6 +72,7 @@ export default function AdminInventoryList() {
   const loading = useSelector(selectInventoryListLoading);
   const error = useSelector(selectInventoryError);
   const { lookups, loadLookup } = useAdminLookups();
+  const inventoryPrefillHandledRef = useRef("");
   const [filters, setFilters] = useState(INITIAL_FILTERS);
   const [activeInventoryType, setActiveInventoryType] = useState(
     INITIAL_INVENTORY.inventoryType,
@@ -94,6 +98,34 @@ export default function AdminInventoryList() {
   const refreshInventory = () => fetchInventoryPeriods(query);
 
   useEffect(() => { dispatch(fetchInventoryPeriods(query)); }, [dispatch, query]);
+
+  useEffect(() => {
+    const statePrefill = location.state?.inventoryPrefill;
+    const queryPrefill = new URLSearchParams(location.search).get("roomTypeId");
+    const roomTypeId = statePrefill?.roomTypeId || queryPrefill;
+    if (!roomTypeId || inventoryPrefillHandledRef.current === String(roomTypeId)) return;
+
+    inventoryPrefillHandledRef.current = String(roomTypeId);
+    const openPrefilledInventory = async () => {
+      try {
+        await loadLookup("roomType");
+        setActiveInventoryType("roomType");
+        openCreate({
+          ...INITIAL_INVENTORY,
+          inventoryType: "roomType",
+          itemId: roomTypeId,
+        });
+        navigate(location.pathname, { replace: true, state: null });
+      } catch (error) {
+        toast.error(
+          isArabic
+            ? "تعذر تحميل نوع الغرفة لإضافة المخزون"
+            : "Unable to load the room type for inventory",
+        );
+      }
+    };
+    openPrefilledInventory();
+  }, [isArabic, loadLookup, location.pathname, location.search, location.state, navigate, openCreate]);
 
   const openCreateWithLookup = async () => {
     await loadLookup(INITIAL_INVENTORY.inventoryType);
@@ -157,12 +189,12 @@ export default function AdminInventoryList() {
       resetForm();
       dispatch(refreshInventory());
     } catch (err) {
+      const fieldErrors = extractFieldErrors(err);
       const handledError = handleApiError(err, (value) => value, lang);
-      const message = typeof handledError === "string"
-        ? handledError
-        : Object.values(handledError || {})[0] ||
+      const message = Object.values(fieldErrors)[0] ||
+        (typeof handledError === "string" ? handledError : Object.values(handledError || {})[0]) ||
           (isArabic ? "تعذر حفظ المخزون" : "Unable to save inventory");
-      setFormErrors(extractFieldErrors(err, { fallbackMessage: message }));
+      setFormErrors(Object.keys(fieldErrors).length ? fieldErrors : extractFieldErrors(err, { fallbackMessage: message }));
       toast.error(message);
     } finally {
       setLoadingSave(false);

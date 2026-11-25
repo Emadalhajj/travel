@@ -4,9 +4,11 @@ import test from "node:test";
 import ExtraService from "../../models/extra-services/extra-service-model.js";
 import RoomType from "../../models/hotels/roomType-model.js";
 import TripDeparture from "../../models/transportition/trip-departure-model.js";
+import Trip from "../../models/transportition/trip-model.js";
 import UmrahProgram from "../../models/umrah-programs/umrah-program-model.js";
 import VehicleRental from "../../models/transportition/vehicle-rental-model.js";
 import Visa from "../../models/visa-model.js";
+import { createTripSchema } from "../../services/validators/trips/trip-validation.js";
 import { productPricingPolicyValidation } from "../../services/validators/pricing/product-pricing-policy-validation.js";
 import {
   calculateProductPricingLine,
@@ -113,6 +115,26 @@ test("all sellable local product owners expose the shared policy", () => {
   ]) {
     assert.ok(Model.schema.path("pricingPolicy"), `${Model.modelName} policy missing`);
   }
+});
+
+test("Trip stores a shared policy as defaults for future departures", () => {
+  assert.ok(Trip.schema.path("pricingPolicy"));
+  const { error, value } = createTripSchema.validate({
+    nameAr: "رحلة برية",
+    nameEn: "Land journey",
+    type: "LAND",
+    scope: "DOMESTIC",
+    subtype: "TRANSPORT",
+    transportId: "64b000000000000000000001",
+    pricing: { basePrice: 1000, currency: "SAR" },
+    pricingPolicy: {
+      tax: { enabled: true, inclusive: false, rate: 15 },
+      discount: { enabled: true, type: "FIXED", value: 100 },
+      couponEligible: true,
+    },
+  });
+  assert.equal(error, undefined);
+  assert.equal(value.pricingPolicy.couponEligible, true);
 });
 
 test("legacy local products remain readable without a pricing policy", () => {

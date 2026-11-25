@@ -32,6 +32,7 @@ DraftBooking يمكن أن يتحول لاحقًا إلى Booking حقيقي.
 import mongoose from "mongoose";
 import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from "../../constants/currencies.js";
 import { pricingQuoteSchema } from "../shared/pricing-quote-schema.js";
+import { salesAttributionSchema } from "../shared/sales-attribution-schema.js";
 import { componentPricingSnapshotSchema } from "../shared/component-pricing-snapshot-schema.js";
 import {
   cancellationPolicySnapshotSchema,
@@ -238,6 +239,9 @@ const draftBookingSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+
+    // Captured from the authenticated actor at creation. Legacy drafts remain absent.
+    salesAttribution: { type: salesAttributionSchema, default: undefined },
 
     /*
     بيانات العميل الأساسية.

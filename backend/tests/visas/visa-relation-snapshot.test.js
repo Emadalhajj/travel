@@ -9,7 +9,12 @@ import {
 import { resolveAuthoritativeBookingVisaSnapshot } from "../../services/draft-bookings/draft-booking-service.js";
 import { buildBookingItemsFromDraft } from "../../services/draft-bookings/draft-booking-service.js";
 import { buildInventoryRequirementsFromDraft } from "../../services/draft-bookings/draft-inventory-builder.js";
-import { createVisaSchema, updateVisaSchema } from "../../services/validators/newVisa-Validation.js";
+import {
+  createVisaSchema,
+  resolveVisaCountry,
+  updateVisaSchema,
+} from "../../services/validators/newVisa-Validation.js";
+import Visa from "../../models/visa-model.js";
 
 test("Visa relation accepts an existing active VisaType", async () => {
   const result = await assertVisaTypeRelation({
@@ -27,7 +32,7 @@ test("Visa relation rejects malformed, missing, retired, and inactive VisaTypes"
     price: 100,
     duration: "30 days",
     validity: "90 days",
-    country: { ar: "السعودية", en: "Saudi Arabia" },
+    countryCode: "SA",
   }).error?.details.some(({ path }) => path[0] === "visaType"));
   assert.ok(updateVisaSchema.validate({ visaType: "bad-id" }).error);
   await assert.rejects(
@@ -43,6 +48,52 @@ test("Visa relation rejects malformed, missing, retired, and inactive VisaTypes"
       (error) => error.statusCode === 409,
     );
   }
+});
+
+test("Visa issuer-fee estimate is optional, non-negative, and never becomes a booking price", () => {
+  const base = {
+    name: { ar: "تأشيرة", en: "Visa name" }, description: { ar: "وصف التأشيرة", en: "Visa description" },
+    visaType: "507f1f77bcf86cd799439011", price: 100, duration: "30 days", validity: "90 days",
+    countryCode: "SA",
+  };
+  assert.equal(createVisaSchema.validate({ ...base, estimatedExternalFees: 0 }).error, undefined);
+  assert.ok(createVisaSchema.validate({ ...base, estimatedExternalFees: -1 }).error);
+  assert.equal(updateVisaSchema.validate({ estimatedExternalFees: 12.5 }).error, undefined);
+});
+
+test("Visa country is derived from a validated ISO code, not client-provided names", () => {
+  const base = {
+    name: { ar: "تأشيرة", en: "Visa name" },
+    description: { ar: "وصف التأشيرة", en: "Visa description" },
+    visaType: "507f1f77bcf86cd799439011",
+    price: 100,
+    duration: "30 days",
+    validity: "90 days",
+  };
+  const result = createVisaSchema.validate({
+    ...base,
+    countryCode: "ae",
+    country: { ar: "اسم مزيف", en: "Fake country" },
+  });
+
+  assert.equal(result.error, undefined);
+  assert.equal(result.value.countryCode, "AE");
+  assert.equal(result.value.country, undefined);
+  assert.deepEqual(resolveVisaCountry("AE"), {
+    code: "AE",
+    ar: "الإمارات العربية المتحدة",
+    en: "United Arab Emirates",
+  });
+  assert.ok(createVisaSchema.validate({ ...base, countryCode: "XX" }).error);
+  assert.ok(updateVisaSchema.validate({ countryCode: "X" }).error);
+  const updateResult = updateVisaSchema.validate({
+    countryCode: "SA",
+    country: { ar: "اسم غير موثوق", en: "Untrusted name" },
+  });
+  assert.equal(updateResult.error, undefined);
+  assert.equal(updateResult.value.countryCode, "SA");
+  assert.equal(updateResult.value.country, undefined);
+  assert.equal(Visa.schema.path("countryCode").options.default, "SA");
 });
 
 test("trusted Visa pricing quantity drives both booking items and inventory requirements", () => {
@@ -156,6 +207,7 @@ test("Booking Visa snapshot ignores client identity, name, price, and quantity",
         _id: "visa-1",
         name: { ar: "عمرة", en: "Umrah" },
         price: 100,
+        estimatedExternalFees: 99,
       }),
     },
   });
@@ -169,6 +221,7 @@ test("Booking Visa snapshot ignores client identity, name, price, and quantity",
     price: 300,
   });
   assert.equal(draft.pricing.total, 300);
+  assert.equal(Object.hasOwn(snapshot, "estimatedExternalFees"), false);
 });
 
 test("Booking Visa snapshot is a value snapshot independent of later Visa mutation", async () => {

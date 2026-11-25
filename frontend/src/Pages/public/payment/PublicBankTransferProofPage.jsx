@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Form } from "react-bootstrap";
 
@@ -10,7 +10,10 @@ import { useTranslation } from "react-i18next";
 
 import { toast } from "react-toastify";
 
-import { submitBankTransferProof } from "../../../redux/public/publicPaymentSlice";
+import {
+  fetchPaymentStatus,
+  submitBankTransferProof,
+} from "../../../redux/public/publicPaymentSlice";
 
 import {
   ArrowLeft,
@@ -58,6 +61,14 @@ export default function PublicBankTransferProofPage() {
     (state) => state.publicPayment?.initializationResult || null,
   );
 
+  const paymentStatus = useSelector(
+    (state) => state.publicPayment?.paymentStatus || null,
+  );
+
+  const statusLoading = useSelector((state) =>
+    Boolean(state.publicPayment?.statusLoading),
+  );
+
   const proofSubmitting = useSelector((state) =>
     Boolean(state.publicPayment?.proofSubmitting),
   );
@@ -70,19 +81,38 @@ export default function PublicBankTransferProofPage() {
 
   const [proofAttachments, setProofAttachments] = useState([]);
 
+  const [submitted, setSubmitted] = useState(false);
+
+  const hasInitializationContext = Boolean(
+    initializationResult?.bankAccounts?.length || initializationResult?.bankAccount,
+  );
+
+  const statusMatchesTransaction = String(paymentStatus?.transactionId || "") === String(transactionId || "");
+
+  useEffect(() => {
+    if (!transactionId || hasInitializationContext || statusMatchesTransaction) return;
+    dispatch(fetchPaymentStatus(transactionId));
+  }, [dispatch, hasInitializationContext, statusMatchesTransaction, transactionId]);
+
+  const paymentContext = hasInitializationContext
+    ? initializationResult
+    : statusMatchesTransaction
+      ? paymentStatus
+      : null;
+
   const bankAccount =
-    initializationResult?.bankAccounts?.[0] ||
-    initializationResult?.bankAccount ||
+    paymentContext?.bankAccounts?.[0] ||
+    paymentContext?.bankAccount ||
     null;
 
-  const requiresReference = Boolean(initializationResult?.requiresReference);
+  const requiresReference = Boolean(paymentContext?.requiresReference);
 
-  const requiresAttachment = Boolean(initializationResult?.requiresAttachment);
+  const requiresAttachment = Boolean(paymentContext?.requiresAttachment);
 
   const instructions = sanitizeInstructions(
     isArabic
-      ? initializationResult?.instructionsAr
-      : initializationResult?.instructionsEn,
+      ? paymentContext?.instructionsAr
+      : paymentContext?.instructionsEn,
   );
 
   const canSubmit = useMemo(() => {
@@ -129,15 +159,16 @@ export default function PublicBankTransferProofPage() {
           ? "تم إرسال إثبات التحويل للمراجعة"
           : "Transfer proof submitted for review",
       );
-
-      navigate(
-        `/booking/payment/${draftId}/result?transactionId=${encodeURIComponent(
-          transactionId,
-        )}`,
-        {
-          replace: true,
-        },
-      );
+      if (draftId) {
+        navigate(
+          `/booking/payment/${draftId}/result?transactionId=${encodeURIComponent(
+            transactionId,
+          )}`,
+          { replace: true },
+        );
+      } else {
+        setSubmitted(true);
+      }
     } catch (error) {
       toast.error(
         error?.message ||
@@ -152,17 +183,22 @@ export default function PublicBankTransferProofPage() {
     return (
       <PublicPageLayout containerClassName="max-w-4xl">
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-800">
-          {isArabic
-            ? "بيانات الحساب البنكي غير متاحة. ارجع إلى صفحة الدفع وأعد اختيار طريقة الدفع."
-            : "Bank account details are unavailable. Return to the payment page and select the payment method again."}
+          {statusLoading
+            ? (isArabic ? "جارٍ تحميل بيانات الحساب البنكي..." : "Loading bank account details...")
+            : (isArabic
+              ? "بيانات الحساب البنكي غير متاحة. ارجع إلى صفحة الدفع وأعد اختيار طريقة الدفع."
+              : "Bank account details are unavailable. Return to the payment page and select the payment method again.")}
         </div>
 
         <PublicButton
           type="button"
           className="mt-4"
-          onClick={() => navigate(`/booking/payment/${draftId}`)}
+          disabled={proofSubmitting}
+          onClick={() => draftId ? navigate(`/booking/payment/${draftId}`) : navigate(-1)}
         >
-          {isArabic ? "العودة إلى الدفع" : "Back to payment"}
+          {draftId
+            ? (isArabic ? "العودة إلى الدفع" : "Back to payment")
+            : (isArabic ? "رجوع" : "Back")}
         </PublicButton>
       </PublicPageLayout>
     );
@@ -180,6 +216,14 @@ export default function PublicBankTransferProofPage() {
       />
 
       <BookingProgressTimeline currentStep="payment" isArabic={isArabic} />
+
+      {submitted && (
+        <div className="mb-6 rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-4 text-sm leading-6 text-emerald-800">
+          {isArabic
+            ? "تم إرسال إثبات التحويل للمراجعة. ستتغير حالة التحصيل بعد تحقق الإدارة من الإيداع."
+            : "Transfer proof was submitted for review. The collection status will change after administrative verification."}
+        </div>
+      )}
 
       {instructions && (
         <div className="mb-6 rounded-2xl border border-sky-200 bg-sky-50 px-5 py-4 text-sm leading-6 text-sky-800">
@@ -309,7 +353,7 @@ export default function PublicBankTransferProofPage() {
             <PublicButton
               type="button"
               disabled={proofSubmitting}
-              onClick={() => navigate(`/booking/payment/${draftId}`)}
+              onClick={() => draftId ? navigate(`/booking/payment/${draftId}`) : navigate("/my-bookings")}
               variant="secondary"
               size="lg"
               icon={isArabic ? ArrowRight : ArrowLeft}

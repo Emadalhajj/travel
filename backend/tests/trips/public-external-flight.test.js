@@ -88,6 +88,13 @@ test("selection revalidates and creates a standalone SERVICE/FLIGHT draft", asyn
       pricing: offer.pricing,
       passengers: { adults: 1, children: 1, infants: 0, total: 2 },
     },
+    actor: {
+      _id: "agent-1",
+      email: "agent@example.test",
+      firstName: "Sales",
+      lastName: "Agent",
+      commercialProfile: { accountType: "AGENT" },
+    },
   }, {
     getOffer: async () => offer,
     createDraft: async (data) => { created = data; return { _id: "draft-1", ...data }; },
@@ -101,6 +108,18 @@ test("selection revalidates and creates a standalone SERVICE/FLIGHT draft", asyn
   assert.equal(draft.trip.external.offerId, offer.offerId);
   assert.equal(created.travelers.length, 2);
   assert.equal(created.pricing.total, 850);
+  assert.deepEqual(created.salesAttribution, {
+    version: 1,
+    channel: "AGENT",
+    salesAgent: {
+      userId: "agent-1",
+      displayName: "Sales Agent",
+      email: "agent@example.test",
+    },
+    bookingOwnerUserId: "user-1",
+    recordCreatorUserId: "agent-1",
+    capturedAt: created.salesAttribution.capturedAt,
+  });
 });
 
 test("standalone flight pricing trusts provider total without adding package VAT", () => {

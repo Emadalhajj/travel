@@ -80,7 +80,7 @@ export const PROVIDER_PAYMENT_METHODS = [
   "SADAD",
 ];
 
-export const MANUAL_PAYMENT_METHODS = ["CASH", "CREDIT"];
+export const MANUAL_PAYMENT_METHODS = ["CASH", "CREDIT", "ADVANCE_BALANCE"];
 
 /*
 طرق الدفع التجارية التي يسمح المسؤول بإنشاء
@@ -96,6 +96,7 @@ export const PAYMENT_CONFIGURATION_METHOD_CODES =
     "CARD",
     "CREDIT",
     "CASH",
+    "ADVANCE_BALANCE",
   ]);
 
 /*
@@ -118,6 +119,7 @@ export const PUBLIC_PAYMENT_GROUPS = Object.freeze({
   SADAD: "SADAD",
   BNPL: "BNPL",
   CASH: "CASH",
+  ADVANCE_BALANCE: "ADVANCE_BALANCE",
 });
 
 export const ONLINE_PAYMENT_METHODS = Object.freeze([
@@ -164,6 +166,10 @@ export const getPublicPaymentGroupCode = (
 
   if (code === "CASH") {
     return PUBLIC_PAYMENT_GROUPS.CASH;
+  }
+
+  if (code === "ADVANCE_BALANCE") {
+    return PUBLIC_PAYMENT_GROUPS.ADVANCE_BALANCE;
   }
 
   return "";

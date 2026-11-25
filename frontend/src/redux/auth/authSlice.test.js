@@ -2,6 +2,7 @@ import authReducer, {
   changePassword,
   fetchCurrentUser,
   loginUser,
+  logoutCurrentSession,
   registerUser,
 } from "./authSlice";
 import { setAuthMemory } from "../../services/api/authMemory";
@@ -19,9 +20,15 @@ jest.mock("../../services/api/api", () => ({
 jest.mock("../../services/api/authMemory", () => {
   let token = null;
   return {
-    clearAuthMemory: jest.fn(() => { token = null; }),
+    clearAuthMemory: jest.fn(() => {
+      token = null;
+    }),
     getAccessToken: jest.fn(() => token),
-    setAuthMemory: jest.fn(({ token: nextToken }) => { token = nextToken; }),
+    getAuthSessionEpoch: jest.fn(() => 0),
+    getCsrfToken: jest.fn(() => null),
+    setAuthMemory: jest.fn(({ token: nextToken }) => {
+      token = nextToken;
+    }),
   };
 });
 
@@ -72,14 +79,67 @@ describe("auth login state", () => {
 
     expect(state.currentUser).toEqual(payload.user);
     expect(state.token).toBe(payload.token);
-    expect(setAuthMemory).toHaveBeenCalledWith({ token: payload.token, csrfToken: undefined });
+    expect(setAuthMemory).toHaveBeenCalledWith({
+      token: payload.token,
+      csrfToken: undefined,
+      newSession: true,
+    });
     expect(localStorage.getItem("currentUser")).toBeNull();
     expect(localStorage.getItem("token")).toBeNull();
   });
 
+  test("bootstrap restores a cookie session when the local CSRF hint is missing", async () => {
+    const { refreshAccessToken } = require("../../services/api/api");
+    const { getCurrentUser } = require("../../services/api/admin/auth");
+    const user = { _id: "cookie-user", role: "user" };
+    refreshAccessToken.mockResolvedValue({
+      token: "restored-token",
+      csrfToken: "renewed-csrf",
+    });
+    getCurrentUser.mockResolvedValue({ data: { data: user } });
+
+    const action = await fetchCurrentUser()(
+      jest.fn(),
+      () => ({ auth: { bootstrapStatus: "idle" } }),
+      undefined,
+    );
+    expect(action.payload).toEqual({
+      user,
+      token: "restored-token",
+      csrfToken: "renewed-csrf",
+    });
+    expect(refreshAccessToken).toHaveBeenCalledWith({ forceCsrf: true });
+    expect(getCurrentUser).toHaveBeenCalledTimes(1);
+  });
+
+  test("logout synchronously clears local auth before the server request settles", async () => {
+    const { logoutAuthSession } = require("../../services/api/api");
+    let resolveLogout;
+    logoutAuthSession.mockReturnValue(
+      new Promise((resolve) => {
+        resolveLogout = resolve;
+      }),
+    );
+    const dispatch = jest.fn();
+    const logoutPromise = logoutCurrentSession()(
+      dispatch,
+      () => ({}),
+      undefined,
+    );
+
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "auth/logoutUser" }),
+    );
+    resolveLogout();
+    await logoutPromise;
+  });
+
   test("current identity refresh replaces a stale cached role", () => {
     const state = authReducer(
-      { ...existingSession, currentUser: { _id: "existing-user", role: "admin" } },
+      {
+        ...existingSession,
+        currentUser: { _id: "existing-user", role: "admin" },
+      },
       fetchCurrentUser.fulfilled({
         user: { _id: "existing-user", role: "user" },
         token: "refreshed-token",
@@ -89,14 +149,26 @@ describe("auth login state", () => {
 
     expect(state.currentUser.role).toBe("user");
     expect(state.bootstrapStatus).toBe("resolved");
+    expect(setAuthMemory).toHaveBeenLastCalledWith({
+      token: "refreshed-token",
+      csrfToken: "csrf",
+      newSession: false,
+    });
   });
 
-  test("failed startup identity verification clears the cached session", () => {
-    localStorage.setItem("currentUser", JSON.stringify(existingSession.currentUser));
+  test("confirmed invalid startup session clears the cached session", () => {
+    localStorage.setItem(
+      "currentUser",
+      JSON.stringify(existingSession.currentUser),
+    );
     localStorage.setItem("token", existingSession.token);
     const state = authReducer(
       { ...existingSession, bootstrapStatus: "loading" },
-      fetchCurrentUser.rejected(null, "request-id", undefined, { message: "Unauthorized" }),
+      fetchCurrentUser.rejected(null, "request-id", undefined, {
+        message: "Unauthorized",
+        status: 401,
+        authInvalid: true,
+      }),
     );
 
     expect(state.currentUser).toBeNull();
@@ -105,8 +177,47 @@ describe("auth login state", () => {
     expect(localStorage.getItem("token")).toBeNull();
   });
 
+  test("ignores an identity response that completed after logout", () => {
+    const state = authReducer(
+      { ...existingSession, bootstrapStatus: "loading" },
+      fetchCurrentUser.fulfilled({ stale: true }),
+    );
+    expect(state.currentUser).toEqual(existingSession.currentUser);
+    expect(state.token).toBe(existingSession.token);
+  });
+
+  test.each([403, 429, 500, undefined])(
+    "temporary startup failure %s keeps the existing session intact",
+    (status) => {
+      localStorage.setItem(
+        "currentUser",
+        JSON.stringify(existingSession.currentUser),
+      );
+      localStorage.setItem("token", existingSession.token);
+      const state = authReducer(
+        { ...existingSession, bootstrapStatus: "loading" },
+        fetchCurrentUser.rejected(null, "request-id", undefined, {
+          message:
+            status === undefined
+              ? "Network unavailable"
+              : "Session service unavailable",
+          status,
+          networkError: status === undefined,
+        }),
+      );
+
+      expect(state.currentUser).toEqual(existingSession.currentUser);
+      expect(state.token).toBe(existingSession.token);
+      expect(state.bootstrapStatus).toBe("retryable");
+      expect(localStorage.getItem("token")).toBe(existingSession.token);
+    },
+  );
+
   test("self password change ends the local session immediately", () => {
-    localStorage.setItem("currentUser", JSON.stringify(existingSession.currentUser));
+    localStorage.setItem(
+      "currentUser",
+      JSON.stringify(existingSession.currentUser),
+    );
     localStorage.setItem("token", existingSession.token);
     const state = authReducer(
       existingSession,

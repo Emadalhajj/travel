@@ -1,3 +1,8 @@
+import {
+  createDecipheriv,
+  createHash,
+} from "node:crypto";
+
 import AppError from "../../utils/AppError.js";
 import { hyperpayConfig } from "../../config/hyperpay.js";
 
@@ -57,6 +62,173 @@ const parseHyperPayResponse = async (response) => {
   }
 };
 
+const resolveHyperPayCredentials = (providerConfig = {}) => ({
+  entityId:
+    providerConfig.entityId ||
+    providerConfig.credentials?.entityId ||
+    hyperpayConfig.entityId,
+  accessToken:
+    providerConfig.accessToken ||
+    providerConfig.credentials?.accessToken ||
+    hyperpayConfig.accessToken,
+  webhookSecret:
+    providerConfig.webhookSecret ||
+    providerConfig.credentials?.webhookSecret ||
+    hyperpayConfig.webhookSecret,
+  environment: String(
+    providerConfig.environment ||
+      providerConfig.configuration?.environment ||
+      hyperpayConfig.environment ||
+      "",
+  ).trim().toUpperCase(),
+  baseUrl: String(
+    providerConfig.baseUrl ||
+      providerConfig.configuration?.baseUrl ||
+      hyperpayConfig.baseUrl ||
+      "",
+  ).replace(/\/+$/, ""),
+});
+
+const isLoopbackHost = (hostname) =>
+  ["127.0.0.1", "localhost", "::1"].includes(
+    String(hostname || "").toLowerCase(),
+  );
+
+export const assertHyperPayEnvironmentConfiguration = ({
+  environment,
+  baseUrl,
+} = {}) => {
+  const normalizedEnvironment = String(environment || "").trim().toUpperCase();
+  if (!["TEST", "LIVE"].includes(normalizedEnvironment)) {
+    throw new AppError("HYPERPAY_ENVIRONMENT_INVALID", 500, "hyperpay");
+  }
+
+  let url;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    throw new AppError("HYPERPAY_BASE_URL_INVALID", 500, "hyperpay");
+  }
+
+  const allowLoopbackForIsolatedTests =
+    process.env.NODE_ENV === "test" && isLoopbackHost(url.hostname);
+  if (!allowLoopbackForIsolatedTests && url.protocol !== "https:") {
+    throw new AppError("HYPERPAY_BASE_URL_HTTPS_REQUIRED", 500, "hyperpay");
+  }
+
+  const host = url.hostname.toLowerCase();
+  const isTestHost = host.includes("test.oppwa.com");
+  if (normalizedEnvironment === "TEST" && !allowLoopbackForIsolatedTests && !isTestHost) {
+    throw new AppError("HYPERPAY_TEST_ENDPOINT_REQUIRED", 500, "hyperpay");
+  }
+  if (normalizedEnvironment === "LIVE" && isTestHost) {
+    throw new AppError("HYPERPAY_LIVE_ENDPOINT_FORBIDDEN", 500, "hyperpay");
+  }
+
+  return normalizedEnvironment;
+};
+
+const readWebhookHeader = (headers = {}, name) => {
+  const value = headers[String(name).toLowerCase()];
+  return Array.isArray(value) ? value[0] : value;
+};
+
+const decodeHex = (value, field) => {
+  const normalized = String(value || "").trim();
+  if (!normalized || normalized.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(normalized)) {
+    throw new AppError("HYPERPAY_WEBHOOK_PAYLOAD_INVALID", 400, field);
+  }
+  return Buffer.from(normalized, "hex");
+};
+
+const extractEncryptedWebhookBody = (rawBody) => {
+  const body = Buffer.isBuffer(rawBody)
+    ? rawBody.toString("utf8")
+    : String(rawBody || "");
+  const normalizedBody = body.trim();
+  if (!normalizedBody) {
+    throw new AppError("HYPERPAY_WEBHOOK_PAYLOAD_INVALID", 400, "body");
+  }
+
+  if (normalizedBody.startsWith("{")) {
+    try {
+      const wrapper = JSON.parse(normalizedBody);
+      if (typeof wrapper?.encryptedBody !== "string") {
+        throw new Error("encryptedBody is required");
+      }
+      return wrapper.encryptedBody;
+    } catch {
+      throw new AppError("HYPERPAY_WEBHOOK_PAYLOAD_INVALID", 400, "body");
+    }
+  }
+
+  return normalizedBody;
+};
+
+export const decryptHyperPayWebhookEvent = ({
+  rawBody,
+  headers = {},
+  providerConfig = {},
+}) => {
+  const { webhookSecret, environment, baseUrl } =
+    resolveHyperPayCredentials(providerConfig);
+  assertHyperPayEnvironmentConfiguration({ environment, baseUrl });
+
+  const normalizedSecret = String(webhookSecret || "").trim();
+  if (!/^[0-9a-f]{64}$/i.test(normalizedSecret)) {
+    throw new AppError("HYPERPAY_WEBHOOK_SECRET_INVALID", 500, "webhookSecret");
+  }
+
+  const initializationVector = decodeHex(
+    readWebhookHeader(headers, "x-initialization-vector"),
+    "x-initialization-vector",
+  );
+  const authenticationTag = decodeHex(
+    readWebhookHeader(headers, "x-authentication-tag"),
+    "x-authentication-tag",
+  );
+  if (!initializationVector.length || authenticationTag.length !== 16) {
+    throw new AppError("HYPERPAY_WEBHOOK_PAYLOAD_INVALID", 400, "headers");
+  }
+
+  try {
+    const decipher = createDecipheriv(
+      "aes-256-gcm",
+      Buffer.from(normalizedSecret, "hex"),
+      initializationVector,
+    );
+    decipher.setAuthTag(authenticationTag);
+    const decrypted = Buffer.concat([
+      decipher.update(decodeHex(extractEncryptedWebhookBody(rawBody), "body")),
+      decipher.final(),
+    ]).toString("utf8");
+    const event = JSON.parse(decrypted);
+    if (!event || typeof event !== "object" || Array.isArray(event)) {
+      throw new Error("Webhook event must be an object");
+    }
+    return event;
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    throw new AppError("HYPERPAY_WEBHOOK_DECRYPTION_FAILED", 400, "body");
+  }
+};
+
+export const buildHyperPayWebhookEventId = ({ type, payload = {} } = {}) => {
+  const identity = [
+    "hyperpay",
+    String(type || "").trim().toUpperCase(),
+    String(payload.id || "").trim(),
+    String(payload.paymentType || "").trim().toUpperCase(),
+    String(payload.result?.code || "").trim(),
+  ].join(":");
+
+  if (identity.split(":").some((value) => !value)) {
+    throw new AppError("HYPERPAY_WEBHOOK_EVENT_INVALID", 400, "payload");
+  }
+
+  return createHash("sha256").update(identity).digest("hex");
+};
+
 export const createHyperPayCheckout = async ({
   amount,
   currency = "SAR",
@@ -74,20 +246,8 @@ export const createHyperPayCheckout = async ({
   2- إعدادات config/.env الحالية كـ fallback.
   */
 
-  const entityId =
-    providerConfig.entityId ||
-    providerConfig.credentials?.entityId ||
-    hyperpayConfig.entityId;
-
-  const accessToken =
-    providerConfig.accessToken ||
-    providerConfig.credentials?.accessToken ||
-    hyperpayConfig.accessToken;
-
-  const baseUrl =
-    providerConfig.baseUrl ||
-    providerConfig.configuration?.baseUrl ||
-    hyperpayConfig.baseUrl;
+  const { entityId, accessToken, baseUrl, environment } =
+    resolveHyperPayCredentials(providerConfig);
 
   const frontendUrl = (
     providerConfig.frontendUrl ||
@@ -112,6 +272,7 @@ export const createHyperPayCheckout = async ({
       "hyperpay",
     );
   }
+  assertHyperPayEnvironmentConfiguration({ environment, baseUrl });
 
   const url = `${baseUrl}/v1/checkouts`;
 
@@ -253,20 +414,8 @@ export const verifyHyperPayPayment = async ({
   resourcePath = "",
   providerConfig = {},
 }) => {
-  const entityId =
-    providerConfig.entityId ||
-    providerConfig.credentials?.entityId ||
-    hyperpayConfig.entityId;
-
-  const accessToken =
-    providerConfig.accessToken ||
-    providerConfig.credentials?.accessToken ||
-    hyperpayConfig.accessToken;
-
-  const baseUrl =
-    providerConfig.baseUrl ||
-    providerConfig.configuration?.baseUrl ||
-    hyperpayConfig.baseUrl;
+  const { entityId, accessToken, baseUrl, environment } =
+    resolveHyperPayCredentials(providerConfig);
 
   if (!entityId || !accessToken || !baseUrl) {
     throw new AppError(
@@ -275,6 +424,7 @@ export const verifyHyperPayPayment = async ({
       "hyperpay",
     );
   }
+  assertHyperPayEnvironmentConfiguration({ environment, baseUrl });
 
   const normalizedBaseUrl = String(baseUrl)
     .replace(/\/+$/, "");
@@ -388,23 +538,6 @@ export const verifyHyperPayPayment = async ({
   };
 };
 
-const resolveHyperPayCredentials = (providerConfig = {}) => ({
-  entityId:
-    providerConfig.entityId ||
-    providerConfig.credentials?.entityId ||
-    hyperpayConfig.entityId,
-  accessToken:
-    providerConfig.accessToken ||
-    providerConfig.credentials?.accessToken ||
-    hyperpayConfig.accessToken,
-  baseUrl: String(
-    providerConfig.baseUrl ||
-      providerConfig.configuration?.baseUrl ||
-      hyperpayConfig.baseUrl ||
-      "",
-  ).replace(/\/+$/, ""),
-});
-
 const executeHyperPayReferencedPayment = async ({
   referencedPaymentId,
   paymentType,
@@ -412,7 +545,7 @@ const executeHyperPayReferencedPayment = async ({
   currency,
   providerConfig = {},
 }) => {
-  const { entityId, accessToken, baseUrl } =
+  const { entityId, accessToken, baseUrl, environment } =
     resolveHyperPayCredentials(providerConfig);
 
   if (!entityId || !accessToken || !baseUrl) {
@@ -422,6 +555,7 @@ const executeHyperPayReferencedPayment = async ({
       "hyperpay",
     );
   }
+  assertHyperPayEnvironmentConfiguration({ environment, baseUrl });
 
   if (!referencedPaymentId) {
     throw new AppError(
@@ -463,8 +597,11 @@ const executeHyperPayReferencedPayment = async ({
   const data = await parseHyperPayResponse(response);
   const resultCode = data?.result?.code || "";
   const operationStatus = classifyHyperPayResultCode(resultCode);
+  const refundPending =
+    String(paymentType || "").toUpperCase() === "RF" &&
+    operationStatus === "PENDING";
 
-  if (!response.ok || operationStatus !== "SUCCESS") {
+  if (!response.ok || (operationStatus !== "SUCCESS" && !refundPending)) {
     throw new AppError(
       "HYPERPAY_OPERATION_FAILED",
       response.status >= 500 ? 502 : 409,
@@ -502,11 +639,12 @@ export const verifyHyperPayFinancialOperation = async ({
   providerOperationReference,
   providerConfig = {},
 }) => {
-  const { entityId, accessToken, baseUrl } =
+  const { entityId, accessToken, baseUrl, environment } =
     resolveHyperPayCredentials(providerConfig);
   if (!entityId || !accessToken || !baseUrl || !referencedPaymentId) {
     throw new AppError("HYPERPAY_OPERATION_CONFIG_MISSING", 500, "hyperpay");
   }
+  assertHyperPayEnvironmentConfiguration({ environment, baseUrl });
 
   const lookupReference = providerOperationReference || referencedPaymentId;
   const response = await fetchHyperPay(
@@ -541,5 +679,8 @@ export const verifyHyperPayFinancialOperation = async ({
     providerReference: referencedPaymentId,
     resultCode: data?.result?.code || "",
     resultDescription: data?.result?.description || "",
+    amount: data?.amount || "",
+    currency: data?.currency || "",
+    timestamp: data?.timestamp || null,
   };
 };

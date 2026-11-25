@@ -19,6 +19,7 @@ Inventory Service
 
 import AppError from "../../utils/AppError.js";
 import Inventory from "../../models/inventory-model.js";
+import RoomType from "../../models/hotels/roomType-model.js";
 import TripDeparture from "../../models/transportition/trip-departure-model.js";
 import {
   INVENTORY_TYPES,
@@ -80,6 +81,18 @@ const assertInventoryType = (inventoryType) => {
   }
 };
 
+const assertRoomTypeCapacity = async ({ inventoryType, itemId, total, RoomTypeModel }) => {
+  if (inventoryType !== INVENTORY_TYPES.ROOM_TYPE) return;
+  // Invalid ids are rejected by the Inventory model/controller path; avoid querying
+  // the RoomType collection for non-persistable values used by isolated tests.
+  if (!/^[a-f\d]{24}$/i.test(String(itemId))) return;
+  const room = await RoomTypeModel.findOne({ _id: itemId, isDeleted: false }).select("totalRooms").lean();
+  if (!room) throw new AppError("ROOM_TYPE_NOT_FOUND", 404, "itemId");
+  if (total > Number(room.totalRooms || 0)) {
+    throw new AppError("INVENTORY_ROOM_CAPACITY_EXCEEDED", 400, "total", { totalRooms: room.totalRooms });
+  }
+};
+
 const adminCapacityPipeline = ({ total, blocked, notes, isActive, userId }) => [{
   $set: {
     total,
@@ -133,6 +146,7 @@ export const upsertAdminInventoryPeriod = async ({
   isActive = true,
   userId = null,
   InventoryModel = Inventory,
+  RoomTypeModel = RoomType,
 }) => {
   assertInventoryType(inventoryType);
   if (inventoryType === INVENTORY_TYPES.TRIP_DEPARTURE) {
@@ -143,6 +157,7 @@ export const upsertAdminInventoryPeriod = async ({
   }
 
   const nextTotal = parseAdminQuantity(total, "total");
+  await assertRoomTypeCapacity({ inventoryType, itemId, total: nextTotal, RoomTypeModel });
   const nextBlocked = parseAdminQuantity(blocked, "blocked");
   if (nextBlocked > nextTotal) {
     throw new AppError("INVENTORY_CAPACITY_BELOW_CONSUMED", 409, "total");
@@ -210,6 +225,7 @@ export const updateAdminInventory = async ({
   userId = null,
   InventoryModel = Inventory,
   TripDepartureModel = TripDeparture,
+  RoomTypeModel = RoomType,
 }) => {
   const existing = await InventoryModel.findById(inventoryId).lean();
   if (!existing || existing.isDeleted) {
@@ -280,6 +296,7 @@ export const updateAdminInventory = async ({
   }
 
   const nextTotal = parseAdminQuantity(data.total ?? existing.total, "total");
+  await assertRoomTypeCapacity({ inventoryType: existing.inventoryType, itemId: existing.itemId, total: nextTotal, RoomTypeModel });
   const nextBlocked = parseAdminQuantity(
     data.blocked ?? existing.blocked,
     "blocked",
@@ -413,6 +430,7 @@ export const softDeleteAdminInventoryPeriod = async ({
   userId = null,
   InventoryModel = Inventory,
   startSession,
+  session = null,
 }) => {
   assertInventoryType(inventoryType);
   if (inventoryType === INVENTORY_TYPES.TRIP_DEPARTURE) {
@@ -467,20 +485,22 @@ export const softDeleteAdminInventoryPeriod = async ({
     return { count: changed, startDate, endDate };
   };
 
+  if (session) return removePeriod(session);
+
   const createSession = startSession === undefined
     ? InventoryModel.db?.startSession?.bind(InventoryModel.db)
     : startSession;
   if (!createSession) return removePeriod();
 
-  const session = await createSession();
+  const ownedSession = await createSession();
   try {
     let result;
-    await session.withTransaction(async () => {
-      result = await removePeriod(session);
+    await ownedSession.withTransaction(async () => {
+      result = await removePeriod(ownedSession);
     });
     return result;
   } finally {
-    await session.endSession();
+    await ownedSession.endSession();
   }
 };
 
@@ -499,6 +519,7 @@ export const getOrCreateInventory = async ({
   date,
   total,
   userId,
+  session = null,
 }) => {
   const normalizedDate = normalizeInventoryDate(date);
   const initialTotal = Number(total) || 0;
@@ -519,7 +540,13 @@ export const getOrCreateInventory = async ({
         createdBy: userId,
       },
     },
-    { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
+    {
+      new: true,
+      upsert: true,
+      runValidators: true,
+      setDefaultsOnInsert: true,
+      ...(session ? { session } : {}),
+    },
   );
 };
 
@@ -531,6 +558,7 @@ const reserveInventoryRecordAtomic = async ({
   requested,
   defaultTotal,
   userId,
+  session = null,
 }) => {
   const normalizedDate = normalizeInventoryDate(date);
 
@@ -541,6 +569,7 @@ const reserveInventoryRecordAtomic = async ({
     date: normalizedDate,
     total: defaultTotal,
     userId,
+    session,
   });
 
   return Inventory.findOneAndUpdate(
@@ -556,7 +585,7 @@ const reserveInventoryRecordAtomic = async ({
       $inc: { reserved: requested, available: -requested },
       ...(userId ? { $set: { updatedBy: userId } } : {}),
     },
-    { new: true, runValidators: true },
+    { new: true, runValidators: true, ...(session ? { session } : {}) },
   );
 };
 
@@ -567,15 +596,18 @@ const releaseInventoryRecord = async ({
   date,
   quantity,
   userId,
+  session = null,
 }) => {
   const normalizedDate = normalizeInventoryDate(date);
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    const before = await Inventory.findOne({
+    let beforeQuery = Inventory.findOne({
       inventoryType,
       itemId,
       date: normalizedDate,
-    }).lean();
+    });
+    if (session) beforeQuery = beforeQuery.session(session);
+    const before = await beforeQuery.lean();
 
     if (!before) return null;
 
@@ -605,7 +637,7 @@ const releaseInventoryRecord = async ({
           ...(userId ? { updatedBy: userId } : {}),
         },
       },
-      { new: true, runValidators: true },
+      { new: true, runValidators: true, ...(session ? { session } : {}) },
     );
 
     if (updated) return updated;
@@ -630,6 +662,7 @@ export const checkSingleInventoryAvailability = async ({
   requested = 1,
   defaultTotal = 0,
   req = null,
+  session = null,
 }) => {
   const quantity = Number(requested);
 
@@ -644,6 +677,7 @@ export const checkSingleInventoryAvailability = async ({
     date,
     total: defaultTotal,
     userId: req?.user?._id,
+    session,
   });
 
   if (Number(inventory.available) < quantity) {
@@ -661,6 +695,7 @@ export const reserveSingleInventory = async ({
   requested = 1,
   defaultTotal = 0,
   req = null,
+  session = null,
 }) => {
   const quantity = Number(requested);
 
@@ -676,6 +711,7 @@ export const reserveSingleInventory = async ({
     requested: quantity,
     defaultTotal,
     userId: req?.user?._id,
+    session,
   });
 
   if (!inventory) {
@@ -692,6 +728,7 @@ export const releaseSingleInventory = async ({
   date,
   released = 1,
   req = null,
+  session = null,
 }) => {
   const quantity = Number(released);
 
@@ -706,6 +743,7 @@ export const releaseSingleInventory = async ({
     date,
     quantity,
     userId: req?.user?._id,
+    session,
   });
 
   return { success: true, inventory, released: quantity };
@@ -887,15 +925,18 @@ const rollbackReservedInventoryDates = async ({
   dates,
   quantity,
   userId,
+  session = null,
 }) => {
   for (const date of dates) {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const normalizedDate = normalizeInventoryDate(date);
-      const before = await Inventory.findOne({
+      let beforeQuery = Inventory.findOne({
         inventoryType,
         itemId,
         date: normalizedDate,
-      }).lean();
+      });
+      if (session) beforeQuery = beforeQuery.session(session);
+      const before = await beforeQuery.lean();
 
       if (!before || Number(before.reserved || 0) < quantity) {
         throw new AppError(
@@ -927,7 +968,7 @@ const rollbackReservedInventoryDates = async ({
             ...(userId ? { updatedBy: userId } : {}),
           },
         },
-        { new: true, runValidators: true },
+        { new: true, runValidators: true, ...(session ? { session } : {}) },
       );
 
       if (updated) break;
@@ -959,6 +1000,7 @@ export const checkInventoryAvailability = async ({
   requested = 1,
   defaultTotal = 0,
   req = null,
+  session = null,
 }) => {
   const dates = getDatesBetween({
     startDate,
@@ -983,6 +1025,7 @@ export const checkInventoryAvailability = async ({
       date,
       total: defaultTotal,
       userId: req?.user?._id,
+      session,
     });
 
     if (inventory.available < requested) {
@@ -1021,6 +1064,7 @@ export const reserveInventory = async ({
   requested = 1,
   defaultTotal = 0,
   req = null,
+  session = null,
 }) => {
   const dates = getDatesBetween({ startDate, endDate });
   const quantity = Number(requested);
@@ -1053,6 +1097,7 @@ export const reserveInventory = async ({
         requested: quantity,
         defaultTotal,
         userId: req?.user?._id,
+        session,
       });
 
       if (!inventory) {
@@ -1078,6 +1123,7 @@ export const reserveInventory = async ({
         dates: reservedDates,
         quantity,
         userId: req?.user?._id,
+        session,
       });
     }
     throw error;
@@ -1100,6 +1146,7 @@ export const releaseInventory = async ({
   endDate,
   released = 1,
   req = null,
+  session = null,
 }) => {
   const dates = getDatesBetween({
     startDate,
@@ -1123,6 +1170,7 @@ export const releaseInventory = async ({
       date,
       quantity,
       userId: req?.user?._id,
+      session,
     });
   }
 

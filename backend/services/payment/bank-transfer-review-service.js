@@ -53,6 +53,15 @@ import {
   commitCouponClaim,
   releaseDraftCouponClaim,
 } from "../pricing/coupon-service.js";
+import {
+  approveCreditBankTransferCollectionService,
+  rejectCreditBankTransferCollectionService,
+} from "./credit-account-service.js";
+import {
+  approveAdvanceBalanceBankTopUpService,
+  rejectAdvanceBalanceBankTopUpService,
+} from "./advance-balance-service.js";
+import { PAYMENT_TRANSACTION_PURPOSES } from "../../constants/payments/payment-transaction-purposes.js";
 
 const REVIEWABLE_STATUSES = new Set([
   PAYMENT_TRANSACTION_STATUSES.PENDING_VERIFICATION,
@@ -61,11 +70,9 @@ const REVIEWABLE_STATUSES = new Set([
 
 const getReviewableBankTransfer = async (
   transactionId,
+  existingTransaction = null,
 ) => {
-  const transaction =
-    await findPaymentTransactionService({
-      transactionId,
-    });
+  const transaction = existingTransaction || await findPaymentTransactionService({ transactionId });
 
   if (
     !transaction.bankAccount ||
@@ -89,9 +96,31 @@ export const approveBankTransferService =
     req = null,
   }) => {
     let transaction =
-      await getReviewableBankTransfer(
+      await findPaymentTransactionService({ transactionId });
+
+    if (transaction.purpose === PAYMENT_TRANSACTION_PURPOSES.ADVANCE_TOP_UP) {
+      const result = await approveAdvanceBalanceBankTopUpService({
         transactionId,
-      );
+        adminUserId,
+        notes,
+        req,
+      });
+      return {
+        transaction: result.transaction,
+        booking: null,
+        alreadyProcessed: result.alreadyProcessed,
+      };
+    }
+
+    if (transaction.creditCollectionOf) {
+      return approveCreditBankTransferCollectionService({
+        transactionId,
+        adminUserId,
+        notes,
+        req,
+      });
+    }
+    transaction = await getReviewableBankTransfer(transactionId, transaction);
 
     if (
       transaction.status ===
@@ -352,10 +381,28 @@ export const rejectBankTransferService =
       );
     }
 
-    const transaction =
-      await getReviewableBankTransfer(
+    let transaction = await findPaymentTransactionService({ transactionId });
+
+    if (transaction.purpose === PAYMENT_TRANSACTION_PURPOSES.ADVANCE_TOP_UP) {
+      const result = await rejectAdvanceBalanceBankTopUpService({
         transactionId,
-      );
+        reason: normalizedReason,
+        adminUserId,
+        req,
+      });
+      return result.transaction;
+    }
+
+    if (transaction.creditCollectionOf) {
+      const result = await rejectCreditBankTransferCollectionService({
+        transactionId,
+        reason: normalizedReason,
+        adminUserId,
+        req,
+      });
+      return result.collection;
+    }
+    transaction = await getReviewableBankTransfer(transactionId, transaction);
 
     const alreadyRejected =
       transaction.status ===

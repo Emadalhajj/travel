@@ -47,7 +47,9 @@ export const useLocationSelect = (formState, setFormState, isArabic) => {
     label:
       field.optionLang === "en"
         ? country.nameEn
-        : country.nameAr,
+        : field.optionLang === "current"
+          ? (isArabic ? country.nameAr : country.nameEn)
+          : country.nameAr,
     searchText: [country.nameAr, country.nameEn, country.code]
       .filter(Boolean)
       .join(" "),
@@ -77,6 +79,10 @@ const getLocationOptions = (field) => {
 
   const getSelectedLocationOption = (field) => {
     const options = getLocationOptions(field);
+    if (field.countryCodeOnly) {
+      const code = get(formState, field.name);
+      return options.find((option) => option.value === code) || null;
+    }
     const countryCode = formState?.location?.country?.code;
     const value = get(formState, field.name);
 
@@ -96,12 +102,15 @@ const getLocationOptions = (field) => {
   };
 
   // دالة التعامل مع اختيار الدولة
-  const handleCountryChange = (selected) => {
+  const handleCountryChange = (selected, field = {}) => {
     if (!selected) return;
 
     const country = selected.data || selected;
 
     setFormState((prev) => {
+      if (field.countryCodeOnly) {
+        return set(prev, field.name, country.code || selected.value || "");
+      }
       let next = { ...prev };
       next = set(next, "location.country.code", country.code || selected.value);
       next = set(next, "location.country.ar", country.nameAr || "");
@@ -129,7 +138,7 @@ const getLocationOptions = (field) => {
 
   const handleLocationSelectChange = (selected, field) => {
     if (field.syncGroup === "country") {
-      handleCountryChange(selected);
+      handleCountryChange(selected, field);
       return;
     }
 

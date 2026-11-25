@@ -1,7 +1,10 @@
 import api from "../api";
 const BASE = "/admin/legal-documents";
 export const getLegalDocuments = async (params = {}) => (await api.get(BASE, { params })).data;
+export const getLegalDocument = async (id) => (await api.get(`${BASE}/${id}`)).data;
+export const previewLegalDocumentNotice = async (data) => (await api.post(`${BASE}/notice-preview`, data)).data;
 export const createLegalDocument = async (data) => (await api.post(BASE, data)).data;
 export const updateLegalDocument = async (id, data) => (await api.patch(`${BASE}/${id}`, data)).data;
+export const createLegalDocumentVersion = async (id, data) => (await api.post(`${BASE}/${id}/versions`, data)).data;
+export const publishLegalDocument = async (id) => (await api.post(`${BASE}/${id}/publish`)).data;
 export const deleteLegalDocument = async (id) => api.delete(`${BASE}/${id}`);
-

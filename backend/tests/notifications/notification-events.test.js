@@ -2,8 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import Notification from "../../models/notification-model.js";
+import User from "../../models/user-model.js";
 import { NOTIFICATION_TYPES } from "../../constants/notifications/notification-constants.js";
-import { sendInitialBookingNotification } from "../../services/notifications/booking-notification-service.js";
+import {
+  sendCancellationRequestedNotification,
+  sendInitialBookingNotification,
+} from "../../services/notifications/booking-notification-service.js";
 import {
   sendBankTransferApprovedNotification,
   sendBankTransferRejectedNotification,
@@ -18,7 +22,10 @@ import {
 
 const installNotificationStore = () => {
   const rows = [];
-  const originals = { create: Notification.create, findOne: Notification.findOne };
+  const originals = {
+    create: Notification.create,
+    findOne: Notification.findOne,
+  };
   Notification.create = async (payload) => {
     if (rows.some((row) => row.deduplicationKey === payload.deduplicationKey)) {
       const error = new Error("duplicate key");
@@ -28,7 +35,9 @@ const installNotificationStore = () => {
     const document = {
       _id: `notification-${rows.length + 1}`,
       ...payload,
-      async save() { return this; },
+      async save() {
+        return this;
+      },
     };
     rows.push(document);
     return document;
@@ -41,6 +50,21 @@ const installNotificationStore = () => {
     restore: () => {
       Notification.create = originals.create;
       Notification.findOne = originals.findOne;
+    },
+  };
+};
+
+const installAdminUsers = (admins) => {
+  const originalFind = User.find;
+  let filter;
+  User.find = (value) => {
+    filter = value;
+    return { select: () => ({ lean: async () => admins }) };
+  };
+  return {
+    getFilter: () => filter,
+    restore: () => {
+      User.find = originalFind;
     },
   };
 };
@@ -66,11 +90,23 @@ const booking = (status = "confirmed") => ({
 test("provider success requested repeatedly creates one received notification", async () => {
   const store = installNotificationStore();
   try {
-    await sendPaymentReceivedNotification({ transaction: transaction(), booking: booking() });
-    await sendPaymentReceivedNotification({ transaction: transaction(), booking: booking() });
+    await sendPaymentReceivedNotification({
+      transaction: transaction(),
+      booking: booking(),
+    });
+    await sendPaymentReceivedNotification({
+      transaction: transaction(),
+      booking: booking(),
+    });
     assert.equal(store.rows.length, 2);
-    assert.ok(store.rows.every(({ type }) => type === NOTIFICATION_TYPES.PAYMENT_RECEIVED));
-  } finally { store.restore(); }
+    assert.ok(
+      store.rows.every(
+        ({ type }) => type === NOTIFICATION_TYPES.PAYMENT_RECEIVED,
+      ),
+    );
+  } finally {
+    store.restore();
+  }
 });
 
 test("payment failure creates one failed notification", async () => {
@@ -79,8 +115,14 @@ test("payment failure creates one failed notification", async () => {
     await sendPaymentFailedNotification({ transaction: transaction() });
     await sendPaymentFailedNotification({ transaction: transaction() });
     assert.equal(store.rows.length, 2);
-    assert.ok(store.rows.every(({ type }) => type === NOTIFICATION_TYPES.PAYMENT_FAILED));
-  } finally { store.restore(); }
+    assert.ok(
+      store.rows.every(
+        ({ type }) => type === NOTIFICATION_TYPES.PAYMENT_FAILED,
+      ),
+    );
+  } finally {
+    store.restore();
+  }
 });
 
 test("paid pending is deduplicated and later success creates only its distinct event", async () => {
@@ -88,18 +130,36 @@ test("paid pending is deduplicated and later success creates only its distinct e
   try {
     await sendPaidPendingBookingNotification({ transaction: transaction() });
     await sendPaidPendingBookingNotification({ transaction: transaction() });
-    await sendPaymentReceivedNotification({ transaction: transaction(), booking: booking() });
+    await sendPaymentReceivedNotification({
+      transaction: transaction(),
+      booking: booking(),
+    });
     assert.equal(store.rows.length, 4);
-    assert.equal(store.rows.filter(({ type }) => type === NOTIFICATION_TYPES.PAID_PENDING_BOOKING).length, 2);
-    assert.equal(store.rows.filter(({ type }) => type === NOTIFICATION_TYPES.PAYMENT_RECEIVED).length, 2);
-  } finally { store.restore(); }
+    assert.equal(
+      store.rows.filter(
+        ({ type }) => type === NOTIFICATION_TYPES.PAID_PENDING_BOOKING,
+      ).length,
+      2,
+    );
+    assert.equal(
+      store.rows.filter(
+        ({ type }) => type === NOTIFICATION_TYPES.PAYMENT_RECEIVED,
+      ).length,
+      2,
+    );
+  } finally {
+    store.restore();
+  }
 });
 
 test("bank transfer submitted, approved and rejected use distinct event records", async () => {
   const store = installNotificationStore();
   try {
     await sendBankTransferSubmittedNotification({ transaction: transaction() });
-    await sendBankTransferApprovedNotification({ transaction: transaction(), booking: booking() });
+    await sendBankTransferApprovedNotification({
+      transaction: transaction(),
+      booking: booking(),
+    });
     await sendBankTransferRejectedNotification({
       transaction: { ...transaction(), rejectionReason: "reference mismatch" },
     });
@@ -111,35 +171,114 @@ test("bank transfer submitted, approved and rejected use distinct event records"
     ]) {
       assert.equal(store.rows.filter((row) => row.type === type).length, 2);
     }
-  } finally { store.restore(); }
+  } finally {
+    store.restore();
+  }
 });
 
 test("confirmed booking creation emits confirmed only", async () => {
   const store = installNotificationStore();
+  const admins = installAdminUsers([{ _id: "admin-1" }, { _id: "admin-2" }]);
   try {
     await sendInitialBookingNotification({ booking: booking("confirmed") });
-    assert.equal(store.rows.length, 2);
-    assert.ok(store.rows.every(({ type }) => type === NOTIFICATION_TYPES.BOOKING_CONFIRMED));
+    assert.equal(store.rows.length, 4);
     assert.equal(
-      store.rows.some(({ type }) => type === NOTIFICATION_TYPES.BOOKING_CREATED),
-      false,
+      store.rows.filter(
+        ({ type }) => type === NOTIFICATION_TYPES.BOOKING_CONFIRMED,
+      ).length,
+      2,
     );
-  } finally { store.restore(); }
+    const adminRows = store.rows.filter(
+      ({ metadata }) => metadata?.operationalEvent === "created",
+    );
+    assert.equal(adminRows.length, 2);
+    assert.deepEqual(adminRows.map(({ user }) => user).sort(), [
+      "admin-1",
+      "admin-2",
+    ]);
+    assert.ok(adminRows.every(({ channel }) => channel === "database"));
+    assert.ok(
+      adminRows.every(
+        ({ type }) => type === NOTIFICATION_TYPES.BOOKING_CREATED,
+      ),
+    );
+    assert.deepEqual(admins.getFilter(), {
+      role: { $in: ["admin", "superAdmin"] },
+      isActive: true,
+    });
+    const customerRows = store.rows.filter(({ user }) => user === "user-1");
+    assert.equal(customerRows.length, 2);
+    assert.ok(
+      customerRows.every(
+        ({ type }) => type === NOTIFICATION_TYPES.BOOKING_CONFIRMED,
+      ),
+    );
+  } finally {
+    store.restore();
+    admins.restore();
+  }
+});
+
+test("admin booking-created notifications are idempotent per recipient", async () => {
+  const store = installNotificationStore();
+  const admins = installAdminUsers([{ _id: "admin-1" }]);
+  try {
+    await sendInitialBookingNotification({ booking: booking("confirmed") });
+    await sendInitialBookingNotification({ booking: booking("confirmed") });
+    assert.equal(
+      store.rows.filter(
+        ({ metadata }) => metadata?.operationalEvent === "created",
+      ).length,
+      1,
+    );
+  } finally {
+    store.restore();
+    admins.restore();
+  }
+});
+
+test("customer cancellation request creates a database notification for each active admin", async () => {
+  const store = installNotificationStore();
+  const admins = installAdminUsers([{ _id: "admin-1" }, { _id: "admin-2" }]);
+  try {
+    await sendCancellationRequestedNotification({
+      booking: booking("confirmed"),
+    });
+    const rows = store.rows;
+    assert.equal(rows.length, 2);
+    assert.ok(rows.every(({ channel }) => channel === "database"));
+    assert.ok(
+      rows.every(({ titleEn }) => titleEn === "New cancellation request"),
+    );
+    assert.deepEqual(rows.map(({ user }) => user).sort(), [
+      "admin-1",
+      "admin-2",
+    ]);
+  } finally {
+    store.restore();
+    admins.restore();
+  }
 });
 
 test("missing customer email keeps database sent and records email failure", async () => {
   const store = installNotificationStore();
+  const admins = installAdminUsers([]);
   try {
     const bookingWithoutEmail = booking("confirmed");
     bookingWithoutEmail.customer = {};
     await sendInitialBookingNotification({ booking: bookingWithoutEmail });
 
-    const databaseRecord = store.rows.find(({ channel }) => channel === "database");
+    const databaseRecord = store.rows.find(
+      ({ channel }) => channel === "database",
+    );
     const emailRecord = store.rows.find(({ channel }) => channel === "email");
     assert.equal(databaseRecord.status, "sent");
     assert.equal(emailRecord.status, "failed");
-    assert.equal(emailRecord.failedReason, "Email recipient is missing");
-  } finally { store.restore(); }
+    assert.equal(emailRecord.failedReason, "Notification recipient email is unavailable");
+  } finally {
+    store.restore();
+    admins.restore();
+  }
 });
 
 test("refund states create distinct deduplicated database and email events", async () => {
@@ -161,5 +300,7 @@ test("refund states create distinct deduplicated database and email events", asy
     ]) {
       assert.equal(store.rows.filter((row) => row.type === type).length, 2);
     }
-  } finally { store.restore(); }
+  } finally {
+    store.restore();
+  }
 });

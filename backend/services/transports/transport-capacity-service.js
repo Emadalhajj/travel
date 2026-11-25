@@ -2,8 +2,59 @@ import Transport from "../../models/transportition/transport-model.js";
 import Trip from "../../models/transportition/trip-model.js";
 import TripDeparture from "../../models/transportition/trip-departure-model.js";
 import AppError from "../../utils/AppError.js";
+import { TRIP_TYPES } from "../../constants/trips/trip.constants.js";
 
 const transportIdOf = (value) => String(value?._id || value || "").trim();
+
+const ALLOWED_TRANSPORT_TYPES_BY_TRIP = Object.freeze({
+  [TRIP_TYPES.AIR]: ["plane"],
+  [TRIP_TYPES.SEA]: ["ship"],
+  [TRIP_TYPES.LAND]: ["bus", "van", "car", "train", "other"],
+});
+
+export const getCompatibleTransportTypesForTrip = (tripType) =>
+  ALLOWED_TRANSPORT_TYPES_BY_TRIP[tripType] || null;
+
+export const assertTransportCompatibleWithTrip = ({
+  tripType,
+  transport,
+  field = "segments.transportId",
+}) => {
+  const allowedTypes = getCompatibleTransportTypesForTrip(tripType);
+  if (!allowedTypes || !transport) return;
+
+  if (!allowedTypes.includes(String(transport.vehicleType || "").toLowerCase())) {
+    throw new AppError("TRIP_TRANSPORT_TYPE_INCOMPATIBLE", 400, field, {
+      tripType,
+      vehicleType: transport.vehicleType,
+    });
+  }
+};
+
+export const assertTripTransportCompatible = async ({
+  tripType,
+  transportId,
+  session = null,
+  TransportModel = Transport,
+}) => {
+  if (!transportId) return;
+
+  const query = TransportModel.findOne({
+    _id: transportId,
+    isDeleted: { $ne: true },
+  }).select("vehicleType isActive");
+  if (session) query.session(session);
+  const transport = await query;
+
+  if (!transport) {
+    throw new AppError("TRANSPORT_NOT_FOUND", 404, "transportId");
+  }
+  if (transport.isActive === false) {
+    throw new AppError("TRANSPORT_INACTIVE", 400, "transportId");
+  }
+
+  assertTransportCompatibleWithTrip({ tripType, transport, field: "transportId" });
+};
 
 export const assertTransportCapacity = ({ passengersCount, transport }) => {
   if (!transport) return;
@@ -33,11 +84,15 @@ export const assertDepartureTransportCapacity = async ({
     if (parentTransportId) ids.add(parentTransportId);
   }
   if (!ids.size) return;
-  const query = TransportModel.find({ _id: { $in: [...ids] } }).select("capacity nameAr nameEn");
+  const query = TransportModel.find({ _id: { $in: [...ids] } }).select("capacity nameAr nameEn vehicleType");
   if (session) query.session(session);
   const transports = await query;
   const byId = new Map(transports.map((transport) => [String(transport._id), transport]));
-  for (const id of ids) assertTransportCapacity({ passengersCount: requiredSeats, transport: byId.get(id) });
+  for (const id of ids) {
+    const transport = byId.get(id);
+    assertTransportCompatibleWithTrip({ tripType: trip?.type, transport });
+    assertTransportCapacity({ passengersCount: requiredSeats, transport });
+  }
 };
 
 export const assertTransportCapacityCanBeReduced = async ({

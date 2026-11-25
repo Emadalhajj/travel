@@ -19,18 +19,13 @@ code {
 @tailwind components;
 @tailwind utilities;
 
-table button[data-action="edit"],
-table button[data-action="clone"],
-table button[data-action="view"],
-table button[data-action="resetPassword"],
-table button[data-action="activate"],
-table button[data-action="deactivate"],
-table button[data-action="schedule"],
-table button[data-action="departures"],
-table button[data-action="complete"],
-table button[data-action="cancel"],
-table button[data-action="delete"] {
-  border-radius: 0.5rem;
+button,
+input[type="button"],
+input[type="submit"],
+input[type="reset"],
+.btn,
+[role="button"] {
+  border-radius: var(--radius-button) !important;
 }
 
 /* =========================================================
@@ -56,9 +51,42 @@ table button[data-action="delete"] {
   --color-border: 226 232 240;
   --color-border-strong: 203 213 225;
 
+  /* Semantic feedback */
+  --color-success: 22 163 74;
+  --color-success-soft: 220 252 231;
+  --color-warning: 217 119 6;
+  --color-warning-soft: 255 247 237;
+  --color-danger: 220 38 38;
+  --color-danger-soft: 254 242 242;
+  --color-info: 37 99 235;
+  --color-info-soft: 239 246 255;
+
+  /* Interaction */
+  --color-focus: 59 130 246;
+  --color-disabled: 226 232 240;
+  --color-disabled-content: 148 163 184;
+  --color-overlay: 15 23 42;
+
+  /* Existing admin-filter neutrals, centralized without changing their appearance. */
+  --color-control-border: 209 213 219;
+  --color-control-content: 55 65 81;
+  --color-control-placeholder: 107 114 128;
+  --color-control-hover: 156 163 175;
+
+  /* Spacing */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+
   /* Radius */
+  --radius-app-sm: 0.5rem;
   --radius-app: 0.75rem;
   --radius-app-lg: 1rem;
+  --radius-button: 9999px;
 
   /* Shadows */
   --shadow-app: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.08);
@@ -66,12 +94,41 @@ table button[data-action="delete"] {
   --shadow-app-md:
     0 4px 6px -1px rgb(15 23 42 / 0.08), 0 2px 4px -2px rgb(15 23 42 / 0.05);
 
+  --shadow-app-lg:
+    0 12px 24px -8px rgb(15 23 42 / 0.14), 0 4px 8px -4px rgb(15 23 42 / 0.08);
+
+  /* Controls */
+  --height-input: 2.625rem;
+  --height-button: 2.5rem;
+
+  /* Typography */
+  --font-sans-en:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", "Oxygen", "Ubuntu",
+    "Cantarell", "Fira Sans", "Droid Sans", "Helvetica Neue", sans-serif;
+  --font-sans-ar:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Tahoma, Arial, sans-serif;
+  --font-sans: var(--font-sans-en);
+  --font-mono:
+    source-code-pro, Menlo, Monaco, Consolas, "Courier New", monospace;
+  --line-height-body: 1.5;
+  --line-height-heading: 1.25;
+
+  /* Layering: compatible with Bootstrap's dropdown (1000) and modal (1055) ranges. */
+  --z-dropdown: 1000;
+  --z-sticky: 1020;
+  --z-overlay: 1040;
+  --z-modal: 1055;
+  --z-tooltip: 1080;
+  --z-toast: 1090;
+
+  /* Motion */
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+  --duration-slow: 300ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
   /* Layout */
   --layout-max-width: 1440px;
-  /* Radius */
-  --radius-button: 9999px;
-  --radius-app: 0.75rem;
-  --radius-app-lg: 1rem;
 }
 
 /* =========================================================
@@ -89,9 +146,8 @@ html {
 body {
   margin: 0;
 
-  font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", "Oxygen", "Ubuntu",
-    "Cantarell", "Fira Sans", "Droid Sans", "Helvetica Neue", sans-serif;
+  font-family: var(--font-sans);
+  line-height: var(--line-height-body);
 
   color: rgb(var(--color-text));
   background-color: rgb(var(--color-surface-muted));
@@ -115,8 +171,30 @@ select {
 }
 
 code {
-  font-family:
-    source-code-pro, Menlo, Monaco, Consolas, "Courier New", monospace;
+  font-family: var(--font-mono);
+}
+
+/* Keep Arabic typography contextual without changing the document direction mechanism. */
+[dir="rtl"] {
+  --font-sans: var(--font-sans-ar);
+  font-family: var(--font-sans);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+    --duration-slow: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* إزالة أي مسافات أو هوامش يضيفها Zoom */
@@ -169,34 +247,87 @@ code {
 .form-control.entity-filter-control,
 button.entity-filter-control {
   width: 100%;
-  height: 42px;
-  min-height: 42px;
+  height: var(--height-input);
+  min-height: var(--height-input);
   padding: 0.5rem 1rem !important;
-  border: 1px solid #d1d5db;
-  border-radius: 0.75rem;
-  background-color: #fff;
-  color: #374151;
+  border: 1px solid rgb(var(--color-control-border));
+  /* Filter controls use the shared pill token for a single, consistent row. */
+  border-radius: var(--radius-button) !important;
+  background-color: rgb(var(--color-surface));
+  color: rgb(var(--color-control-content));
   font-size: 0.875rem;
   line-height: 1.5;
   box-shadow: none;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    border-color var(--duration-base) var(--ease-standard),
+    box-shadow var(--duration-base) var(--ease-standard);
 }
 
 .form-control.entity-filter-control::placeholder {
-  color: #6b7280;
+  color: rgb(var(--color-control-placeholder));
   opacity: 1;
 }
 
 .form-control.entity-filter-control:hover:not(:disabled),
 button.entity-filter-control:hover:not(:disabled) {
-  border-color: #9ca3af;
+  border-color: rgb(var(--color-control-hover));
 }
 
 .form-control.entity-filter-control:focus,
 button.entity-filter-control:focus {
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 2px rgb(59 130 246 / 25%);
+  border-color: rgb(var(--color-focus));
+  box-shadow: 0 0 0 2px rgb(var(--color-focus) / 25%);
   outline: 0;
+}
+
+@media (min-width: 1440px) {
+  .payment-transaction-filter > div {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr)) auto;
+    align-items: end;
+    overflow: visible;
+    gap: 0.75rem;
+  }
+
+  .payment-transaction-filter > div > div {
+    min-width: 0;
+  }
+}
+
+/* The select trigger and its portaled menu need explicit padding because Bootstrap
+   button rules can otherwise override utility padding in form modals. */
+.custom-select-trigger {
+  padding-inline: var(--space-5) !important;
+}
+
+.custom-select-menu {
+  padding: var(--space-2) !important;
+}
+
+.custom-select-option {
+  padding-inline: var(--space-5) !important;
+}
+
+@keyframes select-menu-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-0.25rem) scale(0.99);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.select-menu-enter {
+  animation: select-menu-enter var(--duration-fast) var(--ease-standard);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .select-menu-enter {
+    animation: none;
+  }
 }
 
 [dir="rtl"] .btn {

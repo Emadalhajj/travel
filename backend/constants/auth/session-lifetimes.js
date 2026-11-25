@@ -1,0 +1,2 @@
+export const REFRESH_SESSION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+export const CSRF_COOKIE_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;

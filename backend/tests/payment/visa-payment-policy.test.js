@@ -10,7 +10,7 @@ import {
 
 const VISA_SECTION = "VISA_BOOKING";
 
-test("VISA_BOOKING accepts only BANK_TRANSFER with BANK_ACCOUNT configuration", () => {
+test("VISA_BOOKING uses the same configuration policy as other sections", () => {
   assert.equal(
     isPaymentConfigurationAllowedForSection({
       sectionCode: VISA_SECTION,
@@ -22,28 +22,21 @@ test("VISA_BOOKING accepts only BANK_TRANSFER with BANK_ACCOUNT configuration", 
   assert.equal(
     isPaymentConfigurationAllowedForSection({
       sectionCode: VISA_SECTION,
-      paymentMethodCode: "BANK_TRANSFER",
-      configurationType: "MANUAL",
+      paymentMethodCode: "CARD",
+      configurationType: "PROVIDER",
     }),
-    false,
+    true,
   );
 });
 
-test("VISA_BOOKING rejects provider, card, SADAD, and online method codes", () => {
-  for (const paymentMethodCode of ["CARD", "VISA", "MADA", "SADAD", "APPLE_PAY"] ) {
+test("VISA_BOOKING allows configured provider and manual payment methods", () => {
+  for (const paymentMethodCode of ["CARD", "SADAD", "BANK_TRANSFER"]) {
     assert.equal(
-      isPaymentMethodAllowedForSection({
-        sectionCode: VISA_SECTION,
-        paymentMethodCode,
-      }),
-      false,
+      isPaymentMethodAllowedForSection({ sectionCode: VISA_SECTION, paymentMethodCode }),
+      true,
     );
-    assert.throws(
-      () => assertPaymentMethodAllowedForSection({
-        sectionCode: VISA_SECTION,
-        paymentMethodCode,
-      }),
-      (error) => error.statusCode === 400 && error.field === "paymentMethodCode",
+    assert.doesNotThrow(() =>
+      assertPaymentMethodAllowedForSection({ sectionCode: VISA_SECTION, paymentMethodCode }),
     );
   }
 });
@@ -62,7 +55,7 @@ test("other payment sections retain their configured methods", () => {
   }
 });
 
-test("legacy invalid Visa configurations are excluded by the public policy", () => {
+test("Visa configurations remain eligible for the normal public operational checks", () => {
   const configurations = [
     {
       sectionCode: VISA_SECTION,
@@ -75,22 +68,14 @@ test("legacy invalid Visa configurations are excluded by the public policy", () 
       configurationType: "BANK_ACCOUNT",
     },
   ];
-  assert.deepEqual(
-    configurations.filter(isPaymentConfigurationAllowedForSection),
-    [configurations[1]],
-  );
+  assert.deepEqual(configurations.filter(isPaymentConfigurationAllowedForSection), configurations);
 });
 
-test("payment initialization enforces Visa policy before provider checkout", async () => {
+test("payment initialization keeps the common configuration validation before provider checkout", async () => {
   const source = await readFile(
     new URL("../../services/payment/initialize-public-payment-service.js", import.meta.url),
     "utf8",
   );
-  const policyCheck = source.indexOf(
-    "assertPaymentMethodAllowedForSection({ sectionCode, paymentMethodCode })",
-  );
   const providerCheckout = source.indexOf("return createProviderCheckoutService(");
-  assert.ok(policyCheck > 0);
-  assert.ok(providerCheckout > policyCheck);
+  assert.ok(providerCheckout > 0);
 });
-

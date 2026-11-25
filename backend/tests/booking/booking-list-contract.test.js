@@ -28,8 +28,14 @@ test("booking list contract contains every field used by booking cards", () => {
     bookingNumber: "BK-000001",
     bookingStatus: "confirmed",
     paymentStatus: "paid",
+    paidAmount: 750,
+    remainingAmount: 0,
     customer: { name: "Traveler", email: "hidden@example.com" },
-    program: { nameAr: "برنامج", nameEn: "Program", services: [{ secret: true }] },
+    program: {
+      nameAr: "برنامج",
+      nameEn: "Program",
+      services: [{ secret: true }],
+    },
     pricing: { totalPrice: 750, currency: "SAR", breakdown: { room: 500 } },
     totalPilgrims: 3,
     serviceType: "TRIP",
@@ -49,6 +55,10 @@ test("booking list contract contains every field used by booking cards", () => {
     totalPrice: 750,
     currency: "SAR",
   });
+  assert.equal(item.paidAmount, 750);
+  assert.equal(item.remainingAmount, 0);
+  assert.equal(BOOKING_LIST_PROJECTION.paidAmount, 1);
+  assert.equal(BOOKING_LIST_PROJECTION.remainingAmount, 1);
   assert.equal(item.pilgrimsCount, 3);
   assert.equal(item.totalPilgrims, 3);
   assert.equal(item.fulfillment.currentStep, "BOOKING_REQUESTED");
@@ -65,15 +75,26 @@ test("booking list projection and DTO exclude detail-only relationships", () => 
     );
   }
 
-  const item = serializeBookingListItem(Object.fromEntries(
-    heavyFields.map((field) => [field, [{ sensitive: true }]]),
-  ));
+  const item = serializeBookingListItem(
+    Object.fromEntries(
+      heavyFields.map((field) => [field, [{ sensitive: true }]]),
+    ),
+  );
   for (const field of heavyFields) assert.equal(field in item, false);
 });
 
 test("booking details keeps its dedicated populate contract", () => {
   assert.deepEqual(
     bookingDetailsPopulate.map(({ path }) => path),
-    ["user", "hotel", "roomType", "visa", "trip", "transport", "createdBy", "updatedBy"],
+    [
+      "user",
+      "hotel",
+      "roomType",
+      "visa",
+      "trip",
+      "transport",
+      "createdBy",
+      "updatedBy",
+    ],
   );
 });

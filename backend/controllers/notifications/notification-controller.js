@@ -128,6 +128,7 @@ export const retryNotification = asyncHandler(async (req, res) => {
       notificationId: req.params.id,
       requestedBy: req.user._id,
       req,
+      acknowledgePriorDelivery: req.body?.acknowledgePriorDelivery === true,
     });
     res.status(200).json({ success: true, data: notification });
   } catch (error) {

@@ -1,5 +1,8 @@
 import Joi from "joi";
-import { arabicTextSchema, englishTextSchema } from "../../utils/validation/text-language.js";
+import {
+  arabicTextSchema,
+  englishTextSchema,
+} from "../../utils/validation/text-language.js";
 
 export const createHotelSchema = (lang = "ar") => {
   const isArabic = lang === "ar";
@@ -92,39 +95,44 @@ export const createHotelSchema = (lang = "ar") => {
       googleMapsLink: Joi.string().allow("").default(""),
     }).default({}),
 
+    distanceFromHaram: Joi.object({
+      value: Joi.number().min(0).allow(null, ""),
+      unit: Joi.string().valid("m", "km").default("m"),
+    }).default({}),
+
     contact: Joi.object({
-      phone: Joi.string().allow("")
-      
-        // .messages({
-        //   "string.empty": isArabic
-        //     ? "رقم الهاتف مطلوب"
-        //     : "Phone number is required",
-        //   "any.required": isArabic
-        //     ? "رقم الهاتف مطلوب"
-        //     : "Phone number is required",
-        // })
-        ,
-      email: Joi.string().allow("")
-        .email()
-        
-        // .messages({
-        //   "string.empty": isArabic
-        //     ? "البريد الإلكتروني مطلوب"
-        //     : "Email is required",
-        //   "string.email": isArabic
-        //     ? "البريد الإلكتروني غير صحيح"
-        //     : "Invalid email",
-        //   "any.required": isArabic
-        //     ? "البريد الإلكتروني مطلوب"
-        //     : "Email is required",
-        // })
-        ,
+      phone: Joi.string().allow(""),
+
+      // .messages({
+      //   "string.empty": isArabic
+      //     ? "رقم الهاتف مطلوب"
+      //     : "Phone number is required",
+      //   "any.required": isArabic
+      //     ? "رقم الهاتف مطلوب"
+      //     : "Phone number is required",
+      // })
+      email: Joi.string().allow("").email(),
+
+      // .messages({
+      //   "string.empty": isArabic
+      //     ? "البريد الإلكتروني مطلوب"
+      //     : "Email is required",
+      //   "string.email": isArabic
+      //     ? "البريد الإلكتروني غير صحيح"
+      //     : "Invalid email",
+      //   "any.required": isArabic
+      //     ? "البريد الإلكتروني مطلوب"
+      //     : "Email is required",
+      // })
       website: Joi.string().allow(""),
       whatsapp: Joi.string().allow(""),
     }).default({}),
 
     facilities: Joi.alternatives()
-      .try(Joi.array().items(Joi.string()), Joi.string(), Joi.allow(null))
+      .try(Joi.array().items(Joi.alternatives().try(
+        Joi.string(),
+        Joi.object({ nameAr: Joi.string().trim().min(1).required(), nameEn: Joi.string().trim().min(1).required() }),
+      )), Joi.string(), Joi.allow(null))
       .default([]), // ← default([])
 
     roomTypes: Joi.array().items(Joi.string()).default([]),
@@ -139,8 +147,24 @@ export const createHotelSchema = (lang = "ar") => {
 
     isActive: Joi.boolean().default(true),
     isFeatured: Joi.boolean().default(false),
-    newImages: Joi.array().items(Joi.object({ url: Joi.string().required(), alt: Joi.string().allow(""), isMain: Joi.boolean() })).default([]),
-    newAttachments: Joi.array().items(Joi.object({ fileName: Joi.string(), url: Joi.string().required(), originalName: Joi.string().allow("") })).default([]),
+    newImages: Joi.array()
+      .items(
+        Joi.object({
+          url: Joi.string().required(),
+          alt: Joi.string().allow(""),
+          isMain: Joi.boolean(),
+        }),
+      )
+      .default([]),
+    newAttachments: Joi.array()
+      .items(
+        Joi.object({
+          fileName: Joi.string(),
+          url: Joi.string().allow("").required(),
+          originalName: Joi.string().allow(""),
+        }),
+      )
+      .default([]),
     deleteImages: Joi.array().items(Joi.string()).default([]),
     deleteAttachments: Joi.array().items(Joi.string()).default([]),
   }).unknown(false);

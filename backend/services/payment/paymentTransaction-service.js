@@ -49,17 +49,40 @@ import { PAYMENT_TRANSACTION_STATUS_TRANSITIONS } from "../../constants/payments
 import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
 import { recordPaymentTransactionAuditService } from "../audit/payment-transaction-audit-service.js";
 import { EXTERNAL_FULFILLMENT_STATUSES } from "../../constants/payments/external-fulfillment-statuses.js";
-import { operationalLogger, safeErrorContext } from "../../utils/operational-logger.js";
+import {
+  operationalLogger,
+  safeErrorContext,
+} from "../../utils/operational-logger.js";
 import { summarizeConfirmedFinancialEvents } from "./payment-financial-event-service.js";
+import {
+  buildBookingConfirmationDocumentGenerationIntent,
+  captureBookingConfirmationBrandingSnapshot,
+} from "../booking/booking-confirmation-document-service.js";
+import { buildBookingConfirmedNotificationIntent } from "../notifications/notification-service.js";
+import { PAYMENT_TRANSACTION_PURPOSES } from "../../constants/payments/payment-transaction-purposes.js";
 
+// Payment proof files are stored privately. Keep their persisted shape and
+// download URL identical wherever a bank-transfer proof is attached.
+export const normalizeUploadedPaymentProofs = (files = [], transactionId) =>
+  files.map((file) => ({
+    name: file.originalname || file.name || "",
+    url: `/api/private-files/payment-proofs/${transactionId}/${file.filename}`,
+    publicId: file.filename || file.publicId || "",
+    mimeType: file.mimetype || file.mimeType || "",
+    size: Number(file.size) || 0,
+  }));
+
+// الحالات التي تمنع الدفع العام من الاستمرار.
 const BLOCKING_PUBLIC_PAYMENT_STATUSES = Object.freeze([
   ...REUSABLE_PAYMENT_TRANSACTION_STATUSES,
+  PAYMENT_TRANSACTION_STATUSES.APPROVED_PENDING_COLLECTION,
   PAYMENT_TRANSACTION_STATUSES.AUTHORIZED,
   PAYMENT_TRANSACTION_STATUSES.CAPTURED,
   PAYMENT_TRANSACTION_STATUSES.SUCCESS,
   PAYMENT_TRANSACTION_STATUSES.PAID_PENDING_BOOKING,
   LEGACY_PAYMENT_TRANSACTION_STATUSES.PAID,
 ]);
+// الحالات النهائية للمعاملات التي لا يمكن تعديلها بعد ذلك.
 
 const TERMINAL_STATUSES = new Set([
   PAYMENT_TRANSACTION_STATUSES.SUCCESS,
@@ -72,19 +95,24 @@ const TERMINAL_STATUSES = new Set([
 
 const notifyRefundTransitionBestEffort = async ({ transaction, req }) => {
   const senders = {
-    [PAYMENT_TRANSACTION_STATUSES.REFUND_PENDING]: sendRefundPendingNotification,
+    [PAYMENT_TRANSACTION_STATUSES.REFUND_PENDING]:
+      sendRefundPendingNotification,
     [PAYMENT_TRANSACTION_STATUSES.REFUNDED]: sendRefundCompletedNotification,
-    [PAYMENT_TRANSACTION_STATUSES.PARTIALLY_REFUNDED]: sendPartialRefundCompletedNotification,
+    [PAYMENT_TRANSACTION_STATUSES.PARTIALLY_REFUNDED]:
+      sendPartialRefundCompletedNotification,
   };
   const sender = senders[transaction?.status];
   if (!sender) return;
   try {
     await sender({ transaction, req });
   } catch (error) {
-    operationalLogger.error("refund_notification_failed", safeErrorContext(error, {
-      operation: "refund_notification",
-      paymentTransactionId: transaction?._id,
-    }));
+    operationalLogger.error(
+      "refund_notification_failed",
+      safeErrorContext(error, {
+        operation: "refund_notification",
+        paymentTransactionId: transaction?._id,
+      }),
+    );
   }
 };
 
@@ -92,25 +120,28 @@ export const initializeExternalFulfillmentService = async ({
   transactionId,
   provider,
   offerId,
-}) => PaymentTransaction.findOneAndUpdate(
-  {
-    _id: transactionId,
-    isDeleted: { $ne: true },
-    "externalFulfillment.required": { $ne: true },
-  },
-  {
-    $set: {
-      "externalFulfillment.required": true,
-      "externalFulfillment.provider": String(provider || "").toUpperCase(),
-      "externalFulfillment.offerId": offerId,
-      "externalFulfillment.attemptKey": `external-flight:${transactionId}`,
-      "externalFulfillment.status": EXTERNAL_FULFILLMENT_STATUSES.PENDING,
+}) =>
+  PaymentTransaction.findOneAndUpdate(
+    {
+      _id: transactionId,
+      isDeleted: { $ne: true },
+      "externalFulfillment.required": { $ne: true },
     },
-  },
-  { new: true },
-).select("+externalFulfillment.processedEventIds");
+    {
+      $set: {
+        "externalFulfillment.required": true,
+        "externalFulfillment.provider": String(provider || "").toUpperCase(),
+        "externalFulfillment.offerId": offerId,
+        "externalFulfillment.attemptKey": `external-flight:${transactionId}`,
+        "externalFulfillment.status": EXTERNAL_FULFILLMENT_STATUSES.PENDING,
+      },
+    },
+    { new: true },
+  ).select("+externalFulfillment.processedEventIds");
 
-export const acquireExternalFulfillmentLockService = async ({ transactionId }) =>
+export const acquireExternalFulfillmentLockService = async ({
+  transactionId,
+}) =>
   PaymentTransaction.findOneAndUpdate(
     {
       _id: transactionId,
@@ -139,28 +170,29 @@ export const updateExternalFulfillmentService = async ({
   status,
   updates = {},
   expectedStatuses = null,
-}) => PaymentTransaction.findOneAndUpdate(
-  {
-    _id: transactionId,
-    "externalFulfillment.required": true,
-    ...(Array.isArray(expectedStatuses) && expectedStatuses.length
-      ? { "externalFulfillment.status": { $in: expectedStatuses } }
-      : {}),
-  },
-  {
-    $set: {
-      "externalFulfillment.status": status,
-      "externalFulfillment.lastCheckedAt": new Date(),
-      ...Object.fromEntries(
-        Object.entries(updates).map(([key, value]) => [
-          `externalFulfillment.${key}`,
-          value,
-        ]),
-      ),
+}) =>
+  PaymentTransaction.findOneAndUpdate(
+    {
+      _id: transactionId,
+      "externalFulfillment.required": true,
+      ...(Array.isArray(expectedStatuses) && expectedStatuses.length
+        ? { "externalFulfillment.status": { $in: expectedStatuses } }
+        : {}),
     },
-  },
-  { new: true },
-).select("+externalFulfillment.processedEventIds");
+    {
+      $set: {
+        "externalFulfillment.status": status,
+        "externalFulfillment.lastCheckedAt": new Date(),
+        ...Object.fromEntries(
+          Object.entries(updates).map(([key, value]) => [
+            `externalFulfillment.${key}`,
+            value,
+          ]),
+        ),
+      },
+    },
+    { new: true },
+  ).select("+externalFulfillment.processedEventIds");
 
 export const findPaymentTransactionByExternalOrderService = async ({
   provider,
@@ -185,21 +217,22 @@ export const findPaymentTransactionByExternalOrderService = async ({
 export const claimExternalFulfillmentEventService = async ({
   transactionId,
   eventId,
-}) => PaymentTransaction.findOneAndUpdate(
-  {
-    _id: transactionId,
-    "externalFulfillment.processedEventIds": { $ne: eventId },
-  },
-  {
-    $push: {
-      "externalFulfillment.processedEventIds": {
-        $each: [eventId],
-        $slice: -50,
+}) =>
+  PaymentTransaction.findOneAndUpdate(
+    {
+      _id: transactionId,
+      "externalFulfillment.processedEventIds": { $ne: eventId },
+    },
+    {
+      $push: {
+        "externalFulfillment.processedEventIds": {
+          $each: [eventId],
+          $slice: -50,
+        },
       },
     },
-  },
-  { new: true },
-).select("+externalFulfillment.processedEventIds");
+    { new: true },
+  ).select("+externalFulfillment.processedEventIds");
 
 /*
 =====================================================
@@ -224,7 +257,7 @@ export const findBlockingPublicPaymentForDraftService = async ({
     isDeleted: { $ne: true },
   })
     .select(
-      "status methodCode providerCode paymentConfigurationId booking updatedAt",
+      "status methodCode providerCode paymentConfigurationId bankAccount bankAccountSnapshot booking updatedAt",
     )
     .sort({ updatedAt: -1 })
     .lean();
@@ -234,9 +267,7 @@ export const findPublicPaymentReviewTransactionsService = async ({
   userId,
   draftBookingIds = [],
 }) => {
-  const validUserId = mongoose.Types.ObjectId.isValid(userId)
-    ? userId
-    : null;
+  const validUserId = mongoose.Types.ObjectId.isValid(userId) ? userId : null;
 
   const validDraftBookingIds = draftBookingIds.filter((draftId) =>
     mongoose.Types.ObjectId.isValid(draftId),
@@ -297,13 +328,24 @@ const validateAmount = (value) => {
   return roundPrice(amount);
 };
 
-const ensurePaymentTarget = ({ draftBooking, booking }) => {
+const ensurePaymentTarget = ({
+  draftBooking,
+  booking,
+  purpose,
+  advanceBalanceAccountId,
+  user,
+}) => {
+  if (
+    [
+      PAYMENT_TRANSACTION_PURPOSES.ADVANCE_TOP_UP,
+      PAYMENT_TRANSACTION_PURPOSES.ADVANCE_WITHDRAWAL,
+    ].includes(purpose) &&
+    advanceBalanceAccountId &&
+    user
+  )
+    return;
   if (!draftBooking && !booking) {
-    throw new AppError(
-      "PAYMENT_RELATION_REQUIRED",
-      400,
-      "paymentTransaction",
-    );
+    throw new AppError("PAYMENT_RELATION_REQUIRED", 400, "paymentTransaction");
   }
 };
 
@@ -328,9 +370,7 @@ const buildIdempotencyKey = ({
     return undefined;
   }
 
-  const target = draftBooking
-    ? `draft:${draftBooking}`
-    : `booking:${booking}`;
+  const target = draftBooking ? `draft:${draftBooking}` : `booking:${booking}`;
 
   return [target, paymentConfigurationId, methodCode].join(":");
 };
@@ -341,6 +381,7 @@ export const findReusablePaymentTransactionService = async ({
   paymentConfigurationId,
   methodCode,
   idempotencyKey,
+  session = null,
 }) => {
   const reusableKey = buildIdempotencyKey({
     draftBooking,
@@ -366,9 +407,11 @@ export const findReusablePaymentTransactionService = async ({
     if (methodCode) filter.methodCode = normalizeCode(methodCode);
   }
 
-  return PaymentTransaction.findOne(filter)
+  const query = PaymentTransaction.findOne(filter)
     .select("+events")
     .sort({ createdAt: -1 });
+  if (session) query.session(session);
+  return query;
 };
 
 /*
@@ -388,13 +431,17 @@ export const recordPaymentTransactionEventService = async ({
   providerReference = "",
   createdBy = null,
   save = true,
+  session = null,
 }) => {
-  const target =
-    transaction ||
-    (await PaymentTransaction.findOne({
+  let target = transaction;
+  if (!target) {
+    let query = PaymentTransaction.findOne({
       _id: transactionId,
       isDeleted: false,
-    }).select("+events"));
+    }).select("+events");
+    if (session) query = query.session(session);
+    target = await query;
+  }
 
   if (!target) {
     throw new AppError("PAYMENT_TRANSACTION_NOT_FOUND", 404, "transactionId");
@@ -411,7 +458,7 @@ export const recordPaymentTransactionEventService = async ({
   });
 
   if (save) {
-    await target.save();
+    await target.save(session ? { session } : undefined);
   }
 
   return target;
@@ -424,6 +471,7 @@ Create Transaction
 */
 
 export const createPaymentTransactionService = async ({
+  transactionId = null,
   draftBooking = null,
   booking = null,
   user = null,
@@ -439,14 +487,27 @@ export const createPaymentTransactionService = async ({
   currency = "SAR",
   status = PAYMENT_TRANSACTION_STATUSES.INITIATED,
   paymentReference = "",
+  transferReference = "",
+  proofAttachments = [],
   metadata = {},
+  credit = undefined,
+  creditCollectionOf = null,
+  purpose = PAYMENT_TRANSACTION_PURPOSES.BOOKING_PAYMENT,
+  advanceBalanceAccountId = null,
   createdBy = null,
   idempotencyKey,
   reuseExisting = true,
   eventSource = PAYMENT_TRANSACTION_EVENT_SOURCES.SYSTEM,
   req = null,
+  session = null,
 }) => {
-  ensurePaymentTarget({ draftBooking, booking });
+  ensurePaymentTarget({
+    draftBooking,
+    booking,
+    purpose,
+    advanceBalanceAccountId,
+    user,
+  });
 
   const normalizedMethodCode = normalizeCode(paymentMethodCode);
   const normalizedAmount = validateAmount(amount);
@@ -456,24 +517,22 @@ export const createPaymentTransactionService = async ({
     throw new AppError("PAYMENT_METHOD_REQUIRED", 400, "paymentMethodCode");
   }
 
-  const paymentMethod = paymentMethodId
-    ? await PaymentMethod.findOne({
+  let paymentMethodQuery = paymentMethodId
+    ? PaymentMethod.findOne({
         _id: paymentMethodId,
         code: normalizedMethodCode,
         isDeleted: false,
       })
-    : await PaymentMethod.findOne({
+    : PaymentMethod.findOne({
         code: normalizedMethodCode,
         isActive: true,
         isDeleted: false,
       });
+  if (session) paymentMethodQuery = paymentMethodQuery.session(session);
+  const paymentMethod = await paymentMethodQuery;
 
   if (!paymentMethod) {
-    throw new AppError(
-      "PAYMENT_METHOD_UNAVAILABLE",
-      400,
-      "paymentMethodCode",
-    );
+    throw new AppError("PAYMENT_METHOD_UNAVAILABLE", 400, "paymentMethodCode");
   }
 
   const reusableKey = buildIdempotencyKey({
@@ -491,6 +550,7 @@ export const createPaymentTransactionService = async ({
       paymentConfigurationId,
       methodCode: normalizedMethodCode,
       idempotencyKey: reusableKey,
+      session,
     });
 
     if (existing) {
@@ -523,6 +583,7 @@ export const createPaymentTransactionService = async ({
                 : {},
           },
           req,
+          session,
         });
       }
 
@@ -531,8 +592,11 @@ export const createPaymentTransactionService = async ({
   }
 
   const transactionData = {
+    ...(transactionId ? { _id: transactionId } : {}),
+    purpose,
     draftBooking,
     booking,
+    advanceBalanceAccount: advanceBalanceAccountId,
     user,
     paymentMethod: paymentMethod._id,
     paymentConfigurationId,
@@ -551,7 +615,11 @@ export const createPaymentTransactionService = async ({
     currency: normalizedCurrency,
     status,
     paymentReference: String(paymentReference || "").trim(),
+    transferReference: String(transferReference || "").trim(),
+    proofAttachments: Array.isArray(proofAttachments) ? proofAttachments : [],
     metadata: metadata && typeof metadata === "object" ? metadata : {},
+    ...(credit ? { credit } : {}),
+    creditCollectionOf,
     idempotencyKey: reusableKey,
     createdBy,
     updatedBy: createdBy,
@@ -568,17 +636,22 @@ export const createPaymentTransactionService = async ({
   };
 
   try {
-    const transaction = await PaymentTransaction.create(transactionData);
+    const created = session
+      ? await PaymentTransaction.create([transactionData], { session })
+      : await PaymentTransaction.create(transactionData);
+    const transaction = Array.isArray(created) ? created[0] : created;
     await recordPaymentTransactionAuditService({
       req,
       action: AUDIT_ACTIONS.CREATE,
       transaction,
+      session,
     });
     return transaction;
   } catch (error) {
     if (error?.code === 11000 && reusableKey) {
       const existing = await findReusablePaymentTransactionService({
         idempotencyKey: reusableKey,
+        session,
       });
 
       if (existing) {
@@ -602,8 +675,11 @@ export const findPaymentTransactionService = async ({
   providerReference,
   checkoutId,
   includeEvents = false,
+  includeFinancialOperation = false,
+  includeFinancialEvents = false,
   includeMetadata = false,
   includeRedirectUrl = false,
+  session = null,
 }) => {
   const identifiers = [
     transactionId,
@@ -613,11 +689,7 @@ export const findPaymentTransactionService = async ({
   ].filter(Boolean);
 
   if (identifiers.length !== 1) {
-    throw new AppError(
-      "PAYMENT_LOOKUP_AMBIGUOUS",
-      400,
-      "paymentTransaction",
-    );
+    throw new AppError("PAYMENT_LOOKUP_AMBIGUOUS", 400, "paymentTransaction");
   }
 
   const filter = { isDeleted: false };
@@ -634,8 +706,11 @@ export const findPaymentTransactionService = async ({
   let query = PaymentTransaction.findOne(filter);
 
   if (includeEvents) query = query.select("+events");
+  if (includeFinancialOperation) query = query.select("+financialOperation");
+  if (includeFinancialEvents) query = query.select("+financialEvents");
   if (includeMetadata) query = query.select("+metadata");
   if (includeRedirectUrl) query = query.select("+redirectUrl");
+  if (session) query = query.session(session);
 
   const transaction = await query;
 
@@ -679,12 +754,10 @@ const validateStatusTransition = ({ fromStatus, toStatus }) => {
     PAYMENT_TRANSACTION_STATUS_TRANSITIONS[fromStatus] || [];
 
   if (!allowedStatuses.includes(toStatus)) {
-    throw new AppError(
-      "PAYMENT_STATUS_TRANSITION_INVALID",
-      409,
-      "status",
-      { from: fromStatus, to: toStatus },
-    );
+    throw new AppError("PAYMENT_STATUS_TRANSITION_INVALID", 409, "status", {
+      from: fromStatus,
+      to: toStatus,
+    });
   }
 
   return true;
@@ -704,13 +777,16 @@ export const updatePaymentTransactionStatusService = async ({
   auditAction = AUDIT_ACTIONS.PAYMENT_STATUS_CHANGE,
   providerResult = null,
   failIfAlreadyTransitioned = false,
+  session = null,
 }) => {
   validateObjectId(transactionId, "transactionId");
 
-  const transaction = await PaymentTransaction.findOne({
+  let transactionQuery = PaymentTransaction.findOne({
     _id: transactionId,
     isDeleted: false,
   }).select("+events +metadata");
+  if (session) transactionQuery = transactionQuery.session(session);
+  const transaction = await transactionQuery;
 
   if (!transaction) {
     throw new AppError("PAYMENT_TRANSACTION_NOT_FOUND", 404, "transactionId");
@@ -753,6 +829,8 @@ export const updatePaymentTransactionStatusService = async ({
     "notes",
     "bankAccount",
     "bankAccountSnapshot",
+    "notificationDeliveryIntent",
+    "credit",
   ];
 
   allowedExtraFields.forEach((field) => {
@@ -776,9 +854,7 @@ export const updatePaymentTransactionStatusService = async ({
         source,
         eventCode,
         message: String(message || "").trim(),
-        providerReference: String(
-          effectiveProviderReference || "",
-        ).trim(),
+        providerReference: String(effectiveProviderReference || "").trim(),
         createdBy: updatedBy || null,
       },
     },
@@ -790,46 +866,36 @@ export const updatePaymentTransactionStatusService = async ({
     };
   }
 
-  const updatedTransaction =
-    await PaymentTransaction.findOneAndUpdate(
-      {
-        _id: transactionId,
-        isDeleted: false,
-        status: fromStatus,
-      },
-      atomicUpdate,
-      {
-        new: true,
-        runValidators: true,
-      },
-    ).select("+events +metadata");
+  const updatedTransaction = await PaymentTransaction.findOneAndUpdate(
+    {
+      _id: transactionId,
+      isDeleted: false,
+      status: fromStatus,
+    },
+    atomicUpdate,
+    {
+      new: true,
+      runValidators: true,
+      ...(session ? { session } : {}),
+    },
+  ).select("+events +metadata");
 
   if (!updatedTransaction) {
-    const currentTransaction =
-      await PaymentTransaction.findOne({
-        _id: transactionId,
-        isDeleted: false,
-      }).select("+events +metadata");
+    let currentQuery = PaymentTransaction.findOne({
+      _id: transactionId,
+      isDeleted: false,
+    }).select("+events +metadata");
+    if (session) currentQuery = currentQuery.session(session);
+    const currentTransaction = await currentQuery;
 
-    if (
-      currentTransaction?.status ===
-      toStatus
-    ) {
+    if (currentTransaction?.status === toStatus) {
       if (failIfAlreadyTransitioned) {
-        throw new AppError(
-          "PAYMENT_CONCURRENT_CHANGE",
-          409,
-          "status",
-        );
+        throw new AppError("PAYMENT_CONCURRENT_CHANGE", 409, "status");
       }
       return currentTransaction;
     }
 
-    throw new AppError(
-      "PAYMENT_CONCURRENT_CHANGE",
-      409,
-      "status",
-    );
+    throw new AppError("PAYMENT_CONCURRENT_CHANGE", 409, "status");
   }
 
   await recordPaymentTransactionAuditService({
@@ -838,18 +904,22 @@ export const updatePaymentTransactionStatusService = async ({
     transaction: updatedTransaction,
     before,
     providerResult,
+    session,
   });
 
   if (updatedTransaction.booking) {
     await applyPaymentSummaryToBooking({
       bookingId: updatedTransaction.booking,
+      session,
     });
   }
 
-  await notifyRefundTransitionBestEffort({
-    transaction: updatedTransaction,
-    req,
-  });
+  if (!session) {
+    await notifyRefundTransitionBestEffort({
+      transaction: updatedTransaction,
+      req,
+    });
+  }
 
   return updatedTransaction;
 };
@@ -897,11 +967,7 @@ export const reconcileVerifiedProviderReferenceService = async ({
   });
 
   if (classification === "MISSING_VERIFIED_REFERENCE") {
-    throw new AppError(
-      "PROVIDER_REFERENCE_ABSENT",
-      502,
-      "providerReference",
-    );
+    throw new AppError("PROVIDER_REFERENCE_ABSENT", 502, "providerReference");
   }
 
   if (classification === "CONFLICT") {
@@ -956,7 +1022,10 @@ export const reconcileVerifiedProviderReferenceService = async ({
   );
 };
 
-export const markProviderHandoffStartedService = ({ transactionId, now = new Date() }) =>
+export const markProviderHandoffStartedService = ({
+  transactionId,
+  now = new Date(),
+}) =>
   PaymentTransaction.findOneAndUpdate(
     { _id: transactionId, providerHandoffStartedAt: null },
     { $set: { providerHandoffStartedAt: now } },
@@ -1104,17 +1173,24 @@ Booking Payment Summary
 =====================================================
 */
 
-export const calculateBookingPaymentSummary = async ({ booking }) => {
-  const transactions = await PaymentTransaction.find({
+export const calculateBookingPaymentSummary = async ({
+  booking,
+  session = null,
+}) => {
+  const query = PaymentTransaction.find({
     booking: booking._id,
     isDeleted: false,
   })
     .select("amount status +financialEvents")
     .lean();
+  if (session) query.session(session);
+  const transactions = await query;
 
-  const { captured, refunded, netPaid } = summarizeConfirmedFinancialEvents(transactions);
+  const { captured, refunded, netPaid } =
+    summarizeConfirmedFinancialEvents(transactions);
 
-  const totalPrice = Number(booking.pricing?.total ?? booking.pricing?.totalPrice) || 0;
+  const totalPrice =
+    Number(booking.pricing?.total ?? booking.pricing?.totalPrice) || 0;
   const remainingAmount = Math.max(0, roundPrice(totalPrice - netPaid));
 
   let paymentStatus = "pending";
@@ -1134,8 +1210,21 @@ export const calculateBookingPaymentSummary = async ({ booking }) => {
   };
 };
 
-export const applyPaymentSummaryToBooking = async ({ bookingId, booking }) => {
-  const targetBooking = booking || (await Booking.findById(bookingId));
+export const applyPaymentSummaryToBooking = async ({
+  bookingId,
+  booking,
+  dependencies = {},
+  session = null,
+}) => {
+  const captureConfirmationBrandingSnapshot =
+    dependencies.captureConfirmationBrandingSnapshot ||
+    captureBookingConfirmationBrandingSnapshot;
+  let targetBooking = booking;
+  if (!targetBooking) {
+    const query = Booking.findById(bookingId);
+    if (session) query.session(session);
+    targetBooking = await query;
+  }
 
   if (!targetBooking) {
     throw new AppError("BOOKING_NOT_FOUND", 404, "booking");
@@ -1143,20 +1232,46 @@ export const applyPaymentSummaryToBooking = async ({ bookingId, booking }) => {
 
   const summary = await calculateBookingPaymentSummary({
     booking: targetBooking,
+    session,
   });
 
   targetBooking.paidAmount = summary.paidAmount;
   targetBooking.remainingAmount = summary.remainingAmount;
   targetBooking.paymentStatus = summary.paymentStatus;
 
-  if (targetBooking.bookingStatus !== "cancelled" && summary.paymentStatus === "paid") {
+  const wasConfirmed = targetBooking.bookingStatus === "confirmed";
+  if (
+    targetBooking.bookingStatus !== "cancelled" &&
+    summary.paymentStatus === "paid"
+  ) {
     targetBooking.bookingStatus = "confirmed";
     targetBooking.confirmedAt = targetBooking.confirmedAt || new Date();
-  } else if (targetBooking.bookingStatus !== "cancelled" && summary.paymentStatus === "partial") {
+  } else if (
+    targetBooking.bookingStatus !== "cancelled" &&
+    !wasConfirmed &&
+    summary.paymentStatus === "partial"
+  ) {
     targetBooking.bookingStatus = "pending";
   }
 
-  await targetBooking.save();
+  if (!wasConfirmed && targetBooking.bookingStatus === "confirmed") {
+    const confirmationBrandingSnapshot =
+      await captureConfirmationBrandingSnapshot();
+    targetBooking.notificationDeliveryIntent =
+      buildBookingConfirmedNotificationIntent({
+        bookingId: targetBooking._id,
+        recipientEmail: targetBooking.customer?.email || "",
+        now: targetBooking.confirmedAt,
+      });
+    targetBooking.confirmationDocumentGenerationIntent =
+      buildBookingConfirmationDocumentGenerationIntent({
+        bookingId: targetBooking._id,
+        now: targetBooking.confirmedAt,
+        brandingSnapshot: confirmationBrandingSnapshot,
+      });
+  }
+
+  await targetBooking.save(session ? { session } : undefined);
 
   return targetBooking;
 };
@@ -1171,12 +1286,8 @@ Public Transaction Status
 =====================================================
 */
 
-const normalizePublicTransactionStatus = (
-  status,
-) =>
-  String(
-    status || "",
-  ).toUpperCase();
+const normalizePublicTransactionStatus = (status) =>
+  String(status || "").toUpperCase();
 
 export const getPublicPaymentTransactionStatusService = async ({
   transactionId,
@@ -1197,6 +1308,9 @@ export const getPublicPaymentTransactionStatusService = async ({
         "amount",
         "currency",
         "booking",
+        "bankAccount",
+        "bankAccountSnapshot",
+        "creditCollectionOf",
         "failureReason",
         "updatedAt",
       ].join(" "),
@@ -1204,26 +1318,108 @@ export const getPublicPaymentTransactionStatusService = async ({
     .lean();
 
   if (!transaction) {
-    throw new AppError(
-      "PAYMENT_TRANSACTION_NOT_FOUND",
-      404,
-      "transactionId",
-    );
+    throw new AppError("PAYMENT_TRANSACTION_NOT_FOUND", 404, "transactionId");
   }
 
   return {
     transactionId: transaction._id,
-    status:
-      normalizePublicTransactionStatus(
-        transaction.status,
-      ),
+    status: normalizePublicTransactionStatus(transaction.status),
     paymentMethodCode: transaction.methodCode,
     providerCode: transaction.providerCode || "",
     amount: transaction.amount,
     currency: transaction.currency,
     bookingId: transaction.booking || null,
+    bankAccount:
+      String(transaction.methodCode || "").toUpperCase() === "BANK_TRANSFER"
+        ? transaction.bankAccountSnapshot || {}
+        : null,
+    requiresReference:
+      String(transaction.methodCode || "").toUpperCase() === "BANK_TRANSFER",
+    requiresAttachment:
+      String(transaction.methodCode || "").toUpperCase() === "BANK_TRANSFER",
+    instructionsAr: String(
+      transaction.bankAccountSnapshot?.notesAr || "",
+    ).trim(),
+    instructionsEn: String(
+      transaction.bankAccountSnapshot?.notesEn || "",
+    ).trim(),
+    isCreditCollection: Boolean(transaction.creditCollectionOf),
     failureMessage: transaction.failureReason || "",
     updatedAt: transaction.updatedAt,
+  };
+};
+
+// A booking owner needs a narrow, read-only view of an approved CREDIT debt
+// and any bank-transfer collection created for it.  This deliberately exposes
+// neither provider metadata nor another customer's financial activity.
+export const getPublicBookingCreditDebtService = async ({
+  bookingId,
+  userId,
+}) => {
+  validateObjectId(bookingId, "bookingId");
+
+  const creditTransaction = await PaymentTransaction.findOne({
+    booking: bookingId,
+    user: userId,
+    isDeleted: false,
+    methodCode: "CREDIT",
+    status: PAYMENT_TRANSACTION_STATUSES.APPROVED_PENDING_COLLECTION,
+    "credit.approvalStatus": "APPROVED",
+  })
+    .select("amount currency status credit.dueDate credit.reservation.amount")
+    .lean();
+
+  if (!creditTransaction) return null;
+
+  const collections = await PaymentTransaction.find({
+    creditCollectionOf: creditTransaction._id,
+    user: userId,
+    isDeleted: false,
+  })
+    .select(
+      "amount currency status methodCode transferReference createdAt updatedAt",
+    )
+    .sort({ createdAt: -1, _id: -1 })
+    .lean();
+  const pendingCollection = collections.find((item) =>
+    [
+      PAYMENT_TRANSACTION_STATUSES.PENDING_PROOF,
+      PAYMENT_TRANSACTION_STATUSES.PENDING_VERIFICATION,
+    ].includes(item.status),
+  );
+
+  return {
+    transactionId: creditTransaction._id,
+    // Booking payloads keep the canonical persisted status values.  The
+    // standalone public transaction endpoint is the only deliberate
+    // upper-case presentation contract.
+    status: creditTransaction.status,
+    amount: creditTransaction.amount,
+    currency: creditTransaction.currency,
+    remainingAmount: Math.max(
+      0,
+      roundPrice(creditTransaction.credit?.reservation?.amount || 0),
+    ),
+    dueDate: creditTransaction.credit?.dueDate || null,
+    collections: collections.map((item) => ({
+      transactionId: item._id,
+      status: item.status,
+      amount: item.amount,
+      currency: item.currency,
+      paymentMethodCode: item.methodCode,
+      transferReference: item.transferReference || "",
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
+    })),
+    collection: pendingCollection
+      ? {
+          transactionId: pendingCollection._id,
+          status: pendingCollection.status,
+          amount: pendingCollection.amount,
+          currency: pendingCollection.currency,
+          updatedAt: pendingCollection.updatedAt,
+        }
+      : null,
   };
 };
 
@@ -1244,32 +1440,27 @@ export const attachBookingToPaymentTransactionService = async ({
   updatedBy = null,
   source = PAYMENT_TRANSACTION_EVENT_SOURCES.SYSTEM,
   message = "Booking attached to payment transaction",
+  session = null,
 }) => {
   validateObjectId(transactionId, "transactionId");
   validateObjectId(bookingId, "bookingId");
 
-  const transaction = await PaymentTransaction.findOne({
+  let transactionQuery = PaymentTransaction.findOne({
     _id: transactionId,
     isDeleted: false,
   }).select("+events");
+  if (session) transactionQuery = transactionQuery.session(session);
+  const transaction = await transactionQuery;
 
   if (!transaction) {
-    throw new AppError(
-      "PAYMENT_TRANSACTION_NOT_FOUND",
-      404,
-      "transactionId",
-    );
+    throw new AppError("PAYMENT_TRANSACTION_NOT_FOUND", 404, "transactionId");
   }
 
   if (
     transaction.booking &&
     String(transaction.booking) !== String(bookingId)
   ) {
-    throw new AppError(
-      "PAYMENT_BOOKING_CONFLICT",
-      409,
-      "bookingId",
-    );
+    throw new AppError("PAYMENT_BOOKING_CONFLICT", 409, "bookingId");
   }
 
   if (transaction.booking) {
@@ -1289,9 +1480,10 @@ export const attachBookingToPaymentTransactionService = async ({
     providerReference: transaction.providerReference,
     createdBy: updatedBy,
     save: false,
+    session,
   });
 
-  await transaction.save();
+  await transaction.save(session ? { session } : undefined);
 
   return transaction;
 };
@@ -1312,30 +1504,26 @@ export const detachBookingFromPaymentTransactionService = async ({
   updatedBy = null,
   source = PAYMENT_TRANSACTION_EVENT_SOURCES.SYSTEM,
   message = "Booking detached during rollback",
+  session = null,
 }) => {
   validateObjectId(transactionId, "transactionId");
 
-  const transaction = await PaymentTransaction.findOne({
+  let transactionQuery = PaymentTransaction.findOne({
     _id: transactionId,
     isDeleted: false,
   }).select("+events");
+  if (session) transactionQuery = transactionQuery.session(session);
+  const transaction = await transactionQuery;
 
   if (!transaction) {
-    throw new AppError(
-      "PAYMENT_TRANSACTION_NOT_FOUND",
-      404,
-      "transactionId",
-    );
+    throw new AppError("PAYMENT_TRANSACTION_NOT_FOUND", 404, "transactionId");
   }
 
   if (!transaction.booking) {
     return transaction;
   }
 
-  if (
-    bookingId &&
-    String(transaction.booking) !== String(bookingId)
-  ) {
+  if (bookingId && String(transaction.booking) !== String(bookingId)) {
     return transaction;
   }
 
@@ -1352,9 +1540,10 @@ export const detachBookingFromPaymentTransactionService = async ({
     providerReference: transaction.providerReference,
     createdBy: updatedBy,
     save: false,
+    session,
   });
 
-  await transaction.save();
+  await transaction.save(session ? { session } : undefined);
 
   return transaction;
 };
@@ -1383,24 +1572,19 @@ export const recordBookingConversionFailureService = async ({
     includeEvents: true,
   });
 
-  const safeReason = String(
-    reason || "Booking conversion failed",
-  ).trim();
+  const safeReason = String(reason || "Booking conversion failed").trim();
 
   if (
-    transaction.status ===
-    PAYMENT_TRANSACTION_STATUSES.PAID_PENDING_BOOKING
+    transaction.status === PAYMENT_TRANSACTION_STATUSES.PAID_PENDING_BOOKING
   ) {
     return transaction;
   }
 
   return updatePaymentTransactionStatusService({
     transactionId,
-    toStatus:
-      PAYMENT_TRANSACTION_STATUSES.PAID_PENDING_BOOKING,
+    toStatus: PAYMENT_TRANSACTION_STATUSES.PAID_PENDING_BOOKING,
     source,
-    eventCode:
-      PAYMENT_TRANSACTION_EVENT_CODES.BOOKING_CONVERSION_FAILED,
+    eventCode: PAYMENT_TRANSACTION_EVENT_CODES.BOOKING_CONVERSION_FAILED,
     message: safeReason,
     updatedBy,
     extraUpdates: {
@@ -1408,7 +1592,6 @@ export const recordBookingConversionFailureService = async ({
     },
   });
 };
-
 
 /*
 =====================================================
@@ -1447,32 +1630,42 @@ export const attachBankTransferProofService = async ({
     });
 
   if (!transaction) {
-    throw new AppError(
-      "PAYMENT_PROOF_NOT_ALLOWED",
-      404,
-      "transactionId",
-    );
+    throw new AppError("PAYMENT_PROOF_NOT_ALLOWED", 404, "transactionId");
   }
 
   const configuration = transaction.paymentConfigurationId;
+  const isCreditBankCollection =
+    transaction.methodCode === "BANK_TRANSFER" &&
+    Boolean(transaction.creditCollectionOf);
+  const isAdvanceBalanceTopUp =
+    transaction.purpose === PAYMENT_TRANSACTION_PURPOSES.ADVANCE_TOP_UP &&
+    transaction.methodCode === "BANK_TRANSFER";
 
   if (
-    !configuration ||
-    configuration.configurationType !== "BANK_ACCOUNT"
+    !isCreditBankCollection &&
+    !isAdvanceBalanceTopUp &&
+    (!configuration || configuration.configurationType !== "BANK_ACCOUNT")
   ) {
-    throw new AppError(
-      "PAYMENT_PROOF_NOT_BANK_TRANSFER",
-      400,
-      "transactionId",
-    );
+    throw new AppError("PAYMENT_PROOF_NOT_BANK_TRANSFER", 400, "transactionId");
   }
 
-  const normalizedReference = String(
-    transferReference || "",
-  ).trim();
+  // Credit collection requests are created by an administrator for an
+  // existing confirmed booking. Only their original debtor may submit the
+  // proof; the transaction's stored user is the authority, never a client
+  // supplied identifier.
+  if (
+    (isCreditBankCollection || isAdvanceBalanceTopUp) &&
+    (!submittedBy || String(transaction.user || "") !== String(submittedBy))
+  ) {
+    throw new AppError("PAYMENT_PROOF_NOT_ALLOWED", 404, "transactionId");
+  }
+
+  const normalizedReference = String(transferReference || "").trim();
 
   if (
-    configuration.requiresReference &&
+    (isCreditBankCollection ||
+      isAdvanceBalanceTopUp ||
+      configuration?.requiresReference) &&
     !normalizedReference
   ) {
     const error = new AppError(
@@ -1482,21 +1675,18 @@ export const attachBankTransferProofService = async ({
     );
 
     error.errors = {
-      transferReference:
-        "الرقم المرجعي للحوالة مطلوب",
+      transferReference: "الرقم المرجعي للحوالة مطلوب",
     };
 
     throw error;
   }
 
-  const attachments = Array.isArray(
-    proofAttachments,
-  )
-    ? proofAttachments
-    : [];
+  const attachments = Array.isArray(proofAttachments) ? proofAttachments : [];
 
   if (
-    configuration.requiresAttachment &&
+    (isCreditBankCollection ||
+      isAdvanceBalanceTopUp ||
+      configuration?.requiresAttachment) &&
     attachments.length === 0
   ) {
     const error = new AppError(
@@ -1506,8 +1696,7 @@ export const attachBankTransferProofService = async ({
     );
 
     error.errors = {
-      proofAttachments:
-        "يرجى إرفاق إيصال التحويل",
+      proofAttachments: "يرجى إرفاق إيصال التحويل",
     };
 
     throw error;
@@ -1516,39 +1705,30 @@ export const attachBankTransferProofService = async ({
   const submittedAt = new Date();
   const fromStatus = transaction.status;
 
-  transaction.transferReference =
-    normalizedReference;
-  transaction.proofAttachments =
-    attachments;
+  transaction.transferReference = normalizedReference;
+  transaction.proofAttachments = attachments;
   transaction.transferDate = submittedAt;
   transaction.rejectionReason = "";
   transaction.updatedBy = submittedBy || null;
 
   if (
-    transaction.status !==
-    PAYMENT_TRANSACTION_STATUSES.PENDING_VERIFICATION
+    transaction.status !== PAYMENT_TRANSACTION_STATUSES.PENDING_VERIFICATION
   ) {
     validateStatusTransition({
       fromStatus,
-      toStatus:
-        PAYMENT_TRANSACTION_STATUSES.PENDING_VERIFICATION,
+      toStatus: PAYMENT_TRANSACTION_STATUSES.PENDING_VERIFICATION,
     });
 
-    transaction.status =
-      PAYMENT_TRANSACTION_STATUSES.PENDING_VERIFICATION;
+    transaction.status = PAYMENT_TRANSACTION_STATUSES.PENDING_VERIFICATION;
   }
 
   await recordPaymentTransactionEventService({
     transaction,
     fromStatus,
-    toStatus:
-      PAYMENT_TRANSACTION_STATUSES.PENDING_VERIFICATION,
-    source:
-      PAYMENT_TRANSACTION_EVENT_SOURCES.PUBLIC_API,
-    eventCode:
-      PAYMENT_TRANSACTION_EVENT_CODES.BANK_TRANSFER_SUBMITTED,
-    message:
-      "Bank transfer proof submitted for review",
+    toStatus: PAYMENT_TRANSACTION_STATUSES.PENDING_VERIFICATION,
+    source: PAYMENT_TRANSACTION_EVENT_SOURCES.PUBLIC_API,
+    eventCode: PAYMENT_TRANSACTION_EVENT_CODES.BANK_TRANSFER_SUBMITTED,
+    message: "Bank transfer proof submitted for review",
     createdBy: submittedBy,
     save: false,
   });

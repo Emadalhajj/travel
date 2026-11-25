@@ -1,5 +1,37 @@
+import path from "node:path";
+
 const splitOrigins = (value = "") =>
   String(value).split(",").map((item) => item.trim()).filter(Boolean);
+
+export const getServiceDocumentStorageConfiguration = ({
+  env = process.env,
+  cwd = process.cwd(),
+} = {}) => {
+  const mode = String(env.SERVICE_DOCUMENT_STORAGE_MODE || "").trim().toLowerCase();
+  const configuredDirectory = String(env.SERVICE_DOCUMENT_STORAGE_PATH || "").trim();
+  return {
+    mode: mode || "development-local",
+    configuredDirectory,
+    directory: configuredDirectory
+      ? path.resolve(configuredDirectory)
+      : path.resolve(cwd, "private-uploads", "service-documents"),
+  };
+};
+
+export const validateServiceDocumentStorageEnvironment = ({ env = process.env } = {}) => {
+  const configuration = getServiceDocumentStorageConfiguration({ env });
+  if (env.NODE_ENV !== "production") return configuration;
+  if (!["single-node", "shared"].includes(configuration.mode)) {
+    throw new Error("SERVICE_DOCUMENT_STORAGE_MODE must be single-node or shared in production");
+  }
+  if (!configuration.configuredDirectory) {
+    throw new Error("SERVICE_DOCUMENT_STORAGE_PATH is required in production");
+  }
+  if (!path.isAbsolute(configuration.configuredDirectory)) {
+    throw new Error("SERVICE_DOCUMENT_STORAGE_PATH must be an absolute path in production");
+  }
+  return configuration;
+};
 
 export const getAllowedOrigins = () => {
   const origins = splitOrigins(process.env.FRONTEND_URL);
@@ -75,5 +107,6 @@ export const validateStartupEnvironment = () => {
     throw new Error("WhatsApp Cloud API configuration is incomplete");
   }
 
+  validateServiceDocumentStorageEnvironment();
   getAllowedOrigins();
 };

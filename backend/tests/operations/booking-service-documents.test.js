@@ -44,6 +44,7 @@ test("delivery sends actual attachments to email and WhatsApp adapters", async (
     channels: ["email", "whatsapp"],
     emailAdapter: async (payload) => { calls.email = payload; },
     whatsappAdapter: async (payload) => { calls.whatsapp = payload; },
+    resolveStored: async ({ storageName }) => ({ filePath: `C:/safe/${storageName}` }),
   });
   assert.equal(calls.email.to, "customer@example.com");
   assert.equal(calls.email.attachments[0].filename, "ticket.pdf");
@@ -60,10 +61,25 @@ test("a channel failure is explicit and does not hide successful delivery", asyn
     channels: ["email", "whatsapp"],
     emailAdapter: async () => {},
     whatsappAdapter: async () => { throw new Error("WhatsApp unavailable"); },
+    resolveStored: async ({ storageName }) => ({ filePath: `C:/safe/${storageName}` }),
   });
   assert.equal(result.email.status, "sent");
   assert.equal(result.whatsapp.status, "failed");
   assert.match(result.whatsapp.error, /unavailable/);
+});
+
+test("email delivery fails clearly without a customer email and does not call SMTP", async () => {
+  let sent = 0;
+  const result = await deliverServiceDocuments({
+    booking: { ...booking, customer: { email: "", phone: "+966500000000" } },
+    documents,
+    channels: ["email"],
+    emailAdapter: async () => { sent += 1; },
+    resolveStored: async ({ storageName }) => ({ filePath: `C:/safe/${storageName}` }),
+  });
+  assert.equal(sent, 0);
+  assert.equal(result.email.status, "failed");
+  assert.match(result.email.error, /missing/i);
 });
 
 test("WhatsApp adapter fails clearly when Cloud API is not configured", async () => {

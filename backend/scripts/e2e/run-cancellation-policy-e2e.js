@@ -5,13 +5,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import mongoose from "mongoose";
-import { MongoMemoryServer } from "mongodb-memory-server";
+import { MongoMemoryReplSet } from "mongodb-memory-server";
 
 import { bootstrapFirstAdmin } from "../operations/first-admin-bootstrap.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const backend = path.join(root, "backend");
 const frontend = path.join(root, "frontend");
+const crossModule = process.argv.includes("--cross-module");
+const playwrightSpec = crossModule
+  ? "e2e/cross-module-regression.spec.mjs"
+  : "e2e/cancellation-policies.spec.mjs";
 const testDbName = `travel_e2e_${Date.now()}`;
 const testEmail = `e2e-admin-${Date.now()}@example.com`;
 const testPassword = crypto.randomBytes(24).toString("base64url");
@@ -89,12 +93,14 @@ const assertIsolatedDatabase = ({ uri, dbName }) => {
 let mongo;
 let backendProcess;
 let frontendProcess;
+const failures = [];
 
 try {
   const backendPort = await findFreeLoopbackPort();
   const frontendPort = await findFreeLoopbackPort();
-  mongo = await MongoMemoryServer.create({
-    instance: { ip: "127.0.0.1", launchTimeout: 60000 },
+  mongo = await MongoMemoryReplSet.create({
+    instanceOpts: [{ ip: "127.0.0.1", launchTimeout: 120000 }],
+    replSet: { count: 1, storageEngine: "wiredTiger" },
   });
   const mongoUri = mongo.getUri(testDbName);
   assertIsolatedDatabase({ uri: mongoUri, dbName: testDbName });
@@ -111,6 +117,9 @@ try {
     EMAIL_ENABLED: "false",
     WHATSAPP_ENABLED: "false",
     AUTH_COOKIE_SECURE: "false",
+    // The isolated runner uses HTTP loopback origins; do not inherit a
+    // production cross-site cookie mode that would require HTTPS.
+    AUTH_COOKIE_SAME_SITE: "lax",
     AUTH_RATE_LIMIT_MAX: "200",
     E2E_TEST_DB_NAME: testDbName,
     E2E_ALLOW_ISOLATED_WRITES: testWriteAcknowledgement,
@@ -134,6 +143,24 @@ try {
   backendProcess = start(process.execPath, [backendEntry], { cwd: backend, env, label: "Backend" });
   await waitForHealthy(`http://127.0.0.1:${backendPort}/ready`, "Backend");
 
+  if (crossModule) {
+    try {
+      await run(process.execPath, ["--test", "tests/integration/cross-module-regression.test.js"], {
+        cwd: backend,
+        env: {
+          ...env,
+          CROSS_MODULE_DB_URL: mongoUri,
+          CROSS_MODULE_DB_NAME: testDbName,
+          CROSS_MODULE_API_URL: `http://127.0.0.1:${backendPort}/api`,
+          CROSS_MODULE_ADMIN_EMAIL: testEmail,
+        },
+        label: "Cross-module backend integration",
+      });
+    } catch (error) {
+      failures.push(String(error?.message || error));
+    }
+  }
+
   const reactScripts = path.join(frontend, "node_modules", "react-scripts", "bin", "react-scripts.js");
   frontendProcess = start(process.execPath, [reactScripts, "start"], {
     cwd: frontend,
@@ -153,17 +180,22 @@ try {
     env,
     label: "Playwright browser installation",
   });
-  await run(process.execPath, [playwrightCli, "test"], {
-    cwd: frontend,
-    env: {
-      ...env,
-      E2E_BASE_URL: `http://127.0.0.1:${frontendPort}`,
-      E2E_ADMIN_EMAIL: testEmail,
-      E2E_ADMIN_PASSWORD: testPassword,
-    },
-    label: "Cancellation policy E2E",
-  });
-  console.log(JSON.stringify({ status: "PASS", dbName: testDbName }));
+  try {
+    await run(process.execPath, [playwrightCli, "test", playwrightSpec], {
+      cwd: frontend,
+      env: {
+        ...env,
+        E2E_BASE_URL: `http://127.0.0.1:${frontendPort}`,
+        E2E_ADMIN_EMAIL: testEmail,
+        E2E_ADMIN_PASSWORD: testPassword,
+      },
+      label: crossModule ? "Cross-module Playwright" : "Cancellation policy E2E",
+    });
+  } catch (error) {
+    failures.push(String(error?.message || error));
+  }
+  if (failures.length) throw new Error(failures.join("\n\n"));
+  console.log(JSON.stringify({ status: "PASS", dbName: testDbName, suite: crossModule ? "cross-module" : "cancellation" }));
 } catch (error) {
   console.error(JSON.stringify({ status: "FAIL", reason: String(error?.message || error) }));
   if (backendProcess?.output()) console.error(`Backend output:\n${backendProcess.output()}`);

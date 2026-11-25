@@ -15,13 +15,11 @@ Availability Routes
 import express from "express";
 import { USER_ROLES } from "../../constants/auth/roles.js";
 
-import {
-  protect,
-  authorize,
-} from "../../middleware/authMiddleware.js";
+import { protect, authorize } from "../../middleware/authMiddleware.js";
 
 import {
   getAvailablePackageProducts,
+  getPublicAvailablePackageProducts,
   searchPublicAccommodationsController,
 } from "../../controllers/availability/availability-controller.js";
 
@@ -31,6 +29,11 @@ const AvailabilityRoute = express.Router();
 AvailabilityRoute.get(
   "/public/accommodations/search",
   searchPublicAccommodationsController,
+);
+
+AvailabilityRoute.get(
+  "/availability/public/products",
+  getPublicAvailablePackageProducts,
 );
 
 /*
@@ -58,11 +61,7 @@ GET /api/availability/products?startDate=2026-05-01&endDate=2026-05-10&pilgrimsC
 AvailabilityRoute.get(
   "/availability/products",
   protect,
-  authorize(
-    USER_ROLES.USER,
-    USER_ROLES.ADMIN,
-    USER_ROLES.SUPER_ADMIN,
-  ),
+  authorize(USER_ROLES.USER, USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
   getAvailablePackageProducts,
 );
 

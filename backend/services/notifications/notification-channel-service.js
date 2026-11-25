@@ -1,6 +1,6 @@
 import { isArabicRequest } from "../../utils/getRequestLanguage.js";
 import { NOTIFICATION_CHANNELS } from "../../constants/notifications/notification-constants.js";
-import { sendNotification } from "./notification-service.js";
+import { createNotification, sendNotification } from "./notification-service.js";
 import { operationalLogger, safeErrorContext } from "../../utils/operational-logger.js";
 
 export const sendNotificationChannels = async ({
@@ -8,6 +8,7 @@ export const sendNotificationChannels = async ({
   deduplicationBase,
   email = "",
   req = null,
+  deferExternalDelivery = false,
   emailEnabled = String(process.env.EMAIL_ENABLED ?? "true").toLowerCase() !== "false",
 }) => {
   const language = req && !isArabicRequest(req) ? "en" : "ar";
@@ -22,10 +23,15 @@ export const sendNotificationChannels = async ({
     },
     ...(emailEnabled ? [{
       name: NOTIFICATION_CHANNELS.EMAIL,
-      promise: sendNotification({
+      // A deferred row is intentionally persisted only.  The worker claims it
+      // later, so an SMTP timeout can never delay a payment callback.
+      promise: (deferExternalDelivery ? createNotification : sendNotification)({
         ...payload,
         channel: NOTIFICATION_CHANNELS.EMAIL,
         recipient: { email },
+        ...(deferExternalDelivery ? {
+          delivery: { deferred: true, recipientEmail: email },
+        } : {}),
         language,
         deduplicationKey: `${deduplicationBase}:email`,
       }),

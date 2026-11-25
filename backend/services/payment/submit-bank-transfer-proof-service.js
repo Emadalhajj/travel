@@ -14,6 +14,7 @@ Submit Bank Transfer Proof Service
 
 import {
   attachBankTransferProofService,
+  normalizeUploadedPaymentProofs,
 } from "./paymentTransaction-service.js";
 
 import {
@@ -31,32 +32,6 @@ PaymentTransaction Model الحالي.
 =============================================================================
 */
 
-const normalizeUploadedFiles = (
-  files = [],
-  transactionId,
-) =>
-  files.map((file) => ({
-    name:
-      file.originalname ||
-      file.name ||
-      "",
-
-    url: `/api/private-files/payment-proofs/${transactionId}/${file.filename}`,
-
-    publicId:
-      file.filename ||
-      file.publicId ||
-      "",
-
-    mimeType:
-      file.mimetype ||
-      file.mimeType ||
-      "",
-
-    size:
-      Number(file.size) || 0,
-  }));
-
 export const submitBankTransferProofService =
   async ({
     transactionId,
@@ -66,7 +41,7 @@ export const submitBankTransferProofService =
     req = null,
   }) => {
     const proofAttachments =
-      normalizeUploadedFiles(
+      normalizeUploadedPaymentProofs(
         uploadedFiles,
         transactionId,
       );

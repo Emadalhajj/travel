@@ -170,6 +170,7 @@ export const createPaymentConfiguration =
 
           userId:
             getRequestUserId(req),
+          actor: req.user,
 
           req,
         });
@@ -208,6 +209,7 @@ export const updatePaymentConfiguration =
 
           userId:
             getRequestUserId(req),
+          actor: req.user,
 
           req,
         });
@@ -253,6 +255,7 @@ export const updatePaymentConfigurationStatus =
 
           userId:
             getRequestUserId(req),
+          actor: req.user,
 
           req,
         });
@@ -293,6 +296,7 @@ export const deletePaymentConfiguration =
 
           userId:
             getRequestUserId(req),
+          actor: req.user,
 
           req,
         });

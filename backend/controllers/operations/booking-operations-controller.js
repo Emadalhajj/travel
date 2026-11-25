@@ -18,6 +18,12 @@ import {
   redeliverBookingServiceDocumentsService,
   uploadBookingServiceDocumentsService,
 } from "../../services/operations/booking-service-document-service.js";
+import {
+  getConfirmationRecoveryReportService,
+  recoverMissingConfirmationDocumentsService,
+} from "../../services/payment/payment-recovery-service.js";
+import { repairMissingBookingConfirmationFile } from "../../services/booking/booking-confirmation-document-service.js";
+import { scanOrphanConfirmationFileCandidates } from "../../services/operations/service-document-storage-service.js";
 import { deleteLocalUpload } from "../../utils/deleteLocalUpload.js";
 
 export const getBookingOperationsDetails = asyncHandler(async (req, res) => {
@@ -99,6 +105,7 @@ export const executeCancellationSettlement = asyncHandler(async (req, res) => {
 export const approveCancellationReview = asyncHandler(async (req, res) => {
   const data = await approveBookingCancellationService({ bookingId: req.params.bookingId,
     userId: req.user?._id, approvedRefundAmount: req.body?.approvedRefundAmount,
+    approvedRetainedAmount: req.body?.approvedRetainedAmount,
     overrideReason: req.body?.overrideReason, reviewNote: req.body?.reviewNote, req });
   res.status(200).json({ success: true, data });
 });
@@ -141,7 +148,48 @@ export const redeliverBookingServiceDocuments = asyncHandler(async (req, res) =>
     bookingId: req.params.bookingId,
     documentIds: Array.isArray(req.body?.documentIds) ? req.body.documentIds : [],
     channels: Array.isArray(req.body?.channels) ? req.body.channels : [],
+    acknowledgePriorEmailDelivery: req.body?.acknowledgePriorEmailDelivery === true,
     req,
+  });
+  res.status(200).json({ success: true, data });
+});
+
+export const getConfirmationRecoveryReport = asyncHandler(async (req, res) => {
+  const data = await getConfirmationRecoveryReportService({
+    cursor: req.query?.cursor,
+    limit: req.query?.limit,
+  });
+  res.status(200).json({ success: true, data });
+});
+
+export const recoverMissingConfirmationDocuments = asyncHandler(async (req, res) => {
+  const data = await recoverMissingConfirmationDocumentsService({
+    cursor: req.body?.cursor,
+    limit: req.body?.limit,
+    dryRun: req.body?.dryRun === true,
+    locale: req.body?.locale === "en" ? "en" : "ar",
+    userId: req.user?._id || null,
+  });
+  res.status(200).json({ success: true, data });
+});
+
+export const repairMissingConfirmationFile = asyncHandler(async (req, res) => {
+  const data = await repairMissingBookingConfirmationFile({
+    bookingId: req.params.bookingId,
+    documentId: req.params.documentId,
+    reason: req.body?.reason,
+    acknowledgeCurrentBranding: req.body?.acknowledgeCurrentBranding === true,
+    takeOverStaleClaim: req.body?.takeOverStaleClaim === true,
+    userId: req.user?._id || null,
+    req,
+  });
+  res.status(200).json({ success: true, data });
+});
+
+export const getOrphanConfirmationFileReport = asyncHandler(async (req, res) => {
+  const data = await scanOrphanConfirmationFileCandidates({
+    cursor: req.query?.cursor,
+    limit: req.query?.limit,
   });
   res.status(200).json({ success: true, data });
 });

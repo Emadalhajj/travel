@@ -77,6 +77,7 @@ export default function AdminHotelRooms() {
   const error = useSelector(selectRoomTypeError);
 
   const { lookups, loadHotel } = useAdminLookups();
+  const [createdRoomForInventory, setCreatedRoomForInventory] = useState(null);
   const populatedHotel = rooms.find((room) => typeof room.hotel === "object")?.hotel;
   const hotels = useMemo(
     () => populatedHotel ? [populatedHotel] : (lookups[`hotel:${hotelId}`] || EMPTY_LOOKUP),
@@ -172,6 +173,17 @@ export default function AdminHotelRooms() {
   }, [hotelId, populatedHotel, loading, loadHotel, lookups]);
 
   const openCreateModal = () => openCreateBase({ hotel: hotelId });
+  const openInventoryForRoom = (room) => {
+    navigate("/admin/inventory", {
+      state: {
+        inventoryPrefill: {
+          roomTypeId: room._id,
+          hotelId,
+          roomName: lang === "ar" ? room.nameAr : room.nameEn,
+        },
+      },
+    });
+  };
 
   const handleSave = createHandleSave({
     dispatch,
@@ -186,6 +198,9 @@ export default function AdminHotelRooms() {
     resetItem: resetForm,
     setLoading: setLoadingSave,
     setFormErrors,
+    onSuccess: (room) => {
+      if (formMode !== "edit") setCreatedRoomForInventory(room);
+    },
   });
 
   const handleDelete = createHandleDelete({
@@ -312,7 +327,14 @@ export default function AdminHotelRooms() {
       label: lang === "ar" ? "المرافق" : "Amenities",
       value:
         Array.isArray(room.amenities) && room.amenities.length
-          ? room.amenities.join("، ")
+          ? room.amenities
+              .map((amenity) => (
+                typeof amenity === "object"
+                  ? amenity?.[lang === "ar" ? "nameAr" : "nameEn"] || amenity?.nameAr || amenity?.nameEn || ""
+                  : amenity
+              ))
+              .filter(Boolean)
+              .join(lang === "ar" ? "، " : " • ")
           : unavailable,
     },
     {
@@ -402,6 +424,22 @@ export default function AdminHotelRooms() {
       <LoadingOverlay show={loading} />
       <ErrorOverlay show={Boolean(error)} message={error} />
 
+      {createdRoomForInventory && (
+        <div className="mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2 rounded border border-info bg-info-subtle p-3" role="status">
+          <span>
+            {lang === "ar"
+              ? "تم حفظ الغرفة. أضف مخزون الفترة لتظهر في التوفر العام."
+              : "Room saved. Add period inventory before it can appear in public availability."}
+          </span>
+          <ActionButton
+            action="add"
+            showLabel
+            label={lang === "ar" ? "إضافة مخزون الغرفة" : "Add room inventory"}
+            onClick={() => openInventoryForRoom(createdRoomForInventory)}
+          />
+        </div>
+      )}
+
       <EntityFilter
         filters={filters}
         setFilters={setFilters}
@@ -489,6 +527,14 @@ export default function AdminHotelRooms() {
         getPrice={(room) => room.pricing?.basePrice}
         getCurrency={(room) => room.pricing?.currency || "SAR"}
         getDiscountPercent={(room) => room.pricing?.discountPercent || 0}
+        getFooter={(room) => (
+          <ActionButton
+            action="add"
+            showLabel
+            label={lang === "ar" ? "إضافة مخزون" : "Add inventory"}
+            onClick={() => openInventoryForRoom(room)}
+          />
+        )}
         onView={openDetails}
         onEdit={openEditModal}
         onDelete={(room) =>

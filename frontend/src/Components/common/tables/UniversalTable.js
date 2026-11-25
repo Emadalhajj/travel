@@ -9,6 +9,8 @@ export default function UniversalTable({
   className = "",
 }) {
   const visibleColumns = columns.filter((column) => !column.hidden);
+  const isArabic = lang === "ar";
+  const tableLabel = isArabic ? "جدول البيانات" : "Data table";
 
   const getValue = (row, accessor) => {
     if (!accessor) {
@@ -32,20 +34,26 @@ export default function UniversalTable({
 
   return (
     <div
+      role="region"
+      aria-label={tableLabel}
+      tabIndex={0}
+      dir={isArabic ? "rtl" : "ltr"}
       className={[
-        "w-full overflow-x-auto",
+        "w-full max-w-full overflow-x-auto overscroll-x-contain",
 
-        "rounded-app border border-line",
+        "rounded-app border border-line bg-surface shadow-app",
 
-        "bg-surface",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2",
 
         className,
       ]
         .filter(Boolean)
         .join(" ")}
     >
-      <table className="w-full min-w-max border-collapse">
-        <thead className="bg-surface-muted">
+      <table className="w-full min-w-max border-collapse text-sm leading-body text-content">
+        <caption className="sr-only">{tableLabel}</caption>
+
+        <thead className="border-b border-line bg-surface-muted">
           <tr>
             {visibleColumns.map((column, index) => (
               <th
@@ -55,13 +63,9 @@ export default function UniversalTable({
                   width: column.width,
                 }}
                 className={[
-                  "border-b border-line",
+                  "px-app-4 py-app-3",
 
-                  "px-4 py-3",
-
-                  "text-sm font-semibold",
-
-                  "text-content",
+                  "text-sm font-semibold leading-body text-content",
 
                   "whitespace-nowrap",
 
@@ -78,32 +82,23 @@ export default function UniversalTable({
           </tr>
         </thead>
 
-        <tbody className="divide-y divide-line">
+        <tbody className="divide-y divide-line bg-surface">
           {!data.length ? (
             <tr>
               <td
                 colSpan={Math.max(visibleColumns.length, 1)}
-                className="
-                  px-4 py-10
-
-                  text-center
-
-                  text-sm
-                  text-content-muted
-                "
+                className="px-app-4 py-app-8 text-center text-sm text-content-muted"
               >
-                {emptyMessage}
+                <div role="status" aria-live="polite" className="mx-auto max-w-md">
+                  {emptyMessage}
+                </div>
               </td>
             </tr>
           ) : (
             data.map((row, rowIndex) => (
               <tr
                 key={getRowKey(row, rowIndex)}
-                className="
-                  transition-colors
-
-                  hover:bg-surface-muted/60
-                "
+                className="transition-colors duration-fast motion-reduce:transition-none hover:bg-primary-soft/35 focus-within:bg-primary-soft/35"
               >
                 {visibleColumns.map((column, columnIndex) => {
                   const value = column.render
@@ -117,13 +112,11 @@ export default function UniversalTable({
                         width: column.width,
                       }}
                       className={[
-                        "px-4 py-3",
+                        "px-app-4 py-app-3",
 
                         "align-middle",
 
-                        "text-sm",
-
-                        "text-content-muted",
+                        "text-sm leading-body text-content-muted",
 
                         column.wrap
                           ? "whitespace-normal break-words"

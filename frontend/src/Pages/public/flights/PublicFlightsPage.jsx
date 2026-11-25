@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import CalendarField from "../../../Components/common/CalendarField";
 import ErrorOverlay from "../../../Components/common/feedback/ErrorOverlay";
 import PageHeader from "../../../Components/layout/PageHeader";
 import PublicPageLayout from "../../../Components/layout/PublicPageLayout";
 import PublicSectionCard from "../../../Components/layout/PublicSectionCard";
 import PublicButton from "../../../Components/shared/buttons/PublicButton";
+import EntityFilter from "../../../Components/common/EntityFilter";
+import PublicFiltersDrawer from "../../../Components/shared/filters/PublicFiltersDrawer";
 import {
   apiCreatePublicFlightDraft,
   apiSearchPublicFlights,
@@ -37,17 +38,116 @@ export default function PublicFlightsPage() {
   const [loading, setLoading] = useState(false);
   const [selectingId, setSelectingId] = useState("");
   const [error, setError] = useState("");
+  const filterConfig = useMemo(
+    () => ({
+      search: { hidden: true },
+      origin: {
+        type: "text",
+        label: isArabic ? "من (رمز المطار)" : "From (airport code)",
+        placeholder: isArabic ? "من (رمز المطار)" : "From (airport code)",
+        required: true,
+      },
+      destination: {
+        type: "text",
+        label: isArabic ? "إلى (رمز المطار)" : "To (airport code)",
+        placeholder: isArabic ? "إلى (رمز المطار)" : "To (airport code)",
+        required: true,
+      },
+      departureDate: {
+        type: "date",
+        label: isArabic ? "تاريخ المغادرة" : "Departure date",
+        placeholder: isArabic ? "تاريخ المغادرة" : "Departure date",
+        min: today,
+        required: true,
+      },
+      returnDate: {
+        type: "date",
+        label: isArabic ? "تاريخ العودة (اختياري)" : "Return date (optional)",
+        placeholder: isArabic ? "تاريخ العودة (اختياري)" : "Return date (optional)",
+        min: criteria.departureDate || today,
+      },
+      adults: {
+        type: "number",
+        label: isArabic ? "البالغون" : "Adults",
+        placeholder: isArabic ? "البالغون" : "Adults",
+        min: 1,
+        max: 9,
+        required: true,
+      },
+      children: {
+        type: "number",
+        label: isArabic ? "الأطفال" : "Children",
+        placeholder: isArabic ? "الأطفال" : "Children",
+        min: 0,
+        max: 9,
+      },
+      infants: {
+        type: "number",
+        label: isArabic ? "الرضع" : "Infants",
+        placeholder: isArabic ? "الرضع" : "Infants",
+        min: 0,
+        max: 9,
+      },
+      cabinClass: {
+        type: "select",
+        label: isArabic ? "درجة السفر" : "Cabin class",
+        placeholder: isArabic ? "درجة السفر" : "Cabin class",
+        showAllOption: false,
+        options: [
+          { value: "ECONOMY", labelAr: "اقتصادية", labelEn: "Economy" },
+          {
+            value: "PREMIUM_ECONOMY",
+            labelAr: "اقتصادية ممتازة",
+            labelEn: "Premium economy",
+          },
+          { value: "BUSINESS", labelAr: "رجال الأعمال", labelEn: "Business" },
+          { value: "FIRST", labelAr: "الأولى", labelEn: "First" },
+        ],
+      },
+    }),
+    [criteria.departureDate, isArabic],
+  );
   const passengerTotal = useMemo(
     () => Number(criteria.adults) + Number(criteria.children) + Number(criteria.infants),
     [criteria.adults, criteria.children, criteria.infants],
   );
 
-  const change = (name, value) =>
-    setCriteria((previous) => ({ ...previous, [name]: value }));
+  const changeFilters = (nextFilters) => {
+    setCriteria((previous) => {
+      const next =
+        typeof nextFilters === "function"
+          ? nextFilters(previous)
+          : nextFilters;
+      return {
+        ...next,
+        origin: String(next.origin || "").toUpperCase(),
+        destination: String(next.destination || "").toUpperCase(),
+        adults: Number(next.adults),
+        children: Number(next.children),
+        infants: Number(next.infants),
+      };
+    });
+  };
 
-  const search = async (event) => {
-    event.preventDefault();
+  const search = async () => {
     setError("");
+    if (
+      !criteria.origin.trim() ||
+      !criteria.destination.trim() ||
+      !criteria.departureDate ||
+      Number(criteria.adults) < 1 ||
+      [criteria.adults, criteria.children, criteria.infants].some(
+        (count) => Number(count) < 0 || Number(count) > 9,
+      )
+    ) {
+      setError(
+        isArabic
+          ? "أكمل حقول البحث المطلوبة وتحقق من أعداد المسافرين."
+          : "Complete the required search fields and check passenger counts.",
+      );
+      return;
+    }
+
     setLoading(true);
     try {
       const response = await apiSearchPublicFlights(criteria);
@@ -102,50 +202,45 @@ export default function PublicFlightsPage() {
         subtitleEn="Price and availability are revalidated before draft creation and payment."
       />
       <ErrorOverlay show={Boolean(error)} message={error} />
-      <PublicSectionCard>
-        <form onSubmit={search} className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <FlightInput label={isArabic ? "من (رمز المطار)" : "From (airport code)"} value={criteria.origin}
-            onChange={(value) => change("origin", value.toUpperCase())} required />
-          <FlightInput label={isArabic ? "إلى (رمز المطار)" : "To (airport code)"} value={criteria.destination}
-            onChange={(value) => change("destination", value.toUpperCase())} required />
-          <Labeled label={isArabic ? "تاريخ المغادرة" : "Departure date"}>
-            <CalendarField value={criteria.departureDate} min={today} required isArabic={isArabic}
-              onChange={(value) => change("departureDate", value)} />
-          </Labeled>
-          <Labeled label={isArabic ? "تاريخ العودة (اختياري)" : "Return date (optional)"}>
-            <CalendarField value={criteria.returnDate} min={criteria.departureDate || today} isArabic={isArabic}
-              onChange={(value) => change("returnDate", value)} />
-          </Labeled>
-          {[["adults", "البالغون", "Adults", 1], ["children", "الأطفال", "Children", 0], ["infants", "الرضع", "Infants", 0]].map(([name, ar, en, min]) => (
-            <FlightInput key={name} type="number" min={min} max="9" label={isArabic ? ar : en}
-              value={criteria[name]} onChange={(value) => change(name, Number(value))} required />
+      <div
+        className="grid gap-6 lg:grid-cols-[minmax(16rem,20rem)_minmax(0,1fr)]"
+        dir={isArabic ? "rtl" : "ltr"}
+      >
+        <PublicFiltersDrawer
+          title={isArabic ? "البحث والفلاتر" : "Search and filters"}
+        >
+          <EntityFilter
+            filters={criteria}
+            setFilters={changeFilters}
+            config={filterConfig}
+            initialFilters={initialCriteria}
+            showSearchButton
+            searchButtonLoading={loading}
+            searchButtonLabel={isArabic ? "بحث عن الرحلات" : "Search flights"}
+            onSearch={search}
+            layout="vertical"
+            className="!mb-0 !rounded-none !bg-transparent !p-0 !shadow-none"
+          />
+        </PublicFiltersDrawer>
+
+        <div className="min-w-0 space-y-5">
+          {!loading && offers.length === 0 && (
+            <p className="rounded-2xl bg-slate-50 p-6 text-center text-slate-500">
+              {isArabic
+                ? "استخدم الفلاتر لعرض الرحلات المتاحة."
+                : "Use the filters to see available flights."}
+            </p>
+          )}
+          {offers.map((offer) => (
+            <FlightOfferCard
+              key={offer.offerId}
+              offer={offer}
+              isArabic={isArabic}
+              loading={selectingId === offer.offerId}
+              onSelect={() => selectOffer(offer)}
+            />
           ))}
-          <Labeled label={isArabic ? "درجة السفر" : "Cabin class"}>
-            <select className="w-full rounded-xl border border-slate-200 px-4 py-3" value={criteria.cabinClass}
-              onChange={(event) => change("cabinClass", event.target.value)}>
-              <option value="ECONOMY">{isArabic ? "اقتصادية" : "Economy"}</option>
-              <option value="PREMIUM_ECONOMY">{isArabic ? "اقتصادية ممتازة" : "Premium economy"}</option>
-              <option value="BUSINESS">{isArabic ? "رجال الأعمال" : "Business"}</option>
-              <option value="FIRST">{isArabic ? "الأولى" : "First"}</option>
-            </select>
-          </Labeled>
-          <div className="md:col-span-2 lg:col-span-4">
-            <PublicButton type="submit" loading={loading} disabled={loading}>
-              {isArabic ? "بحث عن الرحلات" : "Search flights"}
-            </PublicButton>
-          </div>
-        </form>
-      </PublicSectionCard>
-      <div className="mt-8 space-y-5">
-        {!loading && offers.length === 0 && (
-          <p className="rounded-2xl bg-slate-50 p-6 text-center text-slate-500">
-            {isArabic ? "استخدم النموذج لعرض الرحلات المتاحة." : "Use the form to see available flights."}
-          </p>
-        )}
-        {offers.map((offer) => (
-          <FlightOfferCard key={offer.offerId} offer={offer} isArabic={isArabic}
-            loading={selectingId === offer.offerId} onSelect={() => selectOffer(offer)} />
-        ))}
+        </div>
       </div>
     </PublicPageLayout>
   );
@@ -183,13 +278,4 @@ function FlightOfferCard({ offer, isArabic, loading, onSelect }) {
       <PublicButton onClick={onSelect} loading={loading} disabled={loading}>{isArabic ? "اختيار الرحلة" : "Select flight"}</PublicButton>
     </div>
   </PublicSectionCard>;
-}
-
-function Labeled({ label, children }) {
-  return <label className="block text-sm font-semibold text-slate-700"><span className="mb-2 block">{label}</span>{children}</label>;
-}
-
-function FlightInput({ label, value, onChange, type = "text", ...props }) {
-  return <Labeled label={label}><input type={type} value={value} onChange={(event) => onChange(event.target.value)}
-    className="w-full rounded-xl border border-slate-200 px-4 py-3 uppercase outline-none focus:border-emerald-500" {...props} /></Labeled>;
 }

@@ -3,6 +3,7 @@ import { Dropdown, Spinner } from "react-bootstrap";
 import { useDispatch, useSelector } from "react-redux";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { formatDateTime } from "../../Utils/dateUtils";
 
 import {
   fetchMyNotifications,
@@ -77,6 +78,12 @@ export default function NotificationBell() {
                 <span className="d-block small text-muted text-truncate">
                   {text.message}
                 </span>
+                <time
+                  className="d-block mt-1 small text-muted"
+                  dateTime={item.createdAt}
+                >
+                  {formatDateTime(item.createdAt, { isArabic })}
+                </time>
               </Dropdown.Item>
             );
           })

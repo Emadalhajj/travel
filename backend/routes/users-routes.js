@@ -8,6 +8,11 @@ import {
   updateUserSchema,
   changeUserPasswordSchema,
 } from "../services/validators/userValidator.js";
+import { updateCreditAccountSchema } from "../services/validators/payment/credit-account-validation.js";
+import {
+  updateCommercialProfileSchema,
+  updateCreditSectionGrantSchema,
+} from "../services/validators/payment/credit-eligibility-validation.js";
 import {
   getAllUsers,
   getUserById,
@@ -16,6 +21,11 @@ import {
   deleteUser,
   toggleUserStatus,
   changePasswordUser,
+  getUserCreditAccount,
+  updateUserCreditAccount,
+  updateCommercialProfile,
+  updateCreditSectionGrant,
+  getUserCreditEligibility,
 } from "../controllers/users-controller.js";
 import { uploadUserProfile } from "../middleware/upload/index.js";
 import parseFormData from "../middleware/parseFormData.js";
@@ -81,5 +91,38 @@ userRoutes.patch(
   authorize(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
   validate(changeUserPasswordSchema),
   changePasswordUser,
+);
+userRoutes.patch(
+  "/:id/credit-account",
+  protect,
+  authorize(USER_ROLES.SUPER_ADMIN),
+  validate(updateCreditAccountSchema),
+  updateUserCreditAccount,
+);
+userRoutes.patch(
+  "/:id/commercial-profile",
+  protect,
+  authorize(USER_ROLES.SUPER_ADMIN),
+  validate(updateCommercialProfileSchema),
+  updateCommercialProfile,
+);
+userRoutes.patch(
+  "/:id/credit-section-grants/:sectionCode",
+  protect,
+  authorize(USER_ROLES.SUPER_ADMIN),
+  validate(updateCreditSectionGrantSchema),
+  updateCreditSectionGrant,
+);
+userRoutes.get(
+  "/:id/credit-eligibility/:sectionCode",
+  protect,
+  authorize(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
+  getUserCreditEligibility,
+);
+userRoutes.get(
+  "/:id/credit-account",
+  protect,
+  authorize(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
+  getUserCreditAccount,
 );
 export default userRoutes;

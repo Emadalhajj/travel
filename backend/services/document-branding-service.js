@@ -80,6 +80,17 @@ export const projectDocumentBranding = (branding) => {
   }, {});
 };
 
+// Confirmation documents may be generated after the Booking confirmation
+// request has committed. Keep the renderer-facing identity immutable on that
+// booking instead of looking up mutable company settings in a later worker.
+export const buildDocumentIssuerIdentitySnapshot = (branding) => {
+  const projected = projectDocumentBranding(branding || DEFAULT_BRANDING);
+  return DOCUMENT_BRANDING_FIELDS.reduce((snapshot, field) => {
+    snapshot[field] = projected[field];
+    return snapshot;
+  }, {});
+};
+
 export const buildDocumentBrandingAuditSnapshot = (branding) => {
   const projected = projectDocumentBranding(branding);
   const { logoDataUrl, stampDataUrl, signatureDataUrl, ...safe } = projected;

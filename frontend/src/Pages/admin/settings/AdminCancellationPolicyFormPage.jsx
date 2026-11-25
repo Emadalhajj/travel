@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "react-toastify";
 import UniversalFormPage from "../../../Components/forms/UniversalFormPage";
+import ActionButton from "../../../Components/common/buttons/ActionButton";
 import LoadingOverlay from "../../../Components/common/feedback/LoadingOverlay";
 import ErrorOverlay from "../../../Components/common/feedback/ErrorOverlay";
 import {
@@ -49,10 +50,14 @@ export default function AdminCancellationPolicyFormPage({ mode = "create" }) {
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [error, setError] = useState("");
+  const [retryableError, setRetryableError] = useState(false);
+  const [reloadToken, setReloadToken] = useState(0);
   const config = useMemo(() => createCancellationPolicyFormConfig(mode, productLookups), [mode, productLookups]);
 
   useEffect(() => {
     let active = true;
+    setLookupLoading(true);
+    setError(""); setRetryableError(false);
     const normalize = (rows) => rows.map((row) => ({
       value: String(row.value || row._id),
       labelAr: row.labelAr || row.nameAr || row.labelEn || row.nameEn || String(row.value || row._id),
@@ -64,26 +69,37 @@ export default function AdminCancellationPolicyFormPage({ mode = "create" }) {
     ]).then(([rooms, departures, visas, extras]) => active && setProductLookups({
       ACCOMMODATION: normalize(rooms), TRIP: normalize(departures), ZIYARAT: normalize(departures),
       VISA: normalize(visas), EXTRA_SERVICE: normalize(extras),
-    })).catch((requestError) => active && setError(requestError.response?.data?.message || requestError.message))
+    })).catch((requestError) => {
+      if (active) {
+        setError(requestError.response?.data?.message || requestError.message);
+        setRetryableError(true);
+      }
+    })
       .finally(() => active && setLookupLoading(false));
     return () => { active = false; };
-  }, []);
+  }, [reloadToken]);
 
   useEffect(() => {
     if (mode === "create") return;
     let active = true;
     setLoading(true);
+    setError(""); setRetryableError(false);
     getCancellationPolicy(policyId)
       .then((response) => active && setInitialData(cancellationPolicyToFormData(response.data, mode)))
-      .catch((requestError) => active && setError(requestError.response?.data?.message || requestError.message))
+      .catch((requestError) => {
+        if (active) {
+          setError(requestError.response?.data?.message || requestError.message);
+          setRetryableError(true);
+        }
+      })
       .finally(() => active && setLoading(false));
     return () => { active = false; };
-  }, [mode, policyId]);
+  }, [mode, policyId, reloadToken]);
 
   const save = async (values) => {
     if (savingRef.current) return;
     savingRef.current = true;
-    setSaving(true); setError("");
+    setSaving(true); setError(""); setRetryableError(false);
     try {
       const payload = buildPolicyFormRequest(mode, values);
       if (mode === "create" || mode === "clone") await createCancellationPolicy(payload);
@@ -97,9 +113,13 @@ export default function AdminCancellationPolicyFormPage({ mode = "create" }) {
   };
 
   const [titleAr, titleEn] = titles[mode] || titles.create;
-  return <>
+  const retry = () => setReloadToken((current) => current + 1);
+  return <main className="relative min-h-40" aria-busy={loading || lookupLoading || saving}>
     <LoadingOverlay show={loading || lookupLoading} />
-    <ErrorOverlay show={Boolean(error)} message={error} />
+    {error && <div className="flex flex-wrap items-center gap-app-3 px-app-4 pt-app-4">
+      <ErrorOverlay show message={error} className="flex-1" />
+      {retryableError && <ActionButton action="retry" size="sm" showLabel onClick={retry} />}
+    </div>}
     {initialData && !lookupLoading && <UniversalFormPage
       titleAr={titleAr}
       titleEn={titleEn}
@@ -109,5 +129,8 @@ export default function AdminCancellationPolicyFormPage({ mode = "create" }) {
       loading={saving}
       onCancel={() => navigate("/admin/settings/cancellation-policies")}
     />}
-  </>;
+    {!loading && !lookupLoading && !error && !initialData && <div role="status" className="mx-app-4 mt-app-4 rounded-app border border-line bg-surface-muted p-app-6 text-center text-sm leading-body text-content-muted">
+      {isArabic ? "لا تتوفر بيانات لهذه السياسة." : "No data is available for this policy."}
+    </div>}
+  </main>;
 }

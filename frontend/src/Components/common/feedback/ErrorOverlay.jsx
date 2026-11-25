@@ -66,16 +66,23 @@ export default function ErrorOverlay({
   return (
     <div
       role="alert"
+      aria-live="assertive"
+      aria-atomic="true"
+      dir={isArabic ? "rtl" : "ltr"}
       className={[
-        "flex w-full gap-3",
+        "flex w-full items-start gap-app-3 text-start",
 
-        "rounded-app border border-rose-200",
+        "rounded-app border border-danger/25",
 
-        "bg-rose-50",
+        "bg-danger-soft",
 
-        "p-4",
+        "p-app-4",
 
-        "text-rose-800",
+        "text-danger",
+
+        "shadow-app",
+
+        "transition-opacity duration-base motion-reduce:transition-none",
 
         className,
       ]
@@ -84,14 +91,14 @@ export default function ErrorOverlay({
     >
       <AlertCircle
         size={20}
-        className="mt-0.5 shrink-0 text-rose-600"
+        className="mt-0.5 shrink-0 text-danger"
         aria-hidden="true"
       />
 
       <div className="min-w-0 flex-1">
-        <p className="m-0 font-semibold">{displayTitle}</p>
+        <p className="m-0 font-semibold leading-heading text-content">{displayTitle}</p>
 
-        <p className="mb-0 mt-1 break-words text-sm leading-6 text-rose-700">
+        <p className="mb-0 mt-app-1 break-words text-sm leading-body text-content-muted">
           {displayMessage}
         </p>
       </div>
@@ -110,15 +117,16 @@ export default function ErrorOverlay({
 
             rounded-button
 
-            text-rose-600
+            text-danger
 
-            transition
+            transition-colors duration-fast motion-reduce:transition-none
 
-            hover:bg-rose-100
+            hover:bg-danger/10
 
             focus-visible:outline-none
             focus-visible:ring-2
-            focus-visible:ring-rose-400
+            focus-visible:ring-focus
+            focus-visible:ring-offset-2
           "
         >
           <X size={17} aria-hidden="true" />

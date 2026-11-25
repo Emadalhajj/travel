@@ -80,14 +80,18 @@ import {
 import {
   attachBookingToPaymentTransactionService,
   createPaymentTransactionService,
-  detachBookingFromPaymentTransactionService,
   findPaymentTransactionService,
-  markPaymentTransactionFailedService,
 } from "../payment/paymentTransaction-service.js";
 
 import {
   PAYMENT_TRANSACTION_STATUSES,
 } from "../../constants/payments/payment-transaction-statuses.js";
+import { PAYMENT_METHOD_CODES } from "../../constants/payments/payment-method-codes.js";
+import {
+  CREDIT_AMOUNT_TOLERANCE,
+  CREDIT_APPROVAL_STATUSES,
+  CREDIT_RESERVATION_STATUSES,
+} from "../../constants/payments/credit-constants.js";
 
 import {
   PAYMENT_TRANSACTION_EVENT_SOURCES,
@@ -125,7 +129,6 @@ import { buildInitialFulfillment } from "../../constants/booking/booking-fulfill
 import {
   commitInventoryHoldService,
   getInventoryHoldForCommitService,
-  releaseInventoryHoldService,
 } from "../booking/inventory-hold-service.js";
 
 /*
@@ -150,6 +153,7 @@ Notification Services
 import {
   sendInitialBookingNotification,
 } from "../notifications/booking-notification-service.js";
+import { buildBookingConfirmedNotificationIntent } from "../notifications/notification-service.js";
 import {
   cleanupDraftTerminalResources,
 } from "./draft-terminal-cleanup-service.js";
@@ -163,6 +167,11 @@ Voucher Service
 import {
   createVoucherForBooking,
 } from "../voucher-service.js";
+import {
+  buildBookingConfirmationDocumentGenerationIntent,
+  captureBookingConfirmationBrandingSnapshot,
+} from "../booking/booking-confirmation-document-service.js";
+import { buildSalesAttributionSnapshot } from "../booking/sales-attribution-service.js";
 
 const buildDraftExpiryDate = (hours = 24) => {
   const date = new Date();
@@ -170,11 +179,11 @@ const buildDraftExpiryDate = (hours = 24) => {
   return date;
 };
 
-const generateBookingNumber = async () => {
+const generateBookingNumber = async ({ session = null } = {}) => {
   const counter = await Counter.findOneAndUpdate(
     { name: "booking" },
     { $inc: { seq: 1 } },
-    { new: true, upsert: true },
+    { new: true, upsert: true, ...(session ? { session } : {}) },
   );
 
   return `BK-${String(counter.seq).padStart(6, "0")}`;
@@ -1274,12 +1283,17 @@ export const buildBookingItemsFromDraft = (
 export const resolveAuthoritativeBookingExtraServiceSnapshots = async ({
   draft,
   dependencies = {},
+  session = null,
 }) => {
   const pricingLines = (draft.pricing?.lines || []).filter(
     (line) => String(line?.sourceType || "").toUpperCase() === "EXTRA_SERVICE",
   );
   const findExtraService = dependencies.findExtraService ||
-    ((filter) => ExtraService.findOne(filter).lean());
+    ((filter) => {
+      const query = ExtraService.findOne(filter);
+      if (session) query.session(session);
+      return query.lean();
+    });
   const snapshots = (Array.isArray(draft.readyPackageComposition)
     ? draft.readyPackageComposition
     : [])
@@ -1330,6 +1344,7 @@ export const resolveAuthoritativeBookingExtraServiceSnapshots = async ({
 export const resolveAuthoritativeBookingVisaSnapshot = async ({
   draft,
   dependencies = {},
+  session = null,
 }) => {
   const selectedProducts = draft.data?.selectedProducts || draft.data?.selectedProductsList || [];
   const selection = Array.isArray(selectedProducts)
@@ -1348,7 +1363,11 @@ export const resolveAuthoritativeBookingVisaSnapshot = async ({
     (line) => line.sourceType === "VISA" && String(line.sourceId) === String(selectedId),
   );
   const visaId = pricingLine?.sourceId || selectedId;
-  const findVisa = dependencies.findVisa || ((filter) => Visa.findOne(filter).lean());
+  const findVisa = dependencies.findVisa || ((filter) => {
+    const query = Visa.findOne(filter);
+    if (session) query.session(session);
+    return query.lean();
+  });
   const visa = await findVisa({
     _id: visaId,
     isActive: true,
@@ -1372,13 +1391,15 @@ export const resolveAuthoritativeBookingVisaSnapshot = async ({
   };
 };
 
-const handoffDraftDocumentsToBooking = async ({ draft, booking }) => {
-  const documents = await PrivateDocument.find({
+const handoffDraftDocumentsToBooking = async ({ draft, booking, session = null }) => {
+  let documentsQuery = PrivateDocument.find({
     ownerType: "DRAFT_BOOKING",
     ownerId: draft._id,
-  }).lean();
+  });
+  if (session) documentsQuery = documentsQuery.session(session);
+  const documents = await documentsQuery.lean();
   if (!documents.length) return booking;
-  await PrivateDocument.bulkWrite(documents.map((document) => ({
+  const ownershipUpdates = documents.map((document) => ({
     updateOne: {
       filter: { ownerType: "BOOKING", ownerId: booking._id, storageName: document.storageName },
       update: { $setOnInsert: {
@@ -1388,8 +1409,18 @@ const handoffDraftDocumentsToBooking = async ({ draft, booking }) => {
       } },
       upsert: true,
     },
-  })));
-  const bookingDocuments = await PrivateDocument.find({ ownerType: "BOOKING", ownerId: booking._id }).lean();
+  }));
+  if (session) {
+    await PrivateDocument.bulkWrite(ownershipUpdates, { session });
+  } else {
+    await PrivateDocument.bulkWrite(ownershipUpdates);
+  }
+  let bookingDocumentsQuery = PrivateDocument.find({
+    ownerType: "BOOKING",
+    ownerId: booking._id,
+  });
+  if (session) bookingDocumentsQuery = bookingDocumentsQuery.session(session);
+  const bookingDocuments = await bookingDocumentsQuery.lean();
   const byStorage = new Map(bookingDocuments.map((item) => [item.storageName, item]));
   const byDraftId = new Map(documents.map((item) => [String(item._id), byStorage.get(item.storageName)]));
   const replaceReference = (value) => {
@@ -1403,7 +1434,11 @@ const handoffDraftDocumentsToBooking = async ({ draft, booking }) => {
     host.idImage = replaceReference(host.idImage);
     host.nationalAddressImage = replaceReference(host.nationalAddressImage);
   }
-  await booking.save();
+  if (session) {
+    await booking.save({ session });
+  } else {
+    await booking.save();
+  }
   return booking;
 };
 
@@ -1788,8 +1823,9 @@ export const buildBookingPaymentFromDraft = (
   };
 };
 
-export const createDraftBooking = async ({ data = {}, userId }) => {
+export const createDraftBooking = async ({ data = {}, userId, actor = null }) => {
   const normalized = normalizeDraftData(data);
+  const salesAttribution = buildSalesAttributionSnapshot({ actor, bookingOwnerUserId: userId });
   normalized.travelers = normalizeAndValidateResponsibleAdults(normalized.travelers);
   await applyAuthoritativeReadyPackageContract(normalized);
   normalized.hotel = await resolveAccommodationSnapshot(normalized);
@@ -1817,6 +1853,7 @@ export const createDraftBooking = async ({ data = {}, userId }) => {
     bookingContext: normalized.bookingContext,
     serviceType: normalized.serviceType,
     user: userId || null,
+    ...(salesAttribution ? { salesAttribution } : {}),
 
     customer: normalized.customer,
     travelers: normalized.travelers,
@@ -2165,9 +2202,7 @@ export const getDraftBookingById = async ({ draftId, userId }) => {
     .populate("user", "name email role")
     .populate("finalBooking");
 
-  if (!draft) {
-    throw new Error("Draft booking not found");
-  }
+  if (!draft) throw new AppError("DRAFT_BOOKING_UNAVAILABLE", 404, "draftId");
 
   return draft;
 };
@@ -2202,19 +2237,19 @@ export const markDraftPendingPaymentReviewService = async ({ draftId }) => {
   return draft;
 };
 
-export const restoreDraftAfterPaymentRejectionService = async ({ draftId }) => {
+export const restoreDraftAfterPaymentRejectionService = async ({ draftId, session = null }) => {
   const draft = await DraftBooking.findOne({
     _id: draftId,
     isDeleted: false,
     status: DRAFT_BOOKING_STATUS.PENDING_REVIEW,
-  });
+  }).session(session);
 
   if (!draft) return null;
 
   draft.status = DRAFT_BOOKING_STATUS.DRAFT;
   draft.currentStep = "payment";
   draft.expiresAt = buildDraftExpiryDate(24);
-  await draft.save();
+  await draft.save(session ? { session } : undefined);
 
   return draft;
 };
@@ -2443,6 +2478,7 @@ const createPaymentTransactionFromDraft = async ({
   payment,
   userId,
   paymentData = null,
+  session = null,
 }) => {
   const paidAmount = Number(
     payment?.paidAmount || 0,
@@ -2469,6 +2505,7 @@ const createPaymentTransactionFromDraft = async ({
       await findPaymentTransactionService({
         transactionId:
           paymentData.paymentTransactionId,
+        session,
       });
 
     await attachBookingToPaymentTransactionService({
@@ -2480,10 +2517,12 @@ const createPaymentTransactionFromDraft = async ({
         PAYMENT_TRANSACTION_EVENT_SOURCES.SYSTEM,
       message:
         "Booking attached during draft conversion",
+      session,
     });
 
     return findPaymentTransactionService({
       transactionId: transaction._id,
+      session,
     });
   }
 
@@ -2527,11 +2566,12 @@ const createPaymentTransactionFromDraft = async ({
     reuseExisting: true,
     eventSource:
       PAYMENT_TRANSACTION_EVENT_SOURCES.SYSTEM,
+    session,
   });
 };
 // =======================
 
-export const convertDraftToBooking = async ({
+const convertDraftToBookingInSession = async ({
   draftId,
   userId,
   req = null,
@@ -2539,6 +2579,7 @@ export const convertDraftToBooking = async ({
   inventoryHoldId = null,
   allowExpiredInventoryHold = false,
   externalFlightOrderSnapshot = null,
+  session,
 }) => {
   /*
   =====================================================
@@ -2549,7 +2590,7 @@ export const convertDraftToBooking = async ({
   const draft = await DraftBooking.findOne({
     _id: draftId,
     isDeleted: false,
-  });
+  }).session(session);
 
   if (!draft) {
     throw new Error("Draft booking not found");
@@ -2567,7 +2608,7 @@ export const convertDraftToBooking = async ({
       await Booking.findOne({
         _id: draft.finalBooking,
         isDeleted: false,
-      });
+      }).session(session);
 
     if (existingBooking) {
       if (inventoryHoldId) {
@@ -2583,10 +2624,12 @@ export const convertDraftToBooking = async ({
           draftBooking: draft._id,
           paymentTransaction: paymentData?.paymentTransactionId,
           allowExpired: allowExpiredInventoryHold,
+          session,
         });
         await commitInventoryHoldService({
           holdId: existingHold._id,
           allowExpired: allowExpiredInventoryHold,
+          session,
         });
       }
 
@@ -2595,6 +2638,7 @@ export const convertDraftToBooking = async ({
           ? await findPaymentTransactionService({
               transactionId:
                 paymentData.paymentTransactionId,
+              session,
             })
           : null;
 
@@ -2608,6 +2652,7 @@ export const convertDraftToBooking = async ({
           userId: existingBooking.user || draft.user || userId,
           paymentTransactionId: existingPaymentTransaction._id,
           bookingId: existingBooking._id,
+          session,
         });
       }
 
@@ -2644,13 +2689,20 @@ export const convertDraftToBooking = async ({
     );
   }
 
-  const interruptedBooking = await Booking.findOne({ sourceDraft: draft._id, isDeleted: false });
+  const interruptedBooking = await Booking.findOne({
+    sourceDraft: draft._id,
+    isDeleted: false,
+  }).session(session);
   if (interruptedBooking && !draft.finalBooking) {
-    await handoffDraftDocumentsToBooking({ draft, booking: interruptedBooking });
+    await handoffDraftDocumentsToBooking({
+      draft,
+      booking: interruptedBooking,
+      session,
+    });
     draft.status = DRAFT_BOOKING_STATUS.COMPLETED;
     draft.finalBooking = interruptedBooking._id;
     draft.currentStep = "success";
-    await draft.save();
+    await draft.save({ session });
     return { draft, booking: interruptedBooking, paymentTransaction: null, inventoryReservations: [], voucher: null, reused: true };
   }
 
@@ -2664,7 +2716,6 @@ export const convertDraftToBooking = async ({
   }
 
   let inventoryHold = null;
-  let ownsInventoryHold = false;
   if (inventoryHoldId) {
     if (!paymentData?.paymentTransactionId) {
       throw new AppError(
@@ -2679,6 +2730,7 @@ export const convertDraftToBooking = async ({
       draftBooking: draft._id,
       paymentTransaction: paymentData.paymentTransactionId,
       allowExpired: allowExpiredInventoryHold,
+      session,
     });
   }
 
@@ -2688,7 +2740,7 @@ export const convertDraftToBooking = async ({
   =====================================================
   */
 
-  const bookingNumber = await generateBookingNumber();
+  const bookingNumber = await generateBookingNumber({ session });
 
   const pilgrims = mapDraftTravelersToBookingPilgrims(
     draft.travelers,
@@ -2697,9 +2749,35 @@ export const convertDraftToBooking = async ({
 
   const pricing = buildBookingPricingFromDraft(draft);
   const payment = buildBookingPaymentFromDraft(draft, pricing, paymentData);
-  const authoritativeVisaSnapshot = await resolveAuthoritativeBookingVisaSnapshot({ draft });
+  let approvedCreditTransaction = null;
+  if (paymentData?.approvedCreditTransactionId) {
+    approvedCreditTransaction = await PaymentTransaction.findOne({
+      _id: paymentData.approvedCreditTransactionId,
+      draftBooking: draft._id,
+      user: draft.user || userId,
+      isDeleted: false,
+      methodCode: PAYMENT_METHOD_CODES.CREDIT,
+      status: PAYMENT_TRANSACTION_STATUSES.PENDING_APPROVAL,
+      "credit.approvalStatus": CREDIT_APPROVAL_STATUSES.PENDING,
+      "credit.reservation.status": CREDIT_RESERVATION_STATUSES.RESERVED,
+    }).session(session);
+
+    const approvedAmount = Number(approvedCreditTransaction?.credit?.reservation?.amount || 0);
+    const expectedAmount = Number(pricing.totalAmount || pricing.totalPrice || pricing.total || 0);
+    if (
+      !approvedCreditTransaction ||
+      String(approvedCreditTransaction.currency || "").toUpperCase() !== String(payment.currency || "").toUpperCase() ||
+      Math.abs(approvedAmount - expectedAmount) >= CREDIT_AMOUNT_TOLERANCE
+    ) {
+      throw new AppError("CREDIT_REQUEST_NOT_PENDING", 409, "credit");
+    }
+  }
+  const authoritativeVisaSnapshot = await resolveAuthoritativeBookingVisaSnapshot({
+    draft,
+    session,
+  });
   const authoritativeExtraServiceSnapshots =
-    await resolveAuthoritativeBookingExtraServiceSnapshots({ draft });
+    await resolveAuthoritativeBookingExtraServiceSnapshots({ draft, session });
   const bookingItems = buildBookingItemsFromDraft(
     draft,
     externalFlightOrderSnapshot,
@@ -2716,15 +2794,8 @@ export const convertDraftToBooking = async ({
   let inventoryReservations = inventoryHold?.inventoryReservations || [];
   let booking = null;
   let paymentTransaction = null;
-  let voucher = null;
-  let draftCompleted = false;
-  const originalDraftState = {
-    status: draft.status,
-    finalBooking: draft.finalBooking || null,
-    currentStep: draft.currentStep,
-  };
 
-  try {
+  {
     if (!inventoryHold) {
       const { ensureDraftInventoryHoldService } = await import(
         "./draft-inventory-hold-service.js"
@@ -2734,8 +2805,8 @@ export const convertDraftToBooking = async ({
         idempotencyKey: `booking-conversion:${draft._id}`,
         userId: userId || draft.user || null,
         req,
+        session,
       });
-      ownsInventoryHold = Boolean(inventoryHold);
       inventoryReservations = inventoryHold?.inventoryReservations || [];
     }
 
@@ -2747,17 +2818,28 @@ export const convertDraftToBooking = async ({
     const isFullyPaid =
       payment.paymentStatus === "paid" &&
       Number(payment.remainingAmount || 0) <= 0;
+    // This path can only be enabled after the transaction above has been
+    // read and verified in the same MongoDB session. A client payload alone
+    // can never turn an unpaid booking into a confirmed booking.
+    const isApprovedCredit = Boolean(approvedCreditTransaction);
     const fulfillment = buildInitialFulfillment({
       serviceType: draft.serviceType || "",
       paymentStatus: payment.paymentStatus,
       bookingItems,
     });
+    const bookingId = new mongoose.Types.ObjectId();
+    const confirmedAt = isFullyPaid || isApprovedCredit ? new Date() : null;
+    const confirmationBrandingSnapshot = isFullyPaid || isApprovedCredit
+      ? await captureBookingConfirmationBrandingSnapshot()
+      : null;
 
-    booking = await Booking.create({
+    const createdBooking = await Booking.create([{
+      _id: bookingId,
       sourceDraft: draft._id,
       bookingNumber,
 
       user: draft.user || userId,
+      ...(draft.salesAttribution ? { salesAttribution: draft.salesAttribution } : {}),
 
       customer: {
         name: draft.customer?.name || "",
@@ -2796,10 +2878,22 @@ export const convertDraftToBooking = async ({
       bookingContext: draft.bookingContext || "CUSTOM_PACKAGE",
       serviceType: draft.serviceType || "",
       currentStep: BOOKING_STEPS.PAYMENT,
-      bookingStatus: isFullyPaid
+      bookingStatus: isFullyPaid || isApprovedCredit
         ? BOOKING_STATUS.CONFIRMED
         : BOOKING_STATUS.PENDING,
-      confirmedAt: isFullyPaid ? new Date() : null,
+      confirmedAt,
+      ...(isFullyPaid || isApprovedCredit ? {
+        notificationDeliveryIntent: buildBookingConfirmedNotificationIntent({
+          bookingId,
+          recipientEmail: draft.customer?.email || "",
+          now: confirmedAt,
+        }),
+        confirmationDocumentGenerationIntent: buildBookingConfirmationDocumentGenerationIntent({
+          bookingId,
+          now: confirmedAt,
+          brandingSnapshot: confirmationBrandingSnapshot,
+        }),
+      } : {}),
       fulfillment,
 
       notes: draft.data?.notes || "",
@@ -2807,9 +2901,10 @@ export const convertDraftToBooking = async ({
       data: draft.data || {},
 
       createdBy: userId || draft.user || null,
-    });
+    }], { session });
+    booking = createdBooking[0];
 
-    await handoffDraftDocumentsToBooking({ draft, booking });
+    await handoffDraftDocumentsToBooking({ draft, booking, session });
 
     /*
     =====================================================
@@ -2821,6 +2916,7 @@ export const convertDraftToBooking = async ({
       BookingLog,
       booking,
       req,
+      session,
     });
 
     /*
@@ -2835,6 +2931,7 @@ export const convertDraftToBooking = async ({
         booking,
         inventoryReservations,
         req,
+        session,
       });
     }
 
@@ -2854,7 +2951,19 @@ export const convertDraftToBooking = async ({
       payment,
       userId,
       paymentData,
+      session,
     });
+
+    if (approvedCreditTransaction) {
+      paymentTransaction = await attachBookingToPaymentTransactionService({
+        transactionId: approvedCreditTransaction._id,
+        bookingId: booking._id,
+        updatedBy: userId || draft.user || null,
+        source: PAYMENT_TRANSACTION_EVENT_SOURCES.ADMIN,
+        message: "Credit-approved booking attached to payment transaction",
+        session,
+      });
+    }
 
     if (paymentTransaction && draft.pricing?.coupon?.couponId) {
       await consumeDraftCoupon({
@@ -2862,6 +2971,7 @@ export const convertDraftToBooking = async ({
         userId: booking.user || draft.user || userId,
         paymentTransactionId: paymentTransaction._id,
         bookingId: booking._id,
+        session,
       });
     }
 
@@ -2877,6 +2987,7 @@ export const convertDraftToBooking = async ({
         booking,
         paymentTransaction,
         req,
+        session,
       });
     }
 
@@ -2894,208 +3005,130 @@ export const convertDraftToBooking = async ({
     draft.finalBooking = booking._id;
     draft.currentStep = "success";
 
-    await draft.save();
-    draftCompleted = true;
-
+    await draft.save({ session });
     if (inventoryHold) {
       await commitInventoryHoldService({
         holdId: inventoryHold._id,
         allowExpired: allowExpiredInventoryHold,
+        session,
       });
     }
-
-    /*
-    =====================================================
-    10) إرسال Notification
-
-    هذه العملية لا يجب أن تفشل الحجز.
-    لذلك داخل try/catch مستقل.
-    =====================================================
-    */
-
-    try {
-      await sendInitialBookingNotification({
-        booking,
-        req,
-      });
-    } catch (notificationError) {
-      console.error("Booking notification failed:", notificationError?.message || String(notificationError));
-    }
-
-    /*
-    =====================================================
-    11) إنشاء Voucher / PDF
-
-    هذه العملية لا يجب أن تفشل الحجز.
-    لذلك داخل try/catch مستقل.
-    =====================================================
-    */
-
-    try {
-      const usesOperationalVoucher =
-        booking.bookingContext === "SERVICE" &&
-        ["ACCOMMODATION", "HOTEL"].includes(
-          String(booking.serviceType || "").toUpperCase(),
-        );
-      voucher = usesOperationalVoucher
-        ? null
-        : await createVoucherForBooking({
-            bookingId: booking._id,
-            userId: userId || draft.user || null,
-          });
-
-      if (voucher) {
-        await logVoucherCreated({
-          BookingLog,
-          booking,
-          voucher,
-          req,
-        });
-      }
-    } catch (voucherError) {
-      console.error("Voucher generation failed:", voucherError?.message || String(voucherError));
-    }
-
-    /*
-    =====================================================
-    12) إرجاع النتيجة النهائية
-    =====================================================
-    */
 
     return {
       draft,
       booking,
       paymentTransaction,
       inventoryReservations,
-      voucher,
+      voucher: null,
       inventoryHold,
+      postCommitRequired: true,
     };
-  } catch (error) {
-    if (draftCompleted) {
-      try {
-        draft.status = originalDraftState.status;
-        draft.finalBooking = originalDraftState.finalBooking;
-        draft.currentStep = originalDraftState.currentStep;
-        await draft.save();
-      } catch (draftRollbackError) {
-        console.error("Draft completion rollback failed:", draftRollbackError?.message || String(draftRollbackError));
-      }
-    }
-    /*
-    إذا كانت معاملة الدفع موجودة قبل إنشاء الحجز،
-    نفصلها عن الحجز الذي سيتم حذفه.
-    */
-    if (
-      paymentData?.paymentTransactionId &&
-      booking?._id
-    ) {
-      try {
-        await detachBookingFromPaymentTransactionService({
-          transactionId:
-            paymentData.paymentTransactionId,
+  }
+};
+
+/*
+Side effects intentionally run only after the conversion transaction commits.
+The durable confirmation/document intents are persisted with the Booking above;
+these best-effort legacy actions must never decide whether a paid booking exists.
+*/
+export const runDraftBookingPostCommitSideEffects = async ({
+  conversion,
+  userId = null,
+  req = null,
+}) => {
+  const booking = conversion?.booking;
+  const draft = conversion?.draft;
+  if (!booking) return conversion;
+
+  try {
+    await sendInitialBookingNotification({ booking, req });
+  } catch (notificationError) {
+    console.error(
+      "Booking notification failed:",
+      notificationError?.message || String(notificationError),
+    );
+  }
+
+  let voucher = null;
+  try {
+    const usesOperationalVoucher =
+      booking.bookingContext === "SERVICE" &&
+      ["ACCOMMODATION", "HOTEL"].includes(
+        String(booking.serviceType || "").toUpperCase(),
+      );
+    voucher = usesOperationalVoucher
+      ? null
+      : await createVoucherForBooking({
           bookingId: booking._id,
-          updatedBy:
-            userId || draft.user || null,
-          source:
-            PAYMENT_TRANSACTION_EVENT_SOURCES.SYSTEM,
-          message:
-            "Booking detached because draft conversion rolled back",
+          userId: userId || draft?.user || null,
         });
-      } catch (paymentRollbackError) {
-        console.error(
-          "Payment transaction rollback failed:",
-          paymentRollbackError?.message || String(paymentRollbackError),
-        );
-      }
-    }
 
-    /*
-    إذا كانت المعاملة قد أُنشئت داخل هذه العملية،
-    نحذفها لأنها مرتبطة بحجز فشل إنشاؤه.
-    */
-    if (
-      paymentTransaction?._id &&
-      !paymentData?.paymentTransactionId
-    ) {
-      try {
-        await markPaymentTransactionFailedService({
-          transactionId:
-            paymentTransaction._id,
-          reason:
-            "Booking creation rolled back",
-          source:
-            PAYMENT_TRANSACTION_EVENT_SOURCES.SYSTEM,
-          updatedBy:
-            userId || draft.user || null,
+    if (voucher) {
+      await logVoucherCreated({ BookingLog, booking, voucher, req });
+    }
+  } catch (voucherError) {
+    console.error(
+      "Voucher generation failed:",
+      voucherError?.message || String(voucherError),
+    );
+  }
+
+  return { ...conversion, voucher, postCommitRequired: false };
+};
+
+export const convertDraftToBooking = async ({ session = null, ...options }) => {
+  if (session) {
+    // The caller owns the transaction and must call the exported post-commit
+    // action only after its own commit succeeds.
+    return convertDraftToBookingInSession({ ...options, session });
+  }
+
+  const ownedSession = await mongoose.startSession();
+  try {
+    let conversion;
+    try {
+      await ownedSession.withTransaction(async () => {
+        conversion = await convertDraftToBookingInSession({
+          ...options,
+          session: ownedSession,
         });
-      } catch (paymentFailureError) {
-        console.error(
-          "Created payment transaction status update failed:",
-          paymentFailureError?.message || String(paymentFailureError),
-        );
-      }
+      });
+    } catch (error) {
+      /*
+      A competing callback can commit the unique sourceDraft booking between
+      this transaction's read and its insert. Re-read only after the aborted
+      transaction; returning that durable conversion preserves idempotency.
+      */
+      if (error?.code !== 11000) throw error;
+
+      const draft = await DraftBooking.findOne({
+        _id: options.draftId,
+        isDeleted: false,
+      });
+      const booking = draft?.finalBooking
+        ? await Booking.findOne({ _id: draft.finalBooking, isDeleted: false })
+        : await Booking.findOne({ sourceDraft: options.draftId, isDeleted: false });
+      if (!draft || !booking) throw error;
+
+      return {
+        draft,
+        booking,
+        paymentTransaction: null,
+        inventoryReservations: [],
+        voucher: null,
+        reused: true,
+        postCommitRequired: false,
+      };
     }
 
-    /*
-    حذف سجلات Timeline المرتبطة بالحجز الفاشل
-    حتى لا تبقى سجلات يتيمة.
-    */
-    if (booking?._id) {
-      try {
-        await BookingLog.deleteMany({
-          booking: booking._id,
-        });
-      } catch (bookingLogRollbackError) {
-        console.error(
-          "Booking log rollback failed:",
-          bookingLogRollbackError?.message || String(bookingLogRollbackError),
-        );
-      }
-    }
-
-    /*
-    إذا تم إنشاء الحجز ثم فشل جزء أساسي لاحق،
-    نحذف الحجز قبل إعادة المخزون.
-    */
-
-    if (booking?._id) {
-      try {
-        await Booking.findByIdAndDelete(
-          booking._id,
-        );
-      } catch (bookingRollbackError) {
-        console.error(
-          "Booking rollback failed:",
-          bookingRollbackError?.message || String(bookingRollbackError),
-        );
-      }
-    }
-
-    /*
-    =====================================================
-    Rollback Inventory
-
-    إذا تم حجز المخزون ثم فشل أي شيء قبل اكتمال الحجز،
-    يتم إرجاع المخزون.
-    =====================================================
-    */
-
-    if (ownsInventoryHold && inventoryHold?._id) {
-      try {
-        await releaseInventoryHoldService({
-          holdId: inventoryHold._id,
-          reason: "Booking conversion failed",
-          req,
-        });
-      } catch (inventoryHoldRollbackError) {
-        console.error(
-          "Inventory hold rollback failed:",
-          inventoryHoldRollbackError?.message || String(inventoryHoldRollbackError),
-        );
-      }
-    }
-
-    throw error;
+    if (conversion?.reused) return conversion;
+    return runDraftBookingPostCommitSideEffects({
+      conversion,
+      userId: options.userId,
+      req: options.req,
+    });
+  } finally {
+    await ownedSession.endSession();
   }
 };
 

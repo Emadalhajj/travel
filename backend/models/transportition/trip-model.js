@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from "../../constants/currencies.js";
+import { productPricingPolicySchema } from "../shared/product-pricing-policy-schema.js";
 import {
   TRIP_TYPES,
   TRIP_TYPE_VALUES,
@@ -138,6 +139,10 @@ const tripSchema = new mongoose.Schema(
         enum: SUPPORTED_CURRENCIES,
         default: DEFAULT_CURRENCY,
       },
+    },
+    pricingPolicy: {
+      type: productPricingPolicySchema,
+      default: undefined,
     },
 
     /* ======================

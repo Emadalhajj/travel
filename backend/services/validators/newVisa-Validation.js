@@ -1,6 +1,36 @@
 import Joi from "joi";
 import { productPricingPolicyValidation } from "./pricing/product-pricing-policy-validation.js";
 
+const normalizeCountryCode = (value) => String(value || "").trim().toUpperCase();
+
+// Country names are never accepted from the client as a source of truth.
+// Intl supplies the authoritative localized display names for the ISO code sent by the form.
+export const resolveVisaCountry = (value) => {
+  const countryCode = normalizeCountryCode(value);
+  if (!/^[A-Z]{2}$/.test(countryCode)) return null;
+
+  try {
+    const ar = new Intl.DisplayNames(["ar"], { type: "region" }).of(countryCode);
+    const en = new Intl.DisplayNames(["en"], { type: "region" }).of(countryCode);
+    if (!ar || !en || ar === countryCode || en === countryCode) return null;
+    return { code: countryCode, ar, en };
+  } catch {
+    return null;
+  }
+};
+
+const visaCountryCode = Joi.string()
+  .trim()
+  .uppercase()
+  .length(2)
+  .custom((value, helpers) =>
+    resolveVisaCountry(value) ? normalizeCountryCode(value) : helpers.error("any.invalid"),
+  )
+  .messages({
+    "string.length": "رمز الدولة يجب أن يتكون من حرفين",
+    "any.invalid": "رمز الدولة غير صالح",
+  });
+
 // ✅ مخطط التحقق عند إنشاء تأشيرة جديدة
 export const createVisaSchema = Joi.object({
   name: Joi.object({
@@ -34,17 +64,15 @@ export const createVisaSchema = Joi.object({
     "number.positive": "السعر يجب أن يكون موجبًا",
     "any.required": "السعر مطلوب",
   }),
+  estimatedExternalFees: Joi.number().min(0).precision(2).empty("").optional(),
   duration: Joi.string().required().max(365),
   validity: Joi.string().required().max(365),
 
-  country: Joi.object({
-    ar: Joi.string().required().messages({
-      "any.required": "الدولة بالعربية مطلوبة",
-    }),
-    en: Joi.string().required().messages({
-      "any.required": "الدولة بالإنجليزية مطلوبة",
-    }),
-  }).required(),
+  countryCode: visaCountryCode.required().messages({
+    "any.required": "الدولة مطلوبة",
+  }),
+  // Drop stale form state; the controller derives country.ar/en from countryCode.
+  country: Joi.any().strip(),
 
   isActive: Joi.boolean().default(true),
   isAlwaysAvailable: Joi.boolean().default(true),
@@ -67,12 +95,11 @@ export const updateVisaSchema = Joi.object({
   }),
   visaType: Joi.string().hex().length(24),
   price: Joi.number().positive(),
+  estimatedExternalFees: Joi.number().min(0).precision(2).empty(""),
   duration: Joi.string().max(365),
   validity: Joi.string().max(365),
-  country: Joi.object({
-    ar: Joi.string(),
-    en: Joi.string(),
-  }),
+  countryCode: visaCountryCode,
+  country: Joi.any().strip(),
   isActive: Joi.boolean(),
   isAlwaysAvailable: Joi.boolean(),
   pricingPolicy: productPricingPolicyValidation.optional(),

@@ -74,6 +74,7 @@ export const recordPaymentTransactionAuditService =
     before = null,
     providerResult = null,
     metadata = {},
+    session = null,
   }) => {
     if (!transaction?._id) return null;
 
@@ -99,5 +100,6 @@ export const recordPaymentTransactionAuditService =
         providerResult:
           sanitizeProviderResult(providerResult),
       },
+      session,
     });
   };

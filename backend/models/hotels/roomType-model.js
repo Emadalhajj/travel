@@ -57,7 +57,8 @@ const RoomTypeSchema = new mongoose.Schema(
     },
     // عدد الغرف المتاحة من هذا النوع
     totalRooms: { type: Number, default: 1, min: 1 },
-    amenities: [{ type: String }],
+    // Legacy strings and localized custom amenities coexist during migration.
+    amenities: [{ type: mongoose.Schema.Types.Mixed }],
 
     // ✅ التسعير المرن (الجديد)
     pricing: {

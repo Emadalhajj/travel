@@ -51,3 +51,23 @@ export const apiGetPublicPaymentConfigurations =
 
     return response.data;
   };
+
+// CREDIT eligibility is user-specific. The protected endpoint keeps generic
+// configurations available to guests without disclosing CREDIT to them.
+export const apiGetEligiblePublicPaymentConfigurations =
+  async ({
+    sectionCode,
+    currency = "SAR",
+    amount,
+  }) => {
+    const response =
+      await api.get(
+        `${BASE_URL}/eligible${buildQueryParams({
+          sectionCode,
+          currency,
+          amount,
+        })}`,
+      );
+
+    return response.data;
+  };

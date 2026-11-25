@@ -40,6 +40,10 @@ export default function BookingPartyDetailsForm({
   const travelerFields = activeRequirements.travelerFields || {};
   const documents = activeRequirements.documents || {};
   const isUmrah = isRequirementVisible(activeRequirements.hosts);
+  const travelerLabel =
+    activeRequirements[isArabic ? "travelersLabelAr" : "travelersLabelEn"];
+  const whatsappLabel =
+    activeRequirements[isArabic ? "whatsappLabelAr" : "whatsappLabelEn"];
   const fixedTravelerCount = Boolean(activeRequirements.travelers?.fixedCount);
   const [customerOpen, setCustomerOpen] = useState(true);
   const [openTravelers, setOpenTravelers] = useState({ 0: true });
@@ -152,11 +156,14 @@ export default function BookingPartyDetailsForm({
       {isRequirementVisible(activeRequirements.travelers) && (
         <FormSection
           title={
-            isArabic
+            activeRequirements[
+              isArabic ? "travelersTitleAr" : "travelersTitleEn"
+            ] ||
+            (isArabic
               ? isUmrah
                 ? "بيانات المعتمرين"
                 : "بيانات المسافرين"
-              : "Travelers Information"
+              : "Travelers Information")
           }
           subtitle={
             isArabic
@@ -182,6 +189,8 @@ export default function BookingPartyDetailsForm({
                 isUmrah={isUmrah}
                 adultTravelers={adultTravelers}
                 allTravelers={travelers}
+                personLabel={travelerLabel}
+                whatsappLabel={whatsappLabel}
                 onChange={onTravelerChange}
                 onRemove={onRemoveTraveler}
                 onToggle={toggleTraveler}
@@ -238,6 +247,8 @@ export const TravelerFormSection = memo(function TravelerFormSection({
   travelerFields = BOOKING_REQUIREMENTS.UMRAH.travelerFields,
   documents = BOOKING_REQUIREMENTS.UMRAH.documents,
   isUmrah = true,
+  personLabel = "",
+  whatsappLabel = "",
   adultTravelers = [],
   allTravelers = [],
   onChange,
@@ -260,13 +271,15 @@ export const TravelerFormSection = memo(function TravelerFormSection({
         className={`${isOpen ? "mb-5" : ""} flex items-center justify-between`}
       >
         <h3 className="font-extrabold text-slate-900">
-          {isUmrah
-            ? `${isArabic ? "المعتمر" : "Traveler"} ${index + 1}`
-            : getTravelerTypeLabel({
-                passengerType: traveler.passengerCategory,
-                sequence: travelerSequence,
-                isArabic,
-              })}
+          {personLabel
+            ? `${personLabel} ${index + 1}`
+            : isUmrah
+              ? `${isArabic ? "المعتمر" : "Traveler"} ${index + 1}`
+              : getTravelerTypeLabel({
+                  passengerType: traveler.passengerCategory,
+                  sequence: travelerSequence,
+                  isArabic,
+                })}
         </h3>
         <div className="flex items-center gap-2">
           <ActionButton
@@ -544,7 +557,10 @@ export const TravelerFormSection = memo(function TravelerFormSection({
           {visible("whatsapp") && (
             <PhoneNumberField
               label={
-                isArabic ? "رقم التواصل (واتساب)" : "Contact number (WhatsApp)"
+                whatsappLabel ||
+                (isArabic
+                  ? "رقم التواصل (واتساب)"
+                  : "Contact number (WhatsApp)")
               }
               value={traveler.whatsapp}
               isArabic={isArabic}
@@ -579,8 +595,8 @@ export const TravelerFormSection = memo(function TravelerFormSection({
                 )}
                 <p className="text-xs leading-6 text-amber-700">
                   {isArabic
-                    ? "تنبيه: يجب أن تكون صورة الجواز كاملة وواضحة وغير منتهية الصلاحية."
-                    : "Note: The passport copy must be complete, clear, and valid."}
+                    ? "تنبيه: يجب أن تكون صورة الجواز كاملة وواضحة وغير منتهية الصلاحية (متبقى على الصلاحية 6 اشهر على الاقل)."
+                    : "Note: The passport copy must be complete, clear, and valid (at least 6 months remaining)."}
                 </p>
               </div>
             </>

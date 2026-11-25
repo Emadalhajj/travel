@@ -240,16 +240,17 @@ test("shows loading when Redux marks the current program request as pending", ()
 });
 
 test.each([
-  ["ar", "برنامج مكة", "وصف برنامج مكة", "تفاصيل السكن"],
+  ["ar", "برنامج مكة", "وصف برنامج مكة", "تفاصيل السكن", "الإقامة"],
   [
     "en",
     "Makkah Program",
     "Makkah program description",
     "Accommodation details",
+    "Accommodation",
   ],
 ])(
-  "renders program and service content in %s and shows program description once",
-  async (language, title, description, serviceDescription) => {
+  "renders program and localized service content in %s and shows program description once",
+  async (language, title, description, serviceDescription, categoryLabel) => {
     mockLanguage.current = language;
     createDeferredFetch();
     mockDispatch.mockReturnValue(mockFetchPromise);
@@ -269,10 +270,37 @@ test.each([
       }),
     ).toBeInTheDocument();
     expect(screen.getByText(serviceDescription)).toBeInTheDocument();
-    expect(screen.getByText("ACCOMMODATION")).toBeInTheDocument();
+    expect(screen.getByText(categoryLabel)).toBeInTheDocument();
     expect(screen.getByText("450 SAR")).toBeInTheDocument();
   },
 );
+
+test("falls back from an empty price snapshot to the product final price and uses the category when its name is missing", async () => {
+  mockLanguage.current = "ar";
+  createDeferredFetch();
+  mockDispatch.mockReturnValue(mockFetchPromise);
+  renderPage();
+  mockState.current.publicPrograms.detailsLoading = false;
+  mockState.current.publicPrograms.selectedProgram = {
+    ...programFixture,
+    items: [{
+      category: "extraServices",
+      categoryLabel: "الخدمات الإضافية",
+      priceAtTime: 0,
+      productSnapshot: {
+        nameAr: "خدمة نقل المطار",
+        pricing: { finalPrice: 325, currency: "SAR" },
+      },
+    }],
+  };
+  await act(async () => resolveMockFetch(mockState.current.publicPrograms.selectedProgram));
+
+  expect(
+    await screen.findByRole("heading", { name: "خدمة نقل المطار" }),
+  ).toBeInTheDocument();
+  expect(screen.getByText("الخدمات الإضافية")).toBeInTheDocument();
+  expect(screen.getByText("325 SAR")).toBeInTheDocument();
+});
 
 test("shows genuine not-found only after the request completes without a program", async () => {
   createDeferredFetch();

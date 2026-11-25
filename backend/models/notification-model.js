@@ -124,6 +124,17 @@ const notificationSchema = new mongoose.Schema(
       min: 0,
     },
 
+    // Delivery data is private operational data.  New deferred deliveries
+    // snapshot the intended recipient so a later profile edit cannot change
+    // who receives a payment/booking notification.
+    delivery: {
+      deferred: { type: Boolean, default: false, index: true },
+      recipientEmail: { type: String, default: "", trim: true, lowercase: true, select: false },
+      claimedAt: { type: Date, default: null },
+      attemptCount: { type: Number, default: 0, min: 0 },
+      manualResendAcknowledgedAt: { type: Date, default: null },
+    },
+
     metadata: {
       type: mongoose.Schema.Types.Mixed,
       default: {},
@@ -193,6 +204,17 @@ notificationSchema.index({
   status: 1,
   retryClaimedAt: 1,
   isDeleted: 1,
+});
+
+// The payment-recovery worker only reads newly-created deferred email rows.
+// Historical pending notifications do not have delivery.deferred=true and are
+// intentionally excluded from automatic delivery.
+notificationSchema.index({
+  channel: 1,
+  status: 1,
+  "delivery.deferred": 1,
+  isDeleted: 1,
+  _id: 1,
 });
 
 export default mongoose.model("Notification", notificationSchema);

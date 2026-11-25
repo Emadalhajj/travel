@@ -224,9 +224,7 @@ export default function AdminTransportList() {
               action="manage"
               onClick={() => navigate("/admin/vehicle-rentals")}
               label={
-                lang === "ar"
-                  ? "إدارة تأجير النقل"
-                  : "Manage Vehicle Rentals"
+                lang === "ar" ? "إدارة تأجير النقل" : "Manage Vehicle Rentals"
               }
               size="md"
             />
@@ -278,16 +276,16 @@ export default function AdminTransportList() {
           navigate(`/admin/transport/${transport._id}/MeansOfTransportation`)
         }
       />
-   
+
       <UniversalFormModal
         show={showModal}
         onHide={closeForm}
-        onSave={handleSave}
+        onSave={(data) =>
+          handleSave(data, { formMode, currentItem: currentTransport })
+        }
         config={formConfig}
         initialData={currentTransport}
-        titleAr={
-          formMode === "edit" ? "تعديل وسيلة النقل" : "إضافة وسيلة نقل"
-        }
+        titleAr={formMode === "edit" ? "تعديل وسيلة النقل" : "إضافة وسيلة نقل"}
         titleEn={formMode === "edit" ? "Edit Transport" : "Add Transport"}
         errors={formErrors}
         loading={loadingSave}

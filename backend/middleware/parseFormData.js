@@ -16,7 +16,8 @@ const parseFormData = (options = {}) =>
       if (req.body?.data) {
         try {
           const parsed = JSON.parse(req.body.data);
-          req.body = { ...req.body, ...parsed };
+          const { data: _serializedData, ...multipartFields } = req.body;
+          req.body = { ...multipartFields, ...parsed };
         } catch (e) {
           return res.status(400).json({ message: "JSON غير صالح" });
         }

@@ -1,19 +1,33 @@
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import {
+  default as BookingPartyDetailsForm,
   getTravelerTypeLabel,
   TravelerFormSection,
 } from "./BookingPartyDetailsForm";
+import { BOOKING_REQUIREMENTS } from "../../../config/public-booking/bookingRequirements";
 
 let mockUploaderRenders = 0;
 
-jest.mock("../../common/FileAttachmentUploader", () => function MockUploader() {
-  mockUploaderRenders += 1;
-  return <div data-testid="uploader" />;
-});
+jest.mock(
+  "../../common/FileAttachmentUploader",
+  () =>
+    function MockUploader() {
+      mockUploaderRenders += 1;
+      return <div data-testid="uploader" />;
+    },
+);
 
-jest.mock("../../common/buttons/ActionButton", () => function MockActionButton(props) {
-  return <button type="button" onClick={props.onClick}>action</button>;
-});
+jest.mock(
+  "../../common/buttons/ActionButton",
+  () =>
+    function MockActionButton(props) {
+      return (
+        <button type="button" onClick={props.onClick}>
+          action
+        </button>
+      );
+    },
+);
 
 const traveler = {
   fullName: "Traveler Two",
@@ -53,14 +67,65 @@ test("an unrelated traveler error does not render this traveler row", () => {
 });
 
 test("traveler type labels use a sequence inside each provider category", () => {
-  expect(getTravelerTypeLabel({
-    passengerType: "adult",
-    sequence: 2,
-    isArabic: true,
-  })).toBe("البالغ 2");
-  expect(getTravelerTypeLabel({
-    passengerType: "infant_without_seat",
-    sequence: 1,
-    isArabic: false,
-  })).toBe("Infant 1");
+  expect(
+    getTravelerTypeLabel({
+      passengerType: "adult",
+      sequence: 2,
+      isArabic: true,
+    }),
+  ).toBe("البالغ 2");
+  expect(
+    getTravelerTypeLabel({
+      passengerType: "infant_without_seat",
+      sequence: 1,
+      isArabic: false,
+    }),
+  ).toBe("Infant 1");
+});
+
+test("the duplicate passport error is visible on the Umrah passport field", () => {
+  render(
+    <TravelerFormSection
+      traveler={traveler}
+      index={1}
+      isOpen
+      canRemove
+      errors={{ "travelers.1.passportNumber": "هذا المسافر مضاف مسبقًا" }}
+      isArabic
+      onChange={jest.fn()}
+      onRemove={jest.fn()}
+      onToggle={jest.fn()}
+    />,
+  );
+
+  expect(screen.getByText("هذا المسافر مضاف مسبقًا")).toBeTruthy();
+});
+
+test("renders a fixed shared beneficiary form for each selected extra-service quantity", () => {
+  const travelers = Array.from({ length: 5 }, (_, index) => ({
+    travelerId: `beneficiary-${index + 1}`,
+    fullName: `Beneficiary ${index + 1}`,
+    passengerCategory: "adult",
+  }));
+
+  render(
+    <BookingPartyDetailsForm
+      customer={{ name: "Customer", phone: "", email: "", nationality: "" }}
+      travelers={travelers}
+      onCustomerChange={jest.fn()}
+      onTravelerChange={jest.fn()}
+      onAddTraveler={jest.fn()}
+      onRemoveTraveler={jest.fn()}
+      requirements={BOOKING_REQUIREMENTS.EXTRA_SERVICE}
+      isArabic={true}
+    />,
+  );
+
+  expect(screen.getByText("بيانات المستفيدين")).toBeTruthy();
+  for (let index = 1; index <= 5; index += 1) {
+    expect(screen.getByText(`المستفيد ${index}`)).toBeTruthy();
+  }
+  expect(screen.getAllByText("رقم الجوال")).toHaveLength(2);
+  expect(screen.getAllByLabelText("رقم التواصل")[1].required).toBe(false);
+  expect(screen.queryByText(/إضافة مستفيد/)).toBeNull();
 });

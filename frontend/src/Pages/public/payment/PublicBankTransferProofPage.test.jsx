@@ -3,7 +3,10 @@ import "@testing-library/jest-dom";
 import { MemoryRouter } from "react-router-dom";
 
 import PublicBankTransferProofPage from "./PublicBankTransferProofPage";
-import { submitBankTransferProof } from "../../../redux/public/publicPaymentSlice";
+import {
+  fetchPaymentStatus,
+  submitBankTransferProof,
+} from "../../../redux/public/publicPaymentSlice";
 import { toast } from "react-toastify";
 
 const mockLanguage = { current: "en" };
@@ -36,6 +39,10 @@ jest.mock("react-toastify", () => ({
 }));
 
 jest.mock("../../../redux/public/publicPaymentSlice", () => ({
+  fetchPaymentStatus: jest.fn((transactionId) => ({
+    type: "publicPayment/fetchPaymentStatus",
+    payload: transactionId,
+  })),
   submitBankTransferProof: jest.fn((payload) => ({
     type: "publicPayment/submitBankTransferProof",
     payload,
@@ -258,4 +265,25 @@ test("returns to payment when bank account data is unavailable", () => {
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "العودة إلى الدفع" }));
   expect(mockNavigate).toHaveBeenCalledWith("/booking/payment/draft-1");
+});
+
+test("uses the authorized transaction snapshot when opened through the standalone credit-collection link", () => {
+  mockParams.current = { transactionId: "credit-child-1" };
+  mockState.current = createPaymentState({
+    initializationResult: null,
+    paymentStatus: {
+      transactionId: "credit-child-1",
+      bankAccount,
+      requiresReference: true,
+      requiresAttachment: true,
+      instructionsEn: "Use the original account snapshot.",
+      isCreditCollection: true,
+    },
+  });
+
+  renderPage();
+
+  expect(screen.getByText("Use the original account snapshot.")).toBeInTheDocument();
+  expect(screen.getByText("Riyad Bank")).toBeInTheDocument();
+  expect(fetchPaymentStatus).not.toHaveBeenCalled();
 });

@@ -25,7 +25,15 @@ const queryWith = (records, onPopulate = () => {}, onSelect = () => {}) => ({
 });
 
 test("package availability sells TripDeparture inventory and splits AIR from LAND/SEA", async () => {
-  const models = [RoomType, Visa, TripDeparture, Transport, ExtraService, VehicleRental, Inventory];
+  const models = [
+    RoomType,
+    Visa,
+    TripDeparture,
+    Transport,
+    ExtraService,
+    VehicleRental,
+    Inventory,
+  ];
   const originalFind = new Map(models.map((model) => [model, model.find]));
   const startDate = new Date("2026-10-01T00:00:00.000Z");
   const endDate = new Date("2026-11-01T00:00:00.000Z");
@@ -149,11 +157,14 @@ test("package availability sells TripDeparture inventory and splits AIR from LAN
     assert.equal("date" in inventoryFilter, false);
     assert.equal(inventorySelect, "itemId total reserved blocked available");
 
-    assert.deepEqual(result.flights.map(({ _id }) => _id), ["departure-air"]);
-    assert.deepEqual(result.trips.map(({ _id }) => _id), [
-      "departure-land",
-      "departure-sea-full",
-    ]);
+    assert.deepEqual(
+      result.flights.map(({ _id }) => _id),
+      ["departure-air"],
+    );
+    assert.deepEqual(
+      result.trips.map(({ _id }) => _id),
+      ["departure-land", "departure-sea-full"],
+    );
     assert.equal(result.flights[0].tripId, "trip-air");
     assert.equal(result.flights[0].departureId, "departure-air");
     assert.equal(result.flights[0].price, 450);
@@ -180,6 +191,46 @@ test("package availability sells TripDeparture inventory and splits AIR from LAN
   }
 });
 
+test("public browse returns only active non-deleted extra services and transports", async () => {
+  const originals = new Map([
+    [ExtraService, ExtraService.find],
+    [Transport, Transport.find],
+  ]);
+  const filters = {};
+  try {
+    ExtraService.find = (filter) => {
+      filters.extraServices = filter;
+      return queryWith([
+        { _id: "extra-public", isActive: true, nameEn: "Public extra" },
+      ]);
+    };
+    Transport.find = (filter) => {
+      filters.transports = filter;
+      return queryWith([
+        { _id: "transport-public", isActive: true, nameEn: "Public bus" },
+      ]);
+    };
+
+    const extras = await getAvailablePackageProductsService({
+      category: "extraServices",
+      mode: "browse",
+    });
+    const transports = await getAvailablePackageProductsService({
+      category: "transports",
+      mode: "browse",
+    });
+
+    assert.equal(extras.extraServices[0].nameEn, "Public extra");
+    assert.equal(transports.transports[0].nameEn, "Public bus");
+    for (const filter of Object.values(filters)) {
+      assert.equal(filter.isActive, true);
+      assert.deepEqual(filter.isDeleted, { $ne: true });
+    }
+  } finally {
+    for (const [model, find] of originals) model.find = find;
+  }
+});
+
 test("package trip availability no longer reads legacy Trip dates or capacity", () => {
   const servicePath = path.resolve(
     import.meta.dirname,
@@ -187,7 +238,10 @@ test("package trip availability no longer reads legacy Trip dates or capacity", 
   );
   const source = fs.readFileSync(servicePath, "utf8");
 
-  assert.equal(source.includes('from "../../models/transportition/trip-model.js"'), false);
+  assert.equal(
+    source.includes('from "../../models/transportition/trip-model.js"'),
+    false,
+  );
   assert.equal(source.includes("trip.startDate"), false);
   assert.equal(source.includes("trip.capacity.availableSeats"), false);
   assert.equal(source.includes('inventoryType: "trip"'), false);
@@ -201,27 +255,40 @@ test("ziyarat availability reuses eligible LAND TOUR/ACTIVITY TripDepartures", a
   let populateOptions;
 
   try {
-    TripDeparture.find = () => queryWith([
-      {
-        _id: "departure-ziyarat",
-        tripId: {
-          _id: "trip-ziyarat",
-          nameAr: "زيارة المشاعر",
-          nameEn: "Holy Sites Tour",
-          type: "LAND",
-          subtype: "TOUR",
-          routeStops: [{ location: "منى" }],
+    TripDeparture.find = () =>
+      queryWith(
+        [
+          {
+            _id: "departure-ziyarat",
+            tripId: {
+              _id: "trip-ziyarat",
+              nameAr: "زيارة المشاعر",
+              nameEn: "Holy Sites Tour",
+              type: "LAND",
+              subtype: "TOUR",
+              routeStops: [{ location: "منى" }],
+            },
+            departureAt: new Date("2027-01-15T08:00:00.000Z"),
+            status: "SCHEDULED",
+            source: "MANUAL",
+            pricing: { basePrice: 120, currency: "SAR" },
+            isActive: true,
+          },
+        ],
+        (options) => {
+          populateOptions = options;
         },
-        departureAt: new Date("2027-01-15T08:00:00.000Z"),
-        status: "SCHEDULED",
-        source: "MANUAL",
-        pricing: { basePrice: 120, currency: "SAR" },
-        isActive: true,
-      },
-    ], (options) => { populateOptions = options; });
-    Inventory.find = () => queryWith([
-      { itemId: "departure-ziyarat", total: 20, reserved: 2, blocked: 1, available: 17 },
-    ]);
+      );
+    Inventory.find = () =>
+      queryWith([
+        {
+          itemId: "departure-ziyarat",
+          total: 20,
+          reserved: 2,
+          blocked: 1,
+          available: 17,
+        },
+      ]);
 
     const result = await getAvailablePackageProductsService({
       startDate,

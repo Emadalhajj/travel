@@ -18,7 +18,6 @@ import Transport from "../../models/transportition/transport-model.js";
 import VehicleRental from "../../models/transportition/vehicle-rental-model.js";
 import { calculateRequiredVehicles } from "../vehicle-rentals/vehicle-rental-contract.js";
 
-
 import Inventory from "../../models/inventory-model.js";
 import ExtraService from "../../models/extra-services/extra-service-model.js";
 import {
@@ -27,7 +26,10 @@ import {
   filterProductsByAvailabilityPolicy,
   getInventoryAvailabilityByProduct,
 } from "../../services/availability/inventory-availability-service.js";
-import { TRIP_SOURCES, TRIP_TYPES } from "../../constants/trips/trip.constants.js";
+import {
+  TRIP_SOURCES,
+  TRIP_TYPES,
+} from "../../constants/trips/trip.constants.js";
 import { TRIP_DEPARTURE_STATUS } from "../../constants/trips/trip-departure.constants.js";
 import { evaluateRoomSellablePeriod } from "./room-sellability-policy.js";
 import { INVENTORY_TYPES } from "../../constants/inventory/inventory-types.js";
@@ -167,21 +169,26 @@ const getAvailableRoomTypes = async ({
     isActive: true,
     isDeleted: { $ne: true },
   })
-    .populate({ path: "hotel", match: { isActive: true, isDeleted: { $ne: true } } })
+    .populate({
+      path: "hotel",
+      match: { isActive: true, isDeleted: { $ne: true } },
+    })
     .lean();
 
-  const sellableRoomTypes = roomTypes.map((roomType) => {
-    const sellability = evaluateRoomSellablePeriod({
-      roomType,
-      startDate,
-      endDate,
-    });
-    return {
-      roomType,
-      matchedSellablePeriod: sellability.matchedPeriod,
-      sellability,
-    };
-  }).filter(({ sellability }) => sellability.isSellable);
+  const sellableRoomTypes = roomTypes
+    .map((roomType) => {
+      const sellability = evaluateRoomSellablePeriod({
+        roomType,
+        startDate,
+        endDate,
+      });
+      return {
+        roomType,
+        matchedSellablePeriod: sellability.matchedPeriod,
+        sellability,
+      };
+    })
+    .filter(({ sellability }) => sellability.isSellable);
   const availabilityByRoomTypeId = await getInventoryAvailabilityByProduct({
     products: sellableRoomTypes.map(({ roomType }) => roomType),
     Inventory,
@@ -193,7 +200,9 @@ const getAvailableRoomTypes = async ({
   const result = [];
 
   for (const { roomType, matchedSellablePeriod } of sellableRoomTypes) {
-    const inventoryAvailability = availabilityByRoomTypeId.get(String(roomType._id));
+    const inventoryAvailability = availabilityByRoomTypeId.get(
+      String(roomType._id),
+    );
     if (!inventoryAvailability.isAvailable) {
       continue;
     }
@@ -286,10 +295,7 @@ Trips Availability
 Trip هو تعريف المنتج، بينما TripDeparture هو العنصر القابل للبيع.
 لكل Departure سجل Inventory مستقل، وليس سجلًا لكل يوم في فترة البرنامج.
 */
-const getTripDepartureInventory = async ({
-  departures,
-  pilgrimsCount,
-}) => {
+const getTripDepartureInventory = async ({ departures, pilgrimsCount }) => {
   if (!departures.length) return new Map();
 
   const departureIds = departures
@@ -359,19 +365,26 @@ const getExternalTripDepartureAvailability = async ({
     }),
   );
 
-  return new Map(results.flatMap((result) => {
-    if (result.status !== "fulfilled" || !result.value) return [];
-    return [[result.value.departureId, {
-      isAvailable: true,
-      availableCount: Number(pilgrimsCount || 1),
-      total: null,
-      reserved: null,
-      blocked: null,
-      available: null,
-      authority: "PROVIDER",
-      pricing: result.value.offer.pricing,
-    }]];
-  }));
+  return new Map(
+    results.flatMap((result) => {
+      if (result.status !== "fulfilled" || !result.value) return [];
+      return [
+        [
+          result.value.departureId,
+          {
+            isAvailable: true,
+            availableCount: Number(pilgrimsCount || 1),
+            total: null,
+            reserved: null,
+            blocked: null,
+            available: null,
+            authority: "PROVIDER",
+            pricing: result.value.offer.pricing,
+          },
+        ],
+      ];
+    }),
+  );
 };
 
 const getAvailableTrips = async ({
@@ -444,25 +457,26 @@ const getAvailableTrips = async ({
   }
 
   return validDepartures
-    .filter(({ _id }) =>
-      availabilityByDepartureId.get(String(_id))?.isAvailable,
+    .filter(
+      ({ _id }) => availabilityByDepartureId.get(String(_id))?.isAvailable,
     )
     .map((departure) => {
       const trip = departure.tripId;
-      const availability = availabilityByDepartureId.get(
-        String(departure._id),
-      );
+      const availability = availabilityByDepartureId.get(String(departure._id));
       const providerPrice = getNumber(availability.pricing?.total);
-      const basePrice = providerPrice || getNumber(departure.pricing?.basePrice);
+      const basePrice =
+        providerPrice || getNumber(departure.pricing?.basePrice);
       const discountPrice = providerPrice
         ? 0
         : getNumber(departure.pricing?.discountPrice);
-      const currency = availability.pricing?.currency || departure.pricing?.currency || "SAR";
+      const currency =
+        availability.pricing?.currency || departure.pricing?.currency || "SAR";
 
       return {
         _id: departure._id,
         type: trip.type === TRIP_TYPES.AIR ? "flight" : "trip",
-        category: category || (trip.type === TRIP_TYPES.AIR ? "flights" : "trips"),
+        category:
+          category || (trip.type === TRIP_TYPES.AIR ? "flights" : "trips"),
         tripId: trip._id,
         departureId: departure._id,
         nameAr: trip.nameAr || "",
@@ -598,7 +612,11 @@ export const getAvailableVehicleRentals = async ({
   })
     .populate({
       path: "transport",
-      match: { isActive: true, isDeleted: { $ne: true }, capacity: { $gte: 1 } },
+      match: {
+        isActive: true,
+        isDeleted: { $ne: true },
+        capacity: { $gte: 1 },
+      },
       select: "nameAr nameEn vehicleType capacity specs features",
     })
     .lean();
@@ -615,39 +633,41 @@ export const getAvailableVehicleRentals = async ({
     groups.set(requiredVehicles, group);
   });
 
-  const results = await Promise.all([...groups.entries()].map(
-    ([requiredVehicles, products]) => filterProductsByInventory({
-      products,
-      Inventory,
-      inventoryType: "vehicleRental",
-      startDate,
-      endDate,
-      requestedQuantity: requiredVehicles,
-      mapProduct: (args) => {
-        const rental = args.doc;
-        const transport = rental.transport;
-        return mapProduct({
-          ...args,
-          extra: {
-            ...args.extra,
-            rentalType: rental.rentalType,
-            requiredVehicles,
-            transport: {
-              _id: transport._id,
-              nameAr: transport.nameAr,
-              nameEn: transport.nameEn,
+  const results = await Promise.all(
+    [...groups.entries()].map(([requiredVehicles, products]) =>
+      filterProductsByInventory({
+        products,
+        Inventory,
+        inventoryType: "vehicleRental",
+        startDate,
+        endDate,
+        requestedQuantity: requiredVehicles,
+        mapProduct: (args) => {
+          const rental = args.doc;
+          const transport = rental.transport;
+          return mapProduct({
+            ...args,
+            extra: {
+              ...args.extra,
+              rentalType: rental.rentalType,
+              requiredVehicles,
+              transport: {
+                _id: transport._id,
+                nameAr: transport.nameAr,
+                nameEn: transport.nameEn,
+                vehicleType: transport.vehicleType,
+                capacity: transport.capacity,
+                specs: transport.specs || {},
+                features: transport.features || {},
+              },
               vehicleType: transport.vehicleType,
               capacity: transport.capacity,
-              specs: transport.specs || {},
-              features: transport.features || {},
             },
-            vehicleType: transport.vehicleType,
-            capacity: transport.capacity,
-          },
-        });
-      },
-    }),
-  ));
+          });
+        },
+      }),
+    ),
+  );
   return results.flat();
 };
 export const getAvailablePackageProductsService = async ({
@@ -660,8 +680,16 @@ export const getAvailablePackageProductsService = async ({
   const requestedCount = getNumber(pilgrimsCount, 1);
 
   const emptyResult = {
-    roomTypes: [], visas: [], trips: [], transports: [], extraServices: [],
-    vehicleRentals: [], hotels: [], flights: [], ziyarats: [], services: [],
+    roomTypes: [],
+    visas: [],
+    trips: [],
+    transports: [],
+    extraServices: [],
+    vehicleRentals: [],
+    hotels: [],
+    flights: [],
+    ziyarats: [],
+    services: [],
   };
 
   if (mode === "browse") {
@@ -670,15 +698,20 @@ export const getAvailablePackageProductsService = async ({
         isActive: true,
         isDeleted: { $ne: true },
       })
-        .populate({ path: "hotel", match: { isActive: true, isDeleted: { $ne: true } } })
+        .populate({
+          path: "hotel",
+          match: { isActive: true, isDeleted: { $ne: true } },
+        })
         .lean();
       const products = roomTypes
         .filter(({ hotel }) => Boolean(hotel) && hotel.isActive !== false)
-        .map((roomType) => mapRoomTypeProduct({
-          roomType,
-          availableCount: null,
-          extra: { availabilityReason: "BROWSE_ONLY" },
-        }));
+        .map((roomType) =>
+          mapRoomTypeProduct({
+            roomType,
+            availableCount: null,
+            extra: { availabilityReason: "BROWSE_ONLY" },
+          }),
+        );
 
       return {
         ...emptyResult,
@@ -699,12 +732,14 @@ export const getAvailablePackageProductsService = async ({
         isActive: true,
         isDeleted: { $ne: true },
       }).lean();
-      const products = documents.map((doc) => mapProduct({
-        doc,
-        type: browseConfig.type,
-        availableCount: null,
-        extra: { availabilityReason: "BROWSE_ONLY" },
-      }));
+      const products = documents.map((doc) =>
+        mapProduct({
+          doc,
+          type: browseConfig.type,
+          availableCount: null,
+          extra: { availabilityReason: "BROWSE_ONLY" },
+        }),
+      );
 
       if (category === "extraServices") {
         return { ...emptyResult, extraServices: products, services: products };
@@ -718,25 +753,84 @@ export const getAvailablePackageProductsService = async ({
         startDate,
         endDate,
         pilgrimsCount: requestedCount,
-        tripMatch: { type: TRIP_TYPES.LAND, subtype: { $in: ["TOUR", "ACTIVITY"] } },
+        tripMatch: {
+          type: TRIP_TYPES.LAND,
+          subtype: { $in: ["TOUR", "ACTIVITY"] },
+        },
         category: "ziyarats",
       });
       return { ...emptyResult, ziyarats };
     }
+
+    if (category === "flights" || category === "trips") {
+      const tripProducts = await getAvailableTrips({
+        startDate,
+        endDate,
+        pilgrimsCount: requestedCount,
+      });
+      return {
+        ...emptyResult,
+        flights:
+          category === "flights"
+            ? tripProducts.filter(({ tripType }) => tripType === TRIP_TYPES.AIR)
+            : [],
+        trips:
+          category === "trips"
+            ? tripProducts.filter(({ tripType }) => tripType !== TRIP_TYPES.AIR)
+            : [],
+      };
+    }
+
+    if (category === "vehicleRentals") {
+      return {
+        ...emptyResult,
+        vehicleRentals: await getAvailableVehicleRentals({
+          startDate,
+          endDate,
+          pilgrimsCount: requestedCount,
+        }),
+      };
+    }
   }
 
   if (category === "roomTypes") {
-    const roomTypes = await getAvailableRoomTypes({ startDate, endDate, requestedRooms: 1 });
-    return { ...emptyResult, roomTypes, hotels: getHotelsFromAvailableRooms(roomTypes) };
+    const roomTypes = await getAvailableRoomTypes({
+      startDate,
+      endDate,
+      requestedRooms: 1,
+    });
+    return {
+      ...emptyResult,
+      roomTypes,
+      hotels: getHotelsFromAvailableRooms(roomTypes),
+    };
   }
   if (category === "visas") {
-    return { ...emptyResult, visas: await getAvailableVisas({ startDate, endDate, pilgrimsCount: requestedCount }) };
+    return {
+      ...emptyResult,
+      visas: await getAvailableVisas({
+        startDate,
+        endDate,
+        pilgrimsCount: requestedCount,
+      }),
+    };
   }
   if (category === "transports") {
-    return { ...emptyResult, transports: await getAvailableTransports({ startDate, endDate, pilgrimsCount: requestedCount }) };
+    return {
+      ...emptyResult,
+      transports: await getAvailableTransports({
+        startDate,
+        endDate,
+        pilgrimsCount: requestedCount,
+      }),
+    };
   }
   if (category === "extraServices") {
-    const extraServices = await getAvailableExtraServices({ startDate, endDate, pilgrimsCount: requestedCount });
+    const extraServices = await getAvailableExtraServices({
+      startDate,
+      endDate,
+      pilgrimsCount: requestedCount,
+    });
     return { ...emptyResult, extraServices, services: extraServices };
   }
   if (category === "ziyarats") {
@@ -744,17 +838,30 @@ export const getAvailablePackageProductsService = async ({
       startDate,
       endDate,
       pilgrimsCount: requestedCount,
-      tripMatch: { type: TRIP_TYPES.LAND, subtype: { $in: ["TOUR", "ACTIVITY"] } },
+      tripMatch: {
+        type: TRIP_TYPES.LAND,
+        subtype: { $in: ["TOUR", "ACTIVITY"] },
+      },
       category: "ziyarats",
     });
     return { ...emptyResult, ziyarats };
   }
   if (category === "flights" || category === "trips") {
-    const tripProducts = await getAvailableTrips({ startDate, endDate, pilgrimsCount: requestedCount });
+    const tripProducts = await getAvailableTrips({
+      startDate,
+      endDate,
+      pilgrimsCount: requestedCount,
+    });
     return {
       ...emptyResult,
-      flights: category === "flights" ? tripProducts.filter(({ tripType }) => tripType === TRIP_TYPES.AIR) : [],
-      trips: category === "trips" ? tripProducts.filter(({ tripType }) => tripType !== TRIP_TYPES.AIR) : [],
+      flights:
+        category === "flights"
+          ? tripProducts.filter(({ tripType }) => tripType === TRIP_TYPES.AIR)
+          : [],
+      trips:
+        category === "trips"
+          ? tripProducts.filter(({ tripType }) => tripType !== TRIP_TYPES.AIR)
+          : [],
     };
   }
 
@@ -763,18 +870,33 @@ export const getAvailablePackageProductsService = async ({
       getAvailableRoomTypes({ startDate, endDate, requestedRooms: 1 }),
       getAvailableVisas({ startDate, endDate, pilgrimsCount: requestedCount }),
       getAvailableTrips({ startDate, endDate, pilgrimsCount: requestedCount }),
-      getAvailableTransports({ startDate, endDate, pilgrimsCount: requestedCount }),
-      getAvailableExtraServices({ startDate, endDate, pilgrimsCount: requestedCount }),
-      getAvailableVehicleRentals({ startDate, endDate, pilgrimsCount: requestedCount }),
+      getAvailableTransports({
+        startDate,
+        endDate,
+        pilgrimsCount: requestedCount,
+      }),
+      getAvailableExtraServices({
+        startDate,
+        endDate,
+        pilgrimsCount: requestedCount,
+      }),
+      getAvailableVehicleRentals({
+        startDate,
+        endDate,
+        pilgrimsCount: requestedCount,
+      }),
     ]);
 
   const flights = trips.filter(({ tripType }) => tripType === TRIP_TYPES.AIR);
   const ziyarats = trips
-    .filter(({ tripType, subtype }) =>
-      tripType === TRIP_TYPES.LAND && ["TOUR", "ACTIVITY"].includes(subtype),
+    .filter(
+      ({ tripType, subtype }) =>
+        tripType === TRIP_TYPES.LAND && ["TOUR", "ACTIVITY"].includes(subtype),
     )
     .map((product) => ({ ...product, category: "ziyarats" }));
-  const nonAirTrips = trips.filter(({ tripType }) => tripType !== TRIP_TYPES.AIR);
+  const nonAirTrips = trips.filter(
+    ({ tripType }) => tripType !== TRIP_TYPES.AIR,
+  );
 
   return {
     roomTypes,

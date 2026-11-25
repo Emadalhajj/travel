@@ -177,6 +177,16 @@ const paymentMethods = [
 
     sortOrder: 10,
   },
+  {
+    code: PAYMENT_METHOD_CODES.ADVANCE_BALANCE,
+    nameAr: "الرصيد المقدم",
+    nameEn: "Advance Balance",
+    type: "wallet",
+    requiresBankAccount: false,
+    requiresPaymentProvider: false,
+    requiresProofUpload: false,
+    sortOrder: 11,
+  },
 ];
 
 export const seedPaymentMethods = async ({ execute = false, PaymentMethodModel = PaymentMethod } = {}) => {

@@ -48,4 +48,42 @@ describe("serializeForApi checkbox-group contract", () => {
       facilities: { wifi: true, pool: false },
     }, config)).toEqual({ facilities: ["wifi"] });
   });
+
+  it("omits shared UI-only fields while preserving their persisted siblings", () => {
+    const config = {
+      commonFields: [
+        { name: "pricingPolicy.tax.calculationMethod", submit: false },
+        { name: "pricingPolicy.tax.enabled", type: "checkbox" },
+        { name: "pricingPolicy.tax.inclusive", type: "checkbox" },
+      ],
+    };
+
+    expect(serializeForApi({
+      pricingPolicy: {
+        tax: {
+          calculationMethod: "INCLUSIVE",
+          enabled: true,
+          inclusive: true,
+        },
+      },
+    }, config)).toEqual({
+      pricingPolicy: { tax: { enabled: true, inclusive: true } },
+    });
+  });
+
+  it("omits the hotel-map UI field without omitting persisted coordinates", () => {
+    const config = {
+      commonFields: [
+        { name: "location.coordinates.lat", type: "number" },
+        { name: "location.coordinates.lng", type: "number" },
+        { name: "location.coordinates.map", type: "hotel-map", submit: false },
+      ],
+    };
+
+    expect(serializeForApi({
+      location: { coordinates: { lat: 24.7136, lng: 46.6753, map: "" } },
+    }, config)).toEqual({
+      location: { coordinates: { lat: 24.7136, lng: 46.6753 } },
+    });
+  });
 });

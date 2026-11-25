@@ -5,7 +5,7 @@ import {
   LEGAL_DOCUMENTS,
 } from "../../constants/cancellation/cancellation-policy-registry.js";
 import AppError from "../../utils/AppError.js";
-import { getEffectiveLegalDocuments } from "../legal-document-service.js";
+import { buildLegalNoticeFromCancellationPolicy, getEffectiveLegalDocuments } from "../legal-document-service.js";
 import { resolveDraftPaymentSectionCode } from "../payment/payment-section-resolver.js";
 import { resolveEffectiveCancellationPolicy } from "../cancellation-policy-admin-service.js";
 
@@ -188,12 +188,36 @@ export const buildPublicPolicyContract = async (source, {
   at = new Date(),
 } = {}) => {
   const resolved = await resolveDraftCancellationPolicies(source, { policyResolver, allowLegacyFallback, at });
+  const componentCancellationPolicies = resolved.componentCancellationPolicies.map((component) => {
+    const legalDisplay = buildLegalNoticeFromCancellationPolicy({
+      documentType: "CANCELLATION_NOTICE",
+      policy: component.policy,
+    });
+    return {
+      ...component,
+      legalDisplay: {
+        titleAr: legalDisplay.titleAr,
+        titleEn: legalDisplay.titleEn,
+        contentAr: legalDisplay.contentAr,
+        contentEn: legalDisplay.contentEn,
+      },
+    };
+  });
   const sectionCode = resolveDraftPaymentSectionCode(plain(source));
   const dynamic = await legalDocumentResolver({ sectionCode });
-  const documents = dynamic.length ? dynamic : legacyLegalDocuments();
+  const dynamicByType = new Map(dynamic.map((item) => [item.documentType, item]));
+  // A partial published set (for example, a cancellation notice awaiting the
+  // first managed Terms version) must not make the currently displayed
+  // compatibility Terms/Privacy versions disappear at acceptance time.
+  const documents = [
+    ...dynamic,
+    ...legacyLegalDocuments().filter(({ documentType }) =>
+      ["TERMS", "PRIVACY"].includes(documentType) && !dynamicByType.has(documentType)),
+  ];
   const byType = Object.fromEntries(documents.map((item) => [item.documentType, item]));
   return {
     ...resolved,
+    componentCancellationPolicies,
     sectionCode,
     legalDocuments: {
       documents,

@@ -41,6 +41,7 @@ const REQUIRED_CONFIGURATION_METHODS = [
   ["SADAD", "سداد", "SADAD", "invoice"],
   ["CARD", "الدفع الإلكتروني", "Online Payment", "online"],
   ["CREDIT", "آجل", "Credit", "credit"],
+  ["ADVANCE_BALANCE", "الرصيد المقدم", "Advance Balance", "wallet"],
   ["CASH", "نقداً", "Cash", "cash"],
 ].map(([code, nameAr, nameEn]) => ({
   code,
@@ -204,6 +205,225 @@ const getPaymentMethodConfigurationType = (
 
   return PAYMENT_CONFIGURATION_TYPES.MANUAL;
 };
+
+const buildCreditPolicyFields = () => [
+  {
+    name: "configurationType",
+    type: "hidden",
+    defaultValue: PAYMENT_CONFIGURATION_TYPES.MANUAL,
+    order: 3,
+  },
+  {
+    name: "creditPolicy.customer.enabled",
+    type: "checkbox",
+    labelAr: "السماح للعملاء باستخدام الدفع الآجل",
+    labelEn: "Allow customers to use credit",
+    defaultValue: false,
+    order: 4,
+    col: 12,
+  },
+  {
+    name: "creditPolicy.customer.defaultGrantEnabled",
+    type: "checkbox",
+    labelAr: "منحة افتراضية لكل عميل",
+    labelEn: "Default grant for every customer",
+    defaultValue: false,
+    visibleWhen: (formState) => formState?.creditPolicy?.customer?.enabled === true,
+    order: 5,
+    col: 12,
+  },
+  {
+    name: "creditPolicy.customer.defaultLimitMode",
+    type: "select",
+    labelAr: "نوع الحد الافتراضي",
+    labelEn: "Default limit type",
+    options: [
+      { value: "LIMITED", labelAr: "حد محدد", labelEn: "Limited" },
+      { value: "UNLIMITED", labelAr: "غير محدود", labelEn: "Unlimited" },
+    ],
+    defaultValue: "LIMITED",
+    required: true,
+    visibleWhen: (formState) => formState?.creditPolicy?.customer?.enabled === true
+      && formState?.creditPolicy?.customer?.defaultGrantEnabled === true,
+    order: 6,
+    col: 4,
+  },
+  {
+    name: "creditPolicy.customer.defaultCreditLimit",
+    type: "number",
+    labelAr: "الحد الافتراضي لكل عميل",
+    labelEn: "Default credit limit per customer",
+    min: 0,
+    step: 0.01,
+    required: true,
+    visibleWhen: (formState) => formState?.creditPolicy?.customer?.enabled === true
+      && formState?.creditPolicy?.customer?.defaultGrantEnabled === true
+      && formState?.creditPolicy?.customer?.defaultLimitMode !== "UNLIMITED",
+    order: 7,
+    col: 4,
+  },
+  {
+    name: "creditPolicy.customer.defaultTermsDays",
+    type: "number",
+    labelAr: "مهلة السداد الافتراضية (يوم)",
+    labelEn: "Default repayment term (days)",
+    min: 1,
+    step: 1,
+    required: true,
+    visibleWhen: (formState) => formState?.creditPolicy?.customer?.enabled === true
+      && formState?.creditPolicy?.customer?.defaultGrantEnabled === true,
+    order: 8,
+    col: 4,
+  },
+  {
+    name: "creditPolicy.customer.currency",
+    type: "select",
+    labelAr: "عملة المنحة الافتراضية",
+    labelEn: "Default grant currency",
+    options: PAYMENT_CURRENCY_OPTIONS,
+    defaultValue: "SAR",
+    required: true,
+    visibleWhen: (formState) => formState?.creditPolicy?.customer?.enabled === true
+      && formState?.creditPolicy?.customer?.defaultGrantEnabled === true,
+    order: 9,
+    col: 4,
+  },
+  {
+    name: "creditPolicy.agent.enabled",
+    type: "checkbox",
+    labelAr: "السماح للوكلاء باستخدام الدفع الآجل",
+    labelEn: "Allow agents to use credit",
+    defaultValue: false,
+    order: 10,
+    col: 12,
+  },
+  {
+    name: "creditPolicy.agent.defaultLimitMode",
+    type: "select",
+    labelAr: "نوع الحد الافتراضي للوكلاء",
+    labelEn: "Agent default limit type",
+    options: [
+      { value: "LIMITED", labelAr: "حد محدد", labelEn: "Limited" },
+      { value: "UNLIMITED", labelAr: "غير محدود", labelEn: "Unlimited" },
+    ],
+    defaultValue: "LIMITED",
+    required: true,
+    visibleWhen: (formState) => formState?.creditPolicy?.agent?.enabled === true,
+    order: 11,
+    col: 4,
+  },
+  {
+    name: "creditPolicy.agent.defaultCreditLimit",
+    type: "number",
+    labelAr: "الحد الافتراضي لكل وكيل",
+    labelEn: "Default credit limit per agent",
+    min: 0,
+    step: 0.01,
+    required: true,
+    visibleWhen: (formState) => formState?.creditPolicy?.agent?.enabled === true
+      && formState?.creditPolicy?.agent?.defaultLimitMode !== "UNLIMITED",
+    order: 12,
+    col: 4,
+  },
+  {
+    name: "creditPolicy.agent.defaultTermsDays",
+    type: "number",
+    labelAr: "مهلة السداد الافتراضية للوكلاء (يوم)",
+    labelEn: "Default agent repayment term (days)",
+    min: 1,
+    step: 1,
+    required: true,
+    visibleWhen: (formState) => formState?.creditPolicy?.agent?.enabled === true,
+    order: 13,
+    col: 4,
+  },
+  {
+    name: "creditPolicy.agent.currency",
+    type: "select",
+    labelAr: "عملة سياسة الوكلاء",
+    labelEn: "Agent policy currency",
+    options: PAYMENT_CURRENCY_OPTIONS,
+    defaultValue: "SAR",
+    required: true,
+    visibleWhen: (formState) => formState?.creditPolicy?.agent?.enabled === true,
+    order: 14,
+    col: 4,
+  },
+  {
+    name: "creditPolicy.agent.notice",
+    type: "section",
+    labelAr: "توريث الوكلاء",
+    labelEn: "Agent inheritance",
+    helpTextAr: "الوكيل المعتمد والمصرح له بالائتمان يرث هذه السياسة. تبقى CUSTOM استثناءً وDENY منعًا صريحًا.",
+    helpTextEn: "An approved, credit-authorized agent inherits this policy. CUSTOM remains an exception and DENY remains an explicit block.",
+    visibleWhen: (formState) => formState?.creditPolicy?.agent?.enabled === true,
+    order: 15,
+    col: 12,
+  },
+  {
+    name: "creditPolicy.overdue.graceDays",
+    type: "number",
+    labelAr: "فترة السماح بعد الاستحقاق (يوم)",
+    labelEn: "Overdue grace period (days)",
+    min: 0,
+    step: 1,
+    defaultValue: 0,
+    order: 12,
+    col: 4,
+  },
+  {
+    name: "creditPolicy.overdue.reminderEnabled",
+    type: "checkbox",
+    labelAr: "تفعيل تذكيرات الاستحقاق المؤجلة",
+    labelEn: "Enable deferred due reminders",
+    defaultValue: false,
+    order: 13,
+    col: 4,
+  },
+  {
+    name: "creditPolicy.overdue.reminderLeadDays",
+    type: "number",
+    labelAr: "التذكير قبل الاستحقاق (يوم)",
+    labelEn: "Due reminder lead time (days)",
+    min: 0,
+    step: 1,
+    defaultValue: 0,
+    visibleWhen: (formState) => formState?.creditPolicy?.overdue?.reminderEnabled === true,
+    order: 14,
+    col: 4,
+  },
+  {
+    name: "creditPolicy.overdue.reminderIntervalDays",
+    type: "number",
+    labelAr: "فاصل التذكير للمديونية المتأخرة (يوم)",
+    labelEn: "Overdue reminder interval (days)",
+    min: 1,
+    step: 1,
+    defaultValue: 7,
+    visibleWhen: (formState) => formState?.creditPolicy?.overdue?.reminderEnabled === true,
+    order: 15,
+    col: 4,
+  },
+];
+
+const buildAdvanceBalancePolicyFields = () => [
+  {
+    name: "configurationType", type: "hidden",
+    defaultValue: PAYMENT_CONFIGURATION_TYPES.MANUAL, order: 3,
+  },
+  {
+    name: "advanceBalancePolicy.customer.enabled", type: "checkbox",
+    labelAr: "السماح للعملاء بالدفع من الرصيد المقدم",
+    labelEn: "Allow customers to pay from advance balance",
+    defaultValue: false, order: 4, col: 12,
+  },
+  {
+    name: "advanceBalancePolicy.agent.enabled", type: "checkbox",
+    labelAr: "السماح للوكلاء بالدفع من الرصيد المقدم",
+    labelEn: "Allow agents to pay from advance balance",
+    defaultValue: false, order: 5, col: 12,
+  },
+];
 
 /*
 =============================================================================
@@ -535,6 +755,16 @@ const buildConditionalFields = ({
     }
 
     const { code } = paymentMethod;
+
+    if (String(code).toUpperCase() === "CREDIT") {
+      conditionalFields[code] = buildCreditPolicyFields();
+      return conditionalFields;
+    }
+
+    if (String(code).toUpperCase() === "ADVANCE_BALANCE") {
+      conditionalFields[code] = buildAdvanceBalancePolicyFields();
+      return conditionalFields;
+    }
 
     const configurationType =
       getPaymentMethodConfigurationType(

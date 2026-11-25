@@ -17,7 +17,11 @@ export default function ProtectedRoute({ allowedRoles = [], children }) {
   const user = currentUser?.user || currentUser;
   const access = resolveRouteAccess({ user, allowedRoles });
 
-  if (bootstrapStatus === "idle" || bootstrapStatus === "loading") {
+  if (
+    bootstrapStatus === "idle" ||
+    bootstrapStatus === "loading" ||
+    bootstrapStatus === "retryable"
+  ) {
     return <Loader />;
   }
 
@@ -33,5 +37,5 @@ export default function ProtectedRoute({ allowedRoles = [], children }) {
   if (access === ROUTE_ACCESS.FORBIDDEN) {
     return <Navigate to="/" replace />;
   }
-  return children;
+  return <>{children}</>;
 }

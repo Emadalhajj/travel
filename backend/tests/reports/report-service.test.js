@@ -13,11 +13,24 @@ import {
   buildBookingReportAggregation,
   buildPaymentReportAggregation,
   buildFinancialReportingContract,
+  buildFinancialTransactionFilter,
   buildFinancialTransactionAggregation,
+  buildBookingAnalyticsTimeSeriesAggregation,
+  buildCashFlowAnalyticsTimeSeriesAggregation,
+  buildCoreBookingPaymentFilter,
+  buildAdvanceBalanceAnalytics,
+  buildCustomerBookingAnalyticsAggregation,
+  buildNewCustomerAnalyticsAggregation,
+  buildProductAnalyticsAggregation,
+  buildSalesAttributionAnalytics,
+  buildSalesAttributionBookingAnalyticsAggregation,
+  buildSalesAttributionCashAnalyticsAggregation,
   buildProgramReport,
   buildReportBookingFilter,
   buildReportPaymentFilter,
   createReportServiceLayer,
+  normalizeCoreAnalyticsFilters,
+  normalizeExtendedAnalyticsFilters,
   normalizeReportFilters,
 } from "../../services/reports/report-service.js";
 
@@ -140,6 +153,67 @@ test("date range and shared report filters are validated and applied", () => {
   assert.equal(paymentFilter.methodCode, PAYMENT_METHOD_CODES.CARD);
   assert.deepEqual(paymentFilter.booking.$in, [bookings[0]._id]);
   assert.throws(() => normalizeReportFilters({ bookingStatus: "unknown" }), ({ field }) => field === "bookingStatus");
+});
+
+test("sales attribution filters use only the booking attribution snapshot", () => {
+  const agentId = "507f1f77bcf86cd799439011";
+  const agentFilter = buildReportBookingFilter(normalizeReportFilters({
+    salesAgentId: agentId,
+    salesChannel: "agent",
+  }));
+  assert.equal(agentFilter["salesAttribution.salesAgent.userId"], agentId);
+  assert.equal(agentFilter["salesAttribution.channel"], "AGENT");
+
+  const unattributedFilter = buildReportBookingFilter(normalizeReportFilters({
+    salesChannel: "UNATTRIBUTED",
+  }));
+  assert.equal(unattributedFilter.$and[0].$or.length, 3);
+  assert.throws(
+    () => normalizeReportFilters({ salesChannel: "PARTNER" }),
+    ({ field }) => field === "salesChannel",
+  );
+  assert.throws(
+    () => normalizeReportFilters({ salesAgentId: "created-by-is-not-an-agent" }),
+    ({ field }) => field === "salesAgentId",
+  );
+});
+
+test("core analytics defaults to a bounded period and preserves the currency filter", () => {
+  const filters = normalizeCoreAnalyticsFilters(
+    { currency: "sar" },
+    { now: new Date("2026-11-15T12:00:00.000Z") },
+  );
+  assert.equal(filters.currency, "SAR");
+  assert.equal(filters.granularity, "DAILY");
+  assert.equal(filters.dateFrom.toISOString(), "2026-10-17T00:00:00.000Z");
+  assert.equal(filters.dateTo.toISOString(), "2026-11-15T12:00:00.000Z");
+  assert.throws(
+    () => normalizeCoreAnalyticsFilters({ dateFrom: "2026-01-01", dateTo: "2026-12-31" }),
+    ({ field }) => field === "dateFrom",
+  );
+});
+
+test("core analytics pipelines aggregate booking and confirmed cash events on their own event dates", () => {
+  const bookingPipeline = buildBookingAnalyticsTimeSeriesAggregation(
+    { isDeleted: false },
+    { granularity: "MONTHLY" },
+  );
+  const cashPipeline = buildCashFlowAnalyticsTimeSeriesAggregation(
+    { isDeleted: false, purpose: "BOOKING_PAYMENT" },
+    { granularity: "DAILY", dateFrom: new Date("2026-10-01"), dateTo: new Date("2026-10-31T23:59:59.999Z") },
+  );
+  const filter = buildCoreBookingPaymentFilter({ paymentMethod: "", currency: "SAR" });
+  assert.equal(bookingPipeline[1].$group._id.period.$dateToString.format, "%Y-%m");
+  assert.equal(cashPipeline.find((stage) => stage.$unwind)?.$unwind, "$financialEvents");
+  assert.equal(
+    cashPipeline.find((stage) => stage.$match?.["financialEvents.occurredAt"])
+      .$match["financialEvents.occurredAt"].$gte.toISOString(),
+    "2026-10-01T00:00:00.000Z",
+  );
+  assert.equal(filter.$and[0].$or[0].purpose, "BOOKING_PAYMENT");
+  assert.deepEqual(filter.$and[0].$or[1].purpose, { $exists: false });
+  assert.equal(filter.methodCode.$ne, "ADVANCE_BALANCE");
+  assert.equal(filter.currency, "SAR");
 });
 
 test("booking report calculates status totals, travelers and attentionRequired", () => {
@@ -641,4 +715,200 @@ test("Mongo repository path and JavaScript fallback expose the same operational 
   assert.deepEqual(mongoReport.fulfillmentMetrics, fallbackReport.fulfillmentMetrics);
   assert.equal(mongoReport.total, fallbackReport.total);
   assert.deepEqual(mongoReport.travelers, fallbackReport.travelers);
+});
+
+test("core analytics keeps sales, cash flow and current debt snapshots separate", async () => {
+  const service = createReportServiceLayer({
+    now: new Date("2026-11-15T12:00:00.000Z"),
+    aggregateBookings: async () => ({
+      summary: [{ total: 2, travelersTotal: 3 }],
+      bookingMetrics: [{ _id: "SAR", bookingValue: 7000, paidBalance: 2500, outstandingBalance: 4500 }],
+      byStatus: [{ _id: "confirmed", count: 1 }, { _id: "pending", count: 1 }],
+      byPaymentStatus: [{ _id: "partial", count: 1 }],
+      operationalRows: [],
+      programs: [],
+    }),
+    aggregatePayments: async () => ({
+      summary: [{ total: 3, successful: 1, failed: 1, pending: 1, bankPendingVerification: 1 }],
+      byMethod: [],
+      byProvider: [],
+    }),
+    aggregateBookingAnalyticsTimeSeries: async () => [{
+      _id: { period: "2026-11-10", currency: "SAR" },
+      bookingsCount: 2,
+      confirmedBookingsCount: 1,
+      travelersCount: 3,
+      bookingValue: 7000,
+      confirmedSales: 5000,
+      taxAmount: 750,
+    }],
+    aggregateCashFlowAnalyticsTimeSeries: async () => [{
+      _id: { period: "2026-11-12", currency: "SAR", methodCode: "CASH", providerCode: "NONE" },
+      grossCaptured: 2500,
+      confirmedRefunded: 0,
+    }, {
+      _id: { period: "2026-11-13", currency: "SAR", methodCode: "CARD", providerCode: "STRIPE" },
+      grossCaptured: 1000,
+      confirmedRefunded: 200,
+    }],
+    getCreditDebtMonitoring: async () => ({
+      summary: {
+        totalDebtByCurrency: [{ currency: "SAR", amount: 5000 }],
+        totalCollectedByCurrency: [{ currency: "SAR", amount: 2500 }],
+        totalRemainingByCurrency: [{ currency: "SAR", amount: 2500 }],
+        statusCounts: { CURRENT: 1 },
+      },
+    }),
+  });
+
+  const analytics = await service.getCoreAnalyticsService({
+    dateFrom: "2026-11-01",
+    dateTo: "2026-11-15",
+    comparePrevious: true,
+  });
+  assert.deepEqual(analytics.bookings.bookingValue, [{ currency: "SAR", amount: 7000 }]);
+  assert.deepEqual(analytics.bookings.paidBalance, [{ currency: "SAR", amount: 2500 }]);
+  assert.deepEqual(analytics.bookings.outstandingBalance, [{ currency: "SAR", amount: 4500 }]);
+  assert.equal(analytics.bookings.timeSeries[0].confirmedSales, 5000);
+  assert.deepEqual(analytics.bookings.taxAmount, [{ currency: "SAR", amount: 750 }]);
+  assert.deepEqual(analytics.payments.cashFlow.totals, [{
+    currency: "SAR", grossCaptured: 3500, confirmedRefunded: 200, netCollected: 3300,
+  }]);
+  assert.equal(analytics.payments.cashFlow.byMethod[0].methodCode, "CARD");
+  assert.deepEqual(analytics.debts.totalRemainingByCurrency, [{ currency: "SAR", amount: 2500 }]);
+  assert.equal(analytics.definitions.cashFlow.eventDate, "financialEvents.occurredAt");
+  assert.equal(analytics.availability.advanceBalances.status, "DEFERRED_TO_ANALYTICS_EXTENDED");
+  assert.equal(analytics.comparison.confirmedSales[0].percentChange, 0);
+});
+
+test("financial reporting excludes internal advance-balance settlements from external cash flow", () => {
+  const defaultFilter = buildFinancialTransactionFilter({});
+  const advanceOnlyFilter = buildFinancialTransactionFilter({
+    paymentMethod: PAYMENT_METHOD_CODES.ADVANCE_BALANCE,
+  });
+
+  assert.deepEqual(defaultFilter.methodCode, {
+    $ne: PAYMENT_METHOD_CODES.ADVANCE_BALANCE,
+  });
+  assert.equal(advanceOnlyFilter.methodCode, "__NO_EXTERNAL_CASH_FLOW__");
+});
+
+test("extended analytics keeps advance account balances separate from immutable ledger flow", () => {
+  const analytics = buildAdvanceBalanceAnalytics({
+    accounts: [{ _id: "SAR", accountsCount: 2, availableAmount: 700, reservedAmount: 100 }],
+    ledger: [
+      { _id: { currency: "SAR", entryType: "TOP_UP", direction: "CREDIT" }, movementsCount: 1, amount: 1000 },
+      { _id: { currency: "SAR", entryType: "BOOKING_DEBIT", direction: "DEBIT" }, movementsCount: 1, amount: 300 },
+    ],
+    timeSeries: [{ _id: { period: "2026-11", currency: "SAR", entryType: "TOP_UP", direction: "CREDIT" }, movementsCount: 1, amount: 1000 }],
+  });
+  assert.deepEqual(analytics.currentBalances, [{ currency: "SAR", accountsCount: 2, availableAmount: 700, reservedAmount: 100 }]);
+  assert.deepEqual(analytics.topUps, [{ currency: "SAR", amount: 1000 }]);
+  assert.deepEqual(analytics.bookingUsage, [{ currency: "SAR", amount: 300 }]);
+  assert.deepEqual(analytics.timeSeries, [{ period: "2026-11", currency: "SAR", entryType: "TOP_UP", direction: "CREDIT", movementsCount: 1, amount: 1000 }]);
+  assert.throws(() => normalizeExtendedAnalyticsFilters({ domain: "unknown" }), ({ field }) => field === "domain");
+});
+
+test("product rankings use only booked line snapshots, not duplicated booking totals", () => {
+  const pipeline = buildProductAnalyticsAggregation({ isDeleted: false });
+  assert.equal(pipeline[1].$unwind, "$pricing.lines");
+  assert.equal(pipeline.at(-1).$limit, 100);
+  assert.equal(pipeline.some((stage) => stage.$group?.salesValue), true);
+});
+
+test("customer analytics ranks the booking owner and excludes agents without attributing agent sales", () => {
+  const rankingPipeline = buildCustomerBookingAnalyticsAggregation({ isDeleted: false });
+  assert.equal(rankingPipeline[0].$match.user.$ne, null);
+  assert.equal(rankingPipeline.some((stage) => stage.$lookup), true);
+  assert.equal(rankingPipeline.some((stage) => stage.$match?.["party.commercialProfile.accountType"]?.$ne, "AGENT"), true);
+  assert.equal(rankingPipeline.at(-1).$limit, 100);
+  const bookingsRankingPipeline = buildCustomerBookingAnalyticsAggregation({ isDeleted: false }, "BOOKINGS");
+  assert.deepEqual(bookingsRankingPipeline.at(-2).$sort, { bookingsCount: -1, bookingValue: -1 });
+  const newCustomerPipeline = buildNewCustomerAnalyticsAggregation({
+    dateFrom: new Date("2026-11-01T00:00:00.000Z"),
+    dateTo: new Date("2026-11-30T23:59:59.999Z"),
+  });
+  assert.equal(newCustomerPipeline[0].$match["commercialProfile.accountType"].$ne, "AGENT");
+  assert.equal(newCustomerPipeline.at(-1).$count, "count");
+});
+
+test("sales attribution separates booking value, external cash, refunds, and legacy records by currency", async () => {
+  const bookingPipeline = buildSalesAttributionBookingAnalyticsAggregation({ isDeleted: false });
+  const cashPipeline = buildSalesAttributionCashAnalyticsAggregation(
+    { isDeleted: false, methodCode: { $ne: PAYMENT_METHOD_CODES.ADVANCE_BALANCE } },
+    { dateFrom: new Date("2026-11-01T00:00:00.000Z"), dateTo: new Date("2026-11-30T23:59:59.999Z") },
+  );
+  assert.equal(bookingPipeline[1].$group.bookingsCount.$sum, 1);
+  assert.deepEqual(bookingPipeline[1].$group.confirmedSales.$sum.$cond[0], {
+    $in: ["$bookingStatus", ["confirmed", "completed"]],
+  });
+  assert.equal(cashPipeline.some((stage) => stage.$lookup), true);
+  assert.deepEqual(cashPipeline[0].$match.methodCode, { $ne: PAYMENT_METHOD_CODES.ADVANCE_BALANCE });
+
+  const bookingRows = [{
+    _id: {
+      channel: "AGENT",
+      salesAgentUserId: "agent-1",
+      salesAgentDisplayName: "Agent One",
+      salesAgentEmail: "agent@example.test",
+      currency: "SAR",
+    },
+    bookingsCount: 1,
+    bookingValue: 100,
+    confirmedBookingsCount: 1,
+    confirmedSales: 100,
+    cancelledBookingsCount: 0,
+    cancelledBookingValue: 0,
+  }, {
+    _id: { channel: "UNATTRIBUTED", currency: "USD" },
+    bookingsCount: 1,
+    bookingValue: 25,
+    confirmedBookingsCount: 1,
+    confirmedSales: 25,
+    cancelledBookingsCount: 0,
+    cancelledBookingValue: 0,
+  }];
+  const cashRows = [{
+    _id: {
+      channel: "AGENT",
+      salesAgentUserId: "agent-1",
+      salesAgentDisplayName: "Agent One",
+      salesAgentEmail: "agent@example.test",
+      currency: "SAR",
+    },
+    grossCaptured: 100,
+    confirmedRefunded: 20,
+  }, {
+    _id: { channel: "UNATTRIBUTED", currency: "USD" },
+    grossCaptured: 25,
+    confirmedRefunded: 0,
+  }];
+  const analytics = buildSalesAttributionAnalytics({ bookingRows, cashRows });
+  assert.deepEqual(analytics.bookings.byChannel, [
+    { channel: "AGENT", currency: "SAR", bookingsCount: 1, bookingValue: 100, confirmedBookingsCount: 1, confirmedSales: 100, cancelledBookingsCount: 0, cancelledBookingValue: 0 },
+    { channel: "UNATTRIBUTED", currency: "USD", bookingsCount: 1, bookingValue: 25, confirmedBookingsCount: 1, confirmedSales: 25, cancelledBookingsCount: 0, cancelledBookingValue: 0 },
+  ]);
+  assert.equal(analytics.cashFlow.byAgent[0].netCollected, 80);
+  assert.deepEqual(analytics.cashFlow.unattributed, [{
+    channel: "UNATTRIBUTED",
+    salesAgent: null,
+    currency: "USD",
+    grossCaptured: 25,
+    confirmedRefunded: 0,
+    netCollected: 25,
+  }]);
+
+  const service = createReportServiceLayer({
+    now: new Date("2026-11-19T12:00:00.000Z"),
+    aggregateSalesAttributionBookings: async () => bookingRows,
+    aggregateSalesAttributionCash: async () => cashRows,
+  });
+  const response = await service.getExtendedAnalyticsService({
+    domain: "SALES_ATTRIBUTION",
+    dateFrom: "2026-11-01",
+    dateTo: "2026-11-30",
+  });
+  assert.equal(response.domain, "SALES_ATTRIBUTION");
+  assert.equal(response.data.cashFlow.byAgent[0].salesAgent.userId, "agent-1");
+  assert.match(response.definitions.excluded, /ADVANCE_BALANCE/);
 });

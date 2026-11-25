@@ -116,8 +116,12 @@ export const assertCancellationPolicyCalculation = (data) => {
   }
   if (
     data.serviceType === "VISA" &&
-    (data.beforeFulfillmentStep.refundType !== "LESS_EXTERNAL_FEES" ||
-      data.atOrAfterFulfillmentStep.refundType !== "PERCENTAGE")
+    (data.beforeFulfillmentStep.refundType !== "PERCENTAGE" ||
+      data.atOrAfterFulfillmentStep.refundType !== "PERCENTAGE" ||
+      !Number.isFinite(Number(data.beforeFulfillmentStep.refundValue)) ||
+      !Number.isFinite(Number(data.atOrAfterFulfillmentStep.refundValue)) ||
+      Number(data.beforeFulfillmentStep.refundValue) < 0 || Number(data.beforeFulfillmentStep.refundValue) > 100 ||
+      Number(data.atOrAfterFulfillmentStep.refundValue) < 0 || Number(data.atOrAfterFulfillmentStep.refundValue) > 100)
   ) {
     throw new AppError(
       "CANCELLATION_POLICY_REFUND_TYPE_INVALID",

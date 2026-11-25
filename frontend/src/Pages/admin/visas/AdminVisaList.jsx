@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { useTranslation } from "react-i18next";
@@ -23,11 +23,9 @@ import {
 } from "../../../redux/visas/visaTypeSlice";
 import { buildQuery } from "../../../Utils/buildQuery";
 import { createHandleSave } from "../../../Utils/formData/createHandleSave";
-import { createHandleDelete } from "../../../Utils/formData/createHandleDelete";
 import { normalizeForForm } from "../../../Utils/formData/normalize";
 import { handleApiError } from "../../../Utils/handleApiError";
 import { formatPrice } from "../../../Utils/roundPrice";
-import { VISA_SORT_OPTIONS } from "../../../constants/filters/productSortOptions";
 import { visaFormConfig } from "../../../Components/common/ModalForms/visa/visaFormConfig";
 import PageHeader from "../../../Components/layout/PageHeader";
 import ActionButton from "../../../Components/common/buttons/ActionButton";
@@ -45,27 +43,6 @@ import StatusBadge from "../../../Components/shared/common/StatusBadge";
 import useAdminEntityCrudState from "../../../hooks/admin/useAdminEntityCrudState";
 import AdminPageActions from "../../../Components/layout/AdminPageActions";
 
-const INITIAL_FILTERS = {
-  search: "",
-  visaType: "",
-  isActive: "",
-  sort: "createdAt_desc",
-};
-
-const ACTIVE_STATUS_OPTIONS = [
-  { value: "true", labelAr: "نشط", labelEn: "Active" },
-  { value: "false", labelAr: "غير نشط", labelEn: "Inactive" },
-];
-
-const prepareVisaClone = (visa, normalized) => ({
-  ...normalized,
-  _id: null,
-  name: {
-    ar: `${visa.name?.ar || ""} (نسخة)`,
-    en: `${visa.name?.en || ""} (Copy)`,
-  },
-});
-
 export default function AdminVisaList() {
   const dispatch = useDispatch();
   const { i18n } = useTranslation();
@@ -76,19 +53,33 @@ export default function AdminVisaList() {
   const error = useSelector(selectVisaError);
   const visaTypes = useSelector(selectVisaTypeItems);
 
-  const [filters, setFilters] = useState(INITIAL_FILTERS);
+  const [filters, setFilters] = useState({
+    search: "",
+    visaType: "",
+    isActive: "",
+  });
 
   const formConfig = useMemo(() => visaFormConfig(visaTypes), [visaTypes]);
-  const prepareVisaForForm = useCallback(
-    (visa) => ({
-      ...normalizeForForm(visa, formConfig),
-      visaType:
-        typeof visa.visaType === "object"
-          ? visa.visaType?._id || ""
-          : visa.visaType || "",
-    }),
-    [formConfig],
+  const listQuery = useMemo(
+    () => buildQuery(filters, { page: pagination.page, limit: pagination.limit }),
+    [filters, pagination.page, pagination.limit],
   );
+
+  useEffect(() => {
+    dispatch(ensureVisaTypes());
+  }, [dispatch]);
+
+  useEffect(() => {
+    dispatch(fetchVisas(listQuery));
+  }, [dispatch, listQuery]);
+
+  const prepareVisaForForm = (visa) => ({
+    ...normalizeForForm(visa, formConfig),
+    visaType:
+      typeof visa.visaType === "object"
+        ? visa.visaType?._id || ""
+        : visa.visaType || "",
+  });
   const {
     showModal,
     showDetails,
@@ -110,58 +101,15 @@ export default function AdminVisaList() {
     setLoadingSave,
   } = useAdminEntityCrudState({
     prepareForForm: prepareVisaForForm,
-    prepareClone: prepareVisaClone,
-  });
-
-  const filterConfig = useMemo(
-    () => ({
-      search: {
-        type: "text",
-        col: 3,
-        placeholder: lang === "ar" ? "ابحث باسم التأشيرة" : "Search visas",
-      },
-      visaType: {
-        type: "select",
-        col: 3,
-        placeholder: lang === "ar" ? "نوع التأشيرة" : "Visa Type",
-        options: visaTypes.map((type) => ({
-          value: type._id,
-          labelAr: type.name?.ar || type.nameAr,
-          labelEn: type.name?.en || type.nameEn,
-        })),
-      },
-      isActive: {
-        type: "select",
-        col: 2,
-        placeholder: lang === "ar" ? "الحالة" : "Status",
-        options: ACTIVE_STATUS_OPTIONS,
-      },
-      sort: {
-        type: "select",
-        col: 3,
-        showAllOption: false,
-        placeholder: lang === "ar" ? "الترتيب" : "Sort",
-        options: VISA_SORT_OPTIONS,
+    prepareClone: (visa, normalized) => ({
+      ...normalized,
+      _id: null,
+      name: {
+        ar: `${visa.name?.ar || ""} (نسخة)`,
+        en: `${visa.name?.en || ""} (Copy)`,
       },
     }),
-    [lang, visaTypes],
-  );
-  const listQuery = useMemo(
-    () =>
-      buildQuery(filters, {
-        page: pagination.page,
-        limit: pagination.limit,
-      }),
-    [filters, pagination.page, pagination.limit],
-  );
-
-  useEffect(() => {
-    dispatch(ensureVisaTypes());
-  }, [dispatch]);
-
-  useEffect(() => {
-    dispatch(fetchVisas(listQuery));
-  }, [dispatch, listQuery]);
+  });
 
   const handleSave = createHandleSave({
     dispatch,
@@ -178,14 +126,17 @@ export default function AdminVisaList() {
     setFormErrors,
   });
 
-  const handleDelete = createHandleDelete({
-    dispatch,
-    deleteAction: deleteVisa,
-    refreshAction: () => fetchVisas(listQuery),
-    toast,
-    lang,
-    closeDelete,
-  });
+  const confirmDelete = async () => {
+    try {
+      await dispatch(deleteVisa(deleteModal.id)).unwrap();
+      toast.success(lang === "ar" ? "تم الحذف بنجاح" : "Deleted successfully");
+      dispatch(fetchVisas(listQuery));
+    } catch (err) {
+      toast.error(handleApiError(err, (message) => message, lang));
+    } finally {
+      closeDelete();
+    }
+  };
 
   const handleToggleStatus = async (visa) => {
     try {
@@ -205,27 +156,15 @@ export default function AdminVisaList() {
     }
   };
 
-  const getVisaTypeName = (visa) => {
-    const visaType = visa.visaType;
-
-    if (!visaType || typeof visaType !== "object") {
-      return "-";
-    }
-
-    return (
-      (lang === "ar"
-        ? visaType.name?.ar || visaType.nameAr
-        : visaType.name?.en || visaType.nameEn) || "-"
-    );
-  };
+  const getVisaTypeName = (visa) =>
+    (lang === "ar" ? visa.visaType?.nameAr : visa.visaType?.nameEn) || "-";
 
   const columns = [
     {
       header: lang === "ar" ? "الرقم" : "No",
       align: "center",
       exportable: false,
-      render: (_, index) =>
-        (pagination.page - 1) * pagination.limit + index + 1,
+      render: (_, index) => index + 1,
     },
     {
       header: lang === "ar" ? "الصور" : "Images",
@@ -295,55 +234,6 @@ export default function AdminVisaList() {
     },
   ];
 
-  const unavailable = lang === "ar" ? "غير متوفر" : "Not available";
-  const detailsFields = [
-    {
-      label: lang === "ar" ? "الاسم بالعربية" : "Arabic Name",
-      value: currentVisa?.name?.ar || unavailable,
-    },
-    {
-      label: lang === "ar" ? "الاسم بالإنجليزية" : "English Name",
-      value: currentVisa?.name?.en || unavailable,
-    },
-    {
-      label: lang === "ar" ? "نوع التأشيرة" : "Visa Type",
-      value: currentVisa ? getVisaTypeName(currentVisa) : unavailable,
-    },
-    {
-      label: lang === "ar" ? "السعر" : "Price",
-      value:
-        currentVisa?.price != null
-          ? formatPrice(currentVisa.price, currentVisa.currency || "SAR")
-          : unavailable,
-    },
-    {
-      label: lang === "ar" ? "المدة" : "Duration",
-      value: currentVisa?.duration || unavailable,
-    },
-    {
-      label: lang === "ar" ? "الصلاحية" : "Validity",
-      value: currentVisa?.validity || unavailable,
-    },
-    {
-      label: lang === "ar" ? "الدولة" : "Country",
-      value:
-        (lang === "ar"
-          ? currentVisa?.country?.ar
-          : currentVisa?.country?.en) || unavailable,
-    },
-    {
-      label: lang === "ar" ? "الحالة" : "Status",
-      value:
-        lang === "ar"
-          ? currentVisa?.isActive
-            ? "نشط"
-            : "غير نشط"
-          : currentVisa?.isActive
-            ? "Active"
-            : "Inactive",
-    },
-  ];
-
   return (
     <div className="container-fluid py-3">
       <PageHeader
@@ -375,7 +265,30 @@ export default function AdminVisaList() {
       <EntityFilter
         filters={filters}
         setFilters={setFilters}
-        config={filterConfig}
+        config={{
+          search: {
+            type: "text",
+            col: 4,
+            placeholder: lang === "ar" ? "بحث بالاسم" : "Search by name",
+          },
+          visaType: {
+            type: "select",
+            col: 4,
+            options: visaTypes.map((type) => ({
+              value: type._id,
+              labelAr: type.nameAr,
+              labelEn: type.nameEn,
+            })),
+          },
+          isActive: {
+            type: "select",
+            col: 4,
+            options: [
+              { value: "true", labelAr: "نشط", labelEn: "Active" },
+              { value: "false", labelAr: "غير نشط", labelEn: "Inactive" },
+            ],
+          },
+        }}
       />
 
       <LoadingOverlay show={loading} />
@@ -413,13 +326,22 @@ export default function AdminVisaList() {
         title={lang === "ar" ? "تفاصيل التأشيرة" : "Visa Details"}
         images={currentVisa?.images || []}
         entity={currentVisa}
-        fields={detailsFields}
+        fields={[
+          { label: lang === "ar" ? "الاسم بالعربية" : "Arabic Name", value: currentVisa?.name?.ar || "-" },
+          { label: lang === "ar" ? "الاسم بالإنجليزية" : "English Name", value: currentVisa?.name?.en || "-" },
+          { label: lang === "ar" ? "نوع التأشيرة" : "Visa Type", value: currentVisa ? getVisaTypeName(currentVisa) : "-" },
+          { label: lang === "ar" ? "السعر" : "Price", value: formatPrice(currentVisa?.price, currentVisa?.currency || "SAR") },
+          { label: lang === "ar" ? "المدة" : "Duration", value: currentVisa?.duration || "-" },
+          { label: lang === "ar" ? "الصلاحية" : "Validity", value: currentVisa?.validity || "-" },
+          { label: lang === "ar" ? "الدولة" : "Country", value: (lang === "ar" ? currentVisa?.country?.ar : currentVisa?.country?.en) || "-" },
+          { label: lang === "ar" ? "الحالة" : "Status", value: currentVisa?.isActive ? (lang === "ar" ? "نشط" : "Active") : (lang === "ar" ? "غير نشط" : "Inactive") },
+        ]}
       />
 
       <ConfirmDialog
         show={deleteModal.show}
         onHide={closeDelete}
-        onConfirm={() => handleDelete(deleteModal.id)}
+        onConfirm={confirmDelete}
         title={lang === "ar" ? "تأكيد الحذف" : "Confirm Delete"}
         message={lang === "ar" ? `هل أنت متأكد من حذف ${deleteModal.name}؟` : `Are you sure you want to delete ${deleteModal.name}?`}
         confirmText={lang === "ar" ? "نعم، احذف" : "Yes, Delete"}

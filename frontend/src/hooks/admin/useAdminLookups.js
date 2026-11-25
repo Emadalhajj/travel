@@ -15,9 +15,9 @@ export const resetAdminLookupCacheForTests = () => {
 
 const fresh = (entry) => entry && Date.now() - entry.loadedAt < TTL_MS;
 
-async function loadCached(key, request) {
+async function loadCached(key, request, { force = false } = {}) {
   const cached = cache.get(key);
-  if (fresh(cached)) return cached.data;
+  if (!force && fresh(cached)) return cached.data;
   if (pending.has(key)) return pending.get(key);
 
   const promise = request().then((data) => {
@@ -35,8 +35,13 @@ async function loadCached(key, request) {
 export default function useAdminLookups() {
   const [lookups, setLookups] = useState({});
 
-  const loadLookup = useCallback(async (type) => {
-    const data = await loadCached(type, () => apiGetAdminLookup(type));
+  const loadLookup = useCallback(async (type, params, options) => {
+    const cacheKey = `${type}:${JSON.stringify(params || {})}`;
+    const data = await loadCached(
+      cacheKey,
+      () => apiGetAdminLookup(type, params),
+      options,
+    );
     setLookups((current) => current[type] === data ? current : { ...current, [type]: data });
     return data;
   }, []);

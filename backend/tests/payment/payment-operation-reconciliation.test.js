@@ -104,6 +104,7 @@ test("confirmed refund reconciliation appends immutable evidence before transiti
   assert.equal(calls.financialEvent[0].amount, 100);
   assert.equal(calls.financialEvent[0].operationKey, "payment:payment-1:refund:a");
   assert.equal(calls.transition[0].toStatus, PAYMENT_TRANSACTION_STATUSES.REFUNDED);
+  assert.equal(calls.transition[0].providerReference, undefined);
 });
 
 test("failed operation restores previous financial state", async () => {

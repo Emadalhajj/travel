@@ -53,7 +53,10 @@ export default function AdminTripDeparturesPage() {
   const { lookups, loadLookup } = useAdminLookups();
   const [filters, setFilters] = useState({ search: "", status: "", departureFrom: "", departureTo: "", isActive: "" });
   const [operation, setOperation] = useState(null);
-  const config = useMemo(() => tripDepartureFormConfig(lookups.transport || []), [lookups.transport]);
+  const config = useMemo(
+    () => tripDepartureFormConfig(lookups.transport || [], parentTrip?.type),
+    [lookups.transport, parentTrip?.type],
+  );
   const query = useMemo(() => ({
     tripId, page: pagination.page, limit: pagination.limit,
     status: filters.status || undefined,
@@ -63,7 +66,11 @@ export default function AdminTripDeparturesPage() {
   }), [filters, pagination.limit, pagination.page, tripId]);
 
   useEffect(() => { dispatch(fetchTripDepartures(query)); }, [dispatch, query]);
-  useEffect(() => { loadLookup("transport"); }, [loadLookup]);
+  useEffect(() => {
+    if (parentTrip?.type) {
+      loadLookup("transport", { tripType: parentTrip.type });
+    }
+  }, [loadLookup, parentTrip?.type]);
   useEffect(() => {
     let active = true;
 
@@ -113,14 +120,35 @@ export default function AdminTripDeparturesPage() {
     }),
   });
 
-  const openCreateDeparture = () => crud.openCreate({
-    pricing: {
-      basePrice: parentTrip?.pricing?.basePrice ?? 0,
-      discountPrice: parentTrip?.pricing?.discountPrice ?? 0,
-      currency: parentTrip?.pricing?.currency || "SAR",
-    },
-    segments: buildTripSegments(parentTrip),
-  });
+  const openCreateDeparture = () => {
+    // Vehicles can be created while this admin page remains open. Always
+    // refresh this operational lookup before opening a new schedule instead
+    // of presenting a stale, cached empty list.
+    if (parentTrip?.type) {
+      loadLookup("transport", { tripType: parentTrip.type }, { force: true })
+        .catch((requestError) => {
+          toast.error(
+            requestError?.response?.data?.message ||
+              (lang === "ar" ? "تعذر تحميل وسائل النقل المتاحة" : "Unable to load available transport"),
+          );
+        });
+    }
+
+    crud.openCreate({
+      pricing: {
+        basePrice: parentTrip?.pricingPolicy
+          ? parentTrip?.pricing?.basePrice ?? 0
+          : parentTrip?.pricing?.discountPrice > 0
+            ? parentTrip.pricing.discountPrice
+            : parentTrip?.pricing?.basePrice ?? 0,
+        currency: parentTrip?.pricing?.currency || "SAR",
+      },
+      ...(parentTrip?.pricingPolicy
+        ? { pricingPolicy: parentTrip.pricingPolicy }
+        : {}),
+      segments: buildTripSegments(parentTrip),
+    });
+  };
 
   const save = createHandleSave({
     dispatch, createAction: createTripDeparture, updateAction: updateTripDeparture,

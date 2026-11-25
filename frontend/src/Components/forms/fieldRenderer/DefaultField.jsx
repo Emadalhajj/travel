@@ -7,8 +7,33 @@ DefaultField.jsx
 */
 import { Form } from "react-bootstrap";
 import CalendarField from "../../common/CalendarField";
+import CustomSelect from "../../ui/CustomSelecte";
 
 import { set } from "../utils/objectPath";
+import { cn } from "../../../lib/utils";
+
+const CONTROL_BASE_CLASS =
+  "!h-input !min-h-[var(--height-input)] !w-full !rounded-app !border-line !bg-surface !py-app-2 !text-sm !leading-body !text-content !shadow-none placeholder:!text-content-subtle hover:!border-line-strong focus:!border-primary focus:!shadow-none focus:!ring-2 focus:!ring-focus/20 disabled:!cursor-not-allowed disabled:!border-line disabled:!bg-surface-muted disabled:!text-disabled-content read-only:!border-line read-only:!bg-surface-muted read-only:!text-content-muted";
+
+const TEXTAREA_CLASS =
+  "!h-auto !min-h-24 resize-y";
+
+const SELECT_CLASS =
+  "cursor-pointer disabled:!cursor-not-allowed";
+
+function resolvePlaceholder(field, isArabic) {
+  return field.placeholder || (isArabic ? field.placeholderAr : field.placeholderEn) || undefined;
+}
+
+function getInputDirection(field, isArabic) {
+  if (field.dir) return field.dir;
+
+  return ["email", "number", "password"].includes(field.type)
+    ? "ltr"
+    : isArabic
+      ? "rtl"
+      : "ltr";
+}
 
 export default function DefaultField(props) {
 
@@ -19,6 +44,7 @@ export default function DefaultField(props) {
     fieldErrors,
     helpers,
     isArabic,
+    describedBy,
   } = props;
 
   const {
@@ -35,6 +61,16 @@ export default function DefaultField(props) {
     fieldErrors?.[
       getFieldStatePath(field)
     ];
+
+  const placeholder = resolvePlaceholder(field, isArabic);
+  const direction = getInputDirection(field, isArabic);
+  const forceLtrAlignment = direction === "ltr" && isArabic;
+  const controlClassName = cn(
+    CONTROL_BASE_CLASS,
+    field.type !== "select" && "!px-app-3",
+    error && "!border-danger focus:!border-danger focus:!ring-danger/20",
+    forceLtrAlignment && "!text-left",
+  );
 
  const applyValue = (rawValue, checked = false) => {
   let newValue = rawValue;
@@ -90,13 +126,14 @@ export default function DefaultField(props) {
         id={getFieldStatePath(field)}
         value={value ?? ""}
         onChange={applyValue}
-        min={field.min}
-        max={field.max}
+        min={typeof field.min === "function" ? field.min(formState) : field.min}
+        max={typeof field.max === "function" ? field.max(formState) : field.max}
         required={field.required}
         error={error}
         isArabic={isArabic}
         showMessage={false}
         includeTime={field.type === "datetime-local"}
+        ariaDescribedBy={describedBy}
       />
     );
   }
@@ -110,47 +147,26 @@ export default function DefaultField(props) {
 
   if (field.type === "select") {
 
+    const selectPlaceholder = placeholder || (isArabic ? "اختر..." : "Select...");
+
     return (
       <>
 
-        <Form.Select
+        <CustomSelect
           value={value ?? ""}
           id={fieldPath}
           name={fieldPath}
-          onChange={handleChange}
-          isInvalid={!!error}
-          size="lg"
-          className="shadow-sm"
+          onChange={(newValue) => applyValue(String(newValue ?? ""))}
+          className={cn(controlClassName, SELECT_CLASS)}
           disabled={Boolean(field.disabled)}
-        >
-
-          <option value="">
-            {isArabic
-              ? "اختر..."
-              : "Select..."}
-          </option>
-
-          {(resolvedOptions || []).map(
-            (opt, index) => (
-
-              <option
-                key={
-                  opt.value ||
-                  index
-                }
-                value={opt.value}
-              >
-
-                {isArabic
-                  ? opt.labelAr
-                  : opt.labelEn}
-
-              </option>
-
-            ),
-          )}
-
-        </Form.Select>
+          ariaLabel={isArabic ? field.labelAr || field.labelEn : field.labelEn || field.labelAr}
+          ariaDescribedBy={describedBy}
+          ariaRequired={field.required}
+          hasError={Boolean(error)}
+          placeholder={selectPlaceholder}
+          showAllOption={false}
+          options={[{ value: "", labelAr: selectPlaceholder, labelEn: selectPlaceholder }, ...(resolvedOptions || [])]}
+        />
 
       </>
     );
@@ -170,9 +186,13 @@ export default function DefaultField(props) {
           name={fieldPath}
           onChange={handleChange}
           isInvalid={!!error}
-          className="shadow-sm"
+          className={cn(controlClassName, TEXTAREA_CLASS)}
           readOnly={Boolean(field.readOnly)}
           disabled={Boolean(field.disabled)}
+          aria-describedby={describedBy}
+          aria-invalid={Boolean(error) || undefined}
+          placeholder={placeholder}
+          dir={direction}
         />
 
       </>
@@ -195,6 +215,7 @@ export default function DefaultField(props) {
         name={fieldPath}
         onChange={handleChange}
         isInvalid={!!error}
+        aria-describedby={describedBy}
       />
     );
   }
@@ -212,11 +233,14 @@ export default function DefaultField(props) {
         name={fieldPath}
         onChange={handleChange}
         isInvalid={!!error}
-        size="lg"
-        className="shadow-sm"
+        className={controlClassName}
         readOnly={Boolean(field.readOnly)}
         disabled={Boolean(field.disabled)}
         min={field.min}
+        aria-describedby={describedBy}
+        aria-invalid={Boolean(error) || undefined}
+        placeholder={placeholder}
+        dir={direction}
       />
 
     </>

@@ -15,6 +15,7 @@ export const createDraftInventoryHoldEnsurer = ({
   expiresAt = null,
   userId = null,
   req = null,
+  session = null,
 }) => {
   const isReadyPackage =
     String(draft?.bookingContext || "").toUpperCase() === "READY_PACKAGE" ||
@@ -22,7 +23,9 @@ export const createDraftInventoryHoldEnsurer = ({
 
   if (isReadyPackage) {
     await refreshReadyPackage(draft);
-    if (typeof draft.save === "function") await draft.save();
+    if (typeof draft.save === "function") {
+      await draft.save(session ? { session } : undefined);
+    }
   }
   await assertVisaInventory({ draft });
   const requirements = buildRequirements({ draft });
@@ -43,6 +46,7 @@ export const createDraftInventoryHoldEnsurer = ({
     inventoryReservations: requirements.inventoryReservations,
     ...(expiresAt ? { expiresAt } : {}),
     req,
+    session,
   });
 };
 

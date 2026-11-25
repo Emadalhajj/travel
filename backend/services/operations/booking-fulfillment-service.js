@@ -2,8 +2,15 @@ import mongoose from "mongoose";
 
 import Booking from "../../models/booking/booking-model.js";
 import BookingLog from "../../models/bookingLog-model.js";
+import PaymentTransaction from "../../models/payments/paymentTransaction-model.js";
 import AppError from "../../utils/AppError.js";
 import { BOOKING_STATUS } from "../../constants/booking/booking-status.js";
+import {
+  CREDIT_APPROVAL_STATUSES,
+  CREDIT_RESERVATION_STATUSES,
+} from "../../constants/payments/credit-constants.js";
+import { PAYMENT_METHOD_CODES } from "../../constants/payments/payment-method-codes.js";
+import { PAYMENT_TRANSACTION_STATUSES } from "../../constants/payments/payment-transaction-statuses.js";
 import {
   FULFILLMENT_STATUS,
   FULFILLMENT_STATUS_VALUES,
@@ -29,9 +36,12 @@ const ensureAccommodationVoucher = async ({ booking, userId, req }) => {
   if (
     booking.fulfillment?.currentStep !== "VOUCHER_READY" ||
     !["ACCOMMODATION", "HOTEL"].includes(
-      String(booking.serviceType || booking.fulfillment?.serviceType || "").toUpperCase(),
+      String(
+        booking.serviceType || booking.fulfillment?.serviceType || "",
+      ).toUpperCase(),
     )
-  ) return null;
+  )
+    return null;
 
   return createVoucherForBooking({
     bookingId: booking._id,
@@ -52,19 +62,30 @@ const serializeFulfillment = (value = {}) => ({
   completedAt: value.completedAt || null,
   lastUpdatedAt: value.lastUpdatedAt || null,
   actionRequiredReason: value.actionRequiredReason || "",
-  customerAction: value.customerAction ? {
-    status: value.customerAction.status || "",
-    requestedAt: value.customerAction.requestedAt || null,
-    submittedAt: value.customerAction.submittedAt || null,
-    note: value.customerAction.note || "",
-    documents: Array.isArray(value.customerAction.documents)
-      ? value.customerAction.documents
-      : [],
-  } : null,
+  customerAction: value.customerAction
+    ? {
+        status: value.customerAction.status || "",
+        requestedAt: value.customerAction.requestedAt || null,
+        submittedAt: value.customerAction.submittedAt || null,
+        note: value.customerAction.note || "",
+        documents: Array.isArray(value.customerAction.documents)
+          ? value.customerAction.documents
+          : [],
+      }
+    : null,
 });
 
-export const validateFulfillmentTransition = ({ booking, nextStep, status }) => {
-  if ([BOOKING_STATUS.COMPLETED, BOOKING_STATUS.CANCELLED].includes(booking.bookingStatus)) {
+export const validateFulfillmentTransition = ({
+  booking,
+  nextStep,
+  status,
+  hasApprovedCreditPayment = false,
+}) => {
+  if (
+    [BOOKING_STATUS.COMPLETED, BOOKING_STATUS.CANCELLED].includes(
+      booking.bookingStatus,
+    )
+  ) {
     throw new AppError("FULFILLMENT_BOOKING_TERMINAL", 409, "bookingStatus");
   }
   if (!FULFILLMENT_STATUS_VALUES.includes(status)) {
@@ -79,20 +100,31 @@ export const validateFulfillmentTransition = ({ booking, nextStep, status }) => 
   const steps = getFulfillmentSteps(current.serviceType);
   const currentIndex = steps.indexOf(current.currentStep);
   const nextIndex = steps.indexOf(nextStep);
-  if (nextIndex === -1) throw new AppError("INVALID_FULFILLMENT_STEP", 400, "currentStep");
+  if (nextIndex === -1)
+    throw new AppError("INVALID_FULFILLMENT_STEP", 400, "currentStep");
   if (TERMINAL_STATUSES.has(current.status)) {
     throw new AppError("FULFILLMENT_TERMINAL", 409, "status");
   }
   if (TERMINAL_STATUSES.has(status) && nextIndex !== currentIndex) {
     throw new AppError("INVALID_FULFILLMENT_TRANSITION", 409, "currentStep");
   }
-  if (nextIndex < currentIndex || (!TERMINAL_STATUSES.has(status) && nextIndex > currentIndex + 1)) {
+  if (
+    nextIndex < currentIndex ||
+    (!TERMINAL_STATUSES.has(status) && nextIndex > currentIndex + 1)
+  ) {
     throw new AppError("INVALID_FULFILLMENT_TRANSITION", 409, "currentStep");
   }
-  if (status === FULFILLMENT_STATUS.COMPLETED && nextIndex !== steps.length - 1) {
+  if (
+    status === FULFILLMENT_STATUS.COMPLETED &&
+    nextIndex !== steps.length - 1
+  ) {
     throw new AppError("INVALID_FULFILLMENT_TRANSITION", 409, "status");
   }
-  if (nextIndex > 0 && String(booking.paymentStatus || "").toLowerCase() !== "paid") {
+  if (
+    nextIndex > 0 &&
+    String(booking.paymentStatus || "").toLowerCase() !== "paid" &&
+    !hasApprovedCreditPayment
+  ) {
     throw new AppError("FULFILLMENT_PAYMENT_REQUIRED", 409, "paymentStatus");
   }
   return { current, steps, nextIndex };
@@ -101,7 +133,8 @@ export const validateFulfillmentTransition = ({ booking, nextStep, status }) => 
 export const isSameFulfillment = (current, target) =>
   current.status === target.status &&
   current.currentStep === target.currentStep &&
-  String(current.actionRequiredReason || "") === String(target.actionRequiredReason || "");
+  String(current.actionRequiredReason || "") ===
+    String(target.actionRequiredReason || "");
 
 export const updateBookingFulfillmentService = async ({
   bookingId,
@@ -114,11 +147,20 @@ export const updateBookingFulfillmentService = async ({
 }) => {
   const deps = {
     findBooking: (filter) => Booking.findOne(filter),
-    compareAndSetBooking: (filter, update) => Booking.findOneAndUpdate(
-      filter,
-      update,
-      { new: true, runValidators: true },
-    ),
+    findApprovedCreditPayment: (bookingId) =>
+      PaymentTransaction.exists({
+        booking: bookingId,
+        isDeleted: false,
+        methodCode: PAYMENT_METHOD_CODES.CREDIT,
+        status: PAYMENT_TRANSACTION_STATUSES.APPROVED_PENDING_COLLECTION,
+        "credit.approvalStatus": CREDIT_APPROVAL_STATUSES.APPROVED,
+        "credit.reservation.status": CREDIT_RESERVATION_STATUSES.RESERVED,
+      }),
+    compareAndSetBooking: (filter, update) =>
+      Booking.findOneAndUpdate(filter, update, {
+        new: true,
+        runValidators: true,
+      }),
     createBookingLog: (payload) => BookingLog.create(payload),
     createAudit: createAuditLog,
     notify: sendNotificationChannels,
@@ -131,20 +173,34 @@ export const updateBookingFulfillmentService = async ({
   const booking = await deps.findBooking({ _id: bookingId, isDeleted: false });
   if (!booking) throw new AppError("BOOKING_NOT_FOUND", 404, "bookingId");
 
-  const normalizedStep = String(nextStep || "").trim().toUpperCase();
-  const normalizedStatus = String(status || "").trim().toLowerCase();
+  const normalizedStep = String(nextStep || "")
+    .trim()
+    .toUpperCase();
+  const normalizedStatus = String(status || "")
+    .trim()
+    .toLowerCase();
   const normalizedReason = String(actionRequiredReason || "").trim();
   if (
-    [FULFILLMENT_STATUS.ACTION_REQUIRED, FULFILLMENT_STATUS.FAILED].includes(normalizedStatus) &&
+    [FULFILLMENT_STATUS.ACTION_REQUIRED, FULFILLMENT_STATUS.FAILED].includes(
+      normalizedStatus,
+    ) &&
     !normalizedReason
   ) {
-    throw new AppError("FULFILLMENT_ACTION_REASON_REQUIRED", 400, "actionRequiredReason");
+    throw new AppError(
+      "FULFILLMENT_ACTION_REASON_REQUIRED",
+      400,
+      "actionRequiredReason",
+    );
   }
   const existing = booking.fulfillment?.currentStep
     ? serializeFulfillment(booking.fulfillment)
     : buildInitialFulfillment(booking);
   const existingSteps = getFulfillmentSteps(existing.serviceType);
   const requestedStepIndex = existingSteps.indexOf(normalizedStep);
+  const hasApprovedCreditPayment =
+    requestedStepIndex > 0 &&
+    String(booking.paymentStatus || "").toLowerCase() !== "paid" &&
+    Boolean(await deps.findApprovedCreditPayment(booking._id));
   const requestedStatus =
     requestedStepIndex === existingSteps.length - 1 &&
     !TERMINAL_STATUSES.has(normalizedStatus) &&
@@ -155,7 +211,10 @@ export const updateBookingFulfillmentService = async ({
     ...existing,
     status: requestedStatus,
     currentStep: normalizedStep,
-    actionRequiredReason: [FULFILLMENT_STATUS.ACTION_REQUIRED, FULFILLMENT_STATUS.FAILED].includes(requestedStatus)
+    actionRequiredReason: [
+      FULFILLMENT_STATUS.ACTION_REQUIRED,
+      FULFILLMENT_STATUS.FAILED,
+    ].includes(requestedStatus)
       ? normalizedReason
       : "",
   };
@@ -175,13 +234,16 @@ export const updateBookingFulfillmentService = async ({
     booking,
     nextStep: normalizedStep,
     status: normalizedStatus,
+    hasApprovedCreditPayment,
   });
   const now = new Date();
   const isLastStep = nextIndex === steps.length - 1;
-  const finalStatus = isLastStep && !TERMINAL_STATUSES.has(normalizedStatus) &&
+  const finalStatus =
+    isLastStep &&
+    !TERMINAL_STATUSES.has(normalizedStatus) &&
     normalizedStatus !== FULFILLMENT_STATUS.ACTION_REQUIRED
-    ? FULFILLMENT_STATUS.COMPLETED
-    : normalizedStatus;
+      ? FULFILLMENT_STATUS.COMPLETED
+      : normalizedStatus;
   const before = serializeFulfillment(current);
 
   booking.fulfillment = {
@@ -191,18 +253,22 @@ export const updateBookingFulfillmentService = async ({
     startedAt: before.startedAt || now,
     completedAt: finalStatus === FULFILLMENT_STATUS.COMPLETED ? now : null,
     lastUpdatedAt: now,
-    actionRequiredReason: [FULFILLMENT_STATUS.ACTION_REQUIRED, FULFILLMENT_STATUS.FAILED].includes(finalStatus)
+    actionRequiredReason: [
+      FULFILLMENT_STATUS.ACTION_REQUIRED,
+      FULFILLMENT_STATUS.FAILED,
+    ].includes(finalStatus)
       ? normalizedReason
       : "",
-    customerAction: finalStatus === FULFILLMENT_STATUS.ACTION_REQUIRED
-      ? {
-        status: "requested",
-        requestedAt: now,
-        submittedAt: null,
-        note: "",
-        documents: [],
-      }
-      : before.customerAction,
+    customerAction:
+      finalStatus === FULFILLMENT_STATUS.ACTION_REQUIRED
+        ? {
+            status: "requested",
+            requestedAt: now,
+            submittedAt: null,
+            note: "",
+            documents: [],
+          }
+        : before.customerAction,
   };
   const update = {
     $set: {
@@ -216,7 +282,10 @@ export const updateBookingFulfillmentService = async ({
     update,
   );
   if (!updatedBooking) {
-    const latest = await deps.findBooking({ _id: booking._id, isDeleted: false });
+    const latest = await deps.findBooking({
+      _id: booking._id,
+      isDeleted: false,
+    });
     if (!latest) throw new AppError("BOOKING_NOT_FOUND", 404, "bookingId");
     const latestFulfillment = serializeFulfillment(latest.fulfillment);
     const target = serializeFulfillment(booking.fulfillment);
@@ -253,14 +322,24 @@ export const updateBookingFulfillmentService = async ({
       entity: AUDIT_ENTITIES.BOOKING,
       entityId: updatedBooking._id,
       before: { fulfillment: before },
-      after: { fulfillment: after, bookingStatus: updatedBooking.bookingStatus },
+      after: {
+        fulfillment: after,
+        bookingStatus: updatedBooking.bookingStatus,
+      },
       metadata: { module: "booking_fulfillment" },
     }),
   ]);
 
-  const shouldNotify = finalStatus === FULFILLMENT_STATUS.ACTION_REQUIRED ||
+  const shouldNotify =
+    finalStatus === FULFILLMENT_STATUS.ACTION_REQUIRED ||
     finalStatus === FULFILLMENT_STATUS.COMPLETED ||
-    ["PROVIDER_CONFIRMED", "TICKET_ISSUED", "DOCUMENTS_READY", "VISA_ISSUED", "VOUCHER_READY"].includes(normalizedStep);
+    [
+      "PROVIDER_CONFIRMED",
+      "TICKET_ISSUED",
+      "DOCUMENTS_READY",
+      "VISA_ISSUED",
+      "VOUCHER_READY",
+    ].includes(normalizedStep);
   try {
     if (!shouldNotify) return after;
     await deps.notify({
@@ -269,12 +348,14 @@ export const updateBookingFulfillmentService = async ({
         booking: updatedBooking._id,
         titleAr: "تحديث تنفيذ الخدمة",
         titleEn: "Service fulfillment update",
-        messageAr: finalStatus === FULFILLMENT_STATUS.ACTION_REQUIRED
-          ? `الحجز ${updatedBooking.bookingNumber}: ${normalizedReason}`
-          : `تم تحديث حالة تنفيذ الحجز ${updatedBooking.bookingNumber}.`,
-        messageEn: finalStatus === FULFILLMENT_STATUS.ACTION_REQUIRED
-          ? `Booking ${updatedBooking.bookingNumber}: ${normalizedReason}`
-          : `Fulfillment for booking ${updatedBooking.bookingNumber} was updated.`,
+        messageAr:
+          finalStatus === FULFILLMENT_STATUS.ACTION_REQUIRED
+            ? `الحجز ${updatedBooking.bookingNumber}: ${normalizedReason}`
+            : `تم تحديث حالة تنفيذ الحجز ${updatedBooking.bookingNumber}.`,
+        messageEn:
+          finalStatus === FULFILLMENT_STATUS.ACTION_REQUIRED
+            ? `Booking ${updatedBooking.bookingNumber}: ${normalizedReason}`
+            : `Fulfillment for booking ${updatedBooking.bookingNumber} was updated.`,
         type: NOTIFICATION_TYPES.GENERAL,
         metadata: { bookingNumber: updatedBooking.bookingNumber, ...after },
         createdBy: userId || null,
@@ -303,11 +384,11 @@ export const submitCustomerFulfillmentActionService = async ({
   }
   const deps = {
     findBooking: (filter) => Booking.findOne(filter),
-    compareAndSetBooking: (filter, update) => Booking.findOneAndUpdate(
-      filter,
-      update,
-      { new: true, runValidators: true },
-    ),
+    compareAndSetBooking: (filter, update) =>
+      Booking.findOneAndUpdate(filter, update, {
+        new: true,
+        runValidators: true,
+      }),
     createBookingLog: (payload) => BookingLog.create(payload),
     createAudit: createAuditLog,
     ...dependencies,
@@ -325,7 +406,11 @@ export const submitCustomerFulfillmentActionService = async ({
   }
   const normalizedNote = String(note || "").trim();
   if (!normalizedNote && !files.length) {
-    throw new AppError("FULFILLMENT_ACTION_RESPONSE_REQUIRED", 400, "documents");
+    throw new AppError(
+      "FULFILLMENT_ACTION_RESPONSE_REQUIRED",
+      400,
+      "documents",
+    );
   }
   const now = new Date();
   const documents = files.map((file) => ({
@@ -362,7 +447,11 @@ export const submitCustomerFulfillmentActionService = async ({
     },
   );
   if (!updatedBooking) {
-    const latest = await deps.findBooking({ _id: booking._id, user: userId, isDeleted: false });
+    const latest = await deps.findBooking({
+      _id: booking._id,
+      user: userId,
+      isDeleted: false,
+    });
     if (latest?.fulfillment?.customerAction?.status === "submitted") {
       return serializeFulfillment(latest.fulfillment);
     }

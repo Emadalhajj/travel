@@ -24,8 +24,87 @@ import {
 } from "../../constants/payments/payment-configuration-types.js";
 
 import { PAYMENT_METHOD_CODE_VALUES } from "../../constants/payments/payment-method-codes.js";
+import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from "../../constants/currencies.js";
+import {
+  CREDIT_DEFAULT_TERMS_DAYS,
+  CREDIT_MAX_LIMIT,
+  CREDIT_MAX_TERMS_DAYS,
+} from "../../constants/payments/credit-constants.js";
+import {
+  CREDIT_LIMIT_MODE_VALUES,
+  CREDIT_LIMIT_MODES,
+} from "../../constants/payments/credit-eligibility-constants.js";
 
 const { Schema, model } = mongoose;
+
+const creditPolicySchema = new Schema(
+  {
+    customer: {
+      enabled: { type: Boolean, default: false },
+      defaultGrantEnabled: { type: Boolean, default: false },
+      defaultLimitMode: {
+        type: String,
+        enum: CREDIT_LIMIT_MODE_VALUES,
+        default: CREDIT_LIMIT_MODES.LIMITED,
+        required: true,
+      },
+      defaultCreditLimit: { type: Number, default: 0, min: 0, max: CREDIT_MAX_LIMIT },
+      defaultTermsDays: {
+        type: Number,
+        default: CREDIT_DEFAULT_TERMS_DAYS,
+        min: 1,
+        max: CREDIT_MAX_TERMS_DAYS,
+      },
+      currency: {
+        type: String,
+        enum: SUPPORTED_CURRENCIES,
+        default: DEFAULT_CURRENCY,
+        uppercase: true,
+        trim: true,
+      },
+    },
+    agent: {
+      enabled: { type: Boolean, default: false },
+      defaultLimitMode: {
+        type: String,
+        enum: CREDIT_LIMIT_MODE_VALUES,
+        default: CREDIT_LIMIT_MODES.LIMITED,
+        required: true,
+      },
+      defaultCreditLimit: { type: Number, default: 0, min: 0, max: CREDIT_MAX_LIMIT },
+      defaultTermsDays: {
+        type: Number,
+        default: CREDIT_DEFAULT_TERMS_DAYS,
+        min: 1,
+        max: CREDIT_MAX_TERMS_DAYS,
+      },
+      currency: {
+        type: String,
+        enum: SUPPORTED_CURRENCIES,
+        default: DEFAULT_CURRENCY,
+        uppercase: true,
+        trim: true,
+      },
+    },
+    overdue: {
+      graceDays: { type: Number, default: 0, min: 0, max: CREDIT_MAX_TERMS_DAYS },
+      reminderEnabled: { type: Boolean, default: false },
+      reminderLeadDays: { type: Number, default: 0, min: 0, max: CREDIT_MAX_TERMS_DAYS },
+      reminderIntervalDays: { type: Number, default: 7, min: 1, max: CREDIT_MAX_TERMS_DAYS },
+    },
+  },
+  { _id: false },
+);
+
+// Only meaningful for the ADVANCE_BALANCE configuration of a section. Both
+// classes are opt-in; a balance is never exposed merely because it exists.
+const advanceBalancePolicySchema = new Schema(
+  {
+    customer: { enabled: { type: Boolean, default: false } },
+    agent: { enabled: { type: Boolean, default: false } },
+  },
+  { _id: false },
+);
 
 /*
 =====================================================
@@ -179,6 +258,11 @@ const paymentConfigurationSchema = new Schema(
         uppercase: true,
       },
     ],
+
+    // Only meaningful for the CREDIT row of a section. Both class policies
+    // default to disabled: activating a payment method never grants credit.
+    creditPolicy: { type: creditPolicySchema, default: undefined },
+    advanceBalancePolicy: { type: advanceBalancePolicySchema, default: undefined },
 
     /*
       ===============================================
@@ -550,6 +634,27 @@ paymentConfigurationSchema.pre(
       this.providerId = null;
 
       this.bankAccountIds = [];
+    }
+
+    if (this.creditPolicy && this.paymentMethodCode !== "CREDIT") {
+      return next(new Error("سياسة الائتمان مسموحة لطريقة CREDIT فقط"));
+    }
+
+    if (
+      this.creditPolicy?.customer?.defaultGrantEnabled &&
+      (!this.creditPolicy.customer.enabled ||
+        (this.creditPolicy.customer.defaultLimitMode !== CREDIT_LIMIT_MODES.UNLIMITED &&
+          Number(this.creditPolicy.customer.defaultCreditLimit || 0) <= 0))
+    ) {
+      return next(new Error("المنحة الافتراضية للعملاء تتطلب تفعيل العملاء وحدًا ائتمانيًا موجبًا"));
+    }
+
+    if (
+      this.creditPolicy?.agent?.enabled &&
+      this.creditPolicy.agent.defaultLimitMode !== CREDIT_LIMIT_MODES.UNLIMITED &&
+      Number(this.creditPolicy.agent.defaultCreditLimit || 0) <= 0
+    ) {
+      return next(new Error("سياسة الوكلاء تتطلب حدًا افتراضيًا موجبًا أو حدًا غير محدود"));
     }
 
     if (

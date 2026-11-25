@@ -25,7 +25,10 @@ import DraftBooking from "../../models/draft-bookings/draft-booking-model.js";
 import PaymentConfiguration from "../../models/payments/payment-configuration-model.js";
 import PaymentMethod from "../../models/payments/payment-method-model.js";
 
-import { createProviderCheckoutService } from "./payment-checkout-service.js";
+import {
+  createPaymentReference,
+  createProviderCheckoutService,
+} from "./payment-checkout-service.js";
 import {
   createPaymentTransactionService,
   findBlockingPublicPaymentForDraftService,
@@ -47,7 +50,14 @@ import { buildExternalFlightPassengers } from "../trips/providers/external-fligh
 import { assertDraftAccommodationAvailable } from "../availability/accommodation-availability-service.js";
 import { ensureDraftInventoryHoldService } from "../draft-bookings/draft-inventory-hold-service.js";
 import { releaseInventoryHoldService } from "../booking/inventory-hold-service.js";
-import { isPublicBankAccountOperational } from "./payment-operational-policy.js";
+import {
+  buildBankAccountSnapshot,
+  isPublicBankAccountOperational,
+} from "./payment-operational-policy.js";
+import { assertCreditEligibleService } from "./credit-account-service.js";
+import { payDraftWithAdvanceBalanceService } from "./advance-balance-service.js";
+import { buildCreditRequest } from "./credit-request-policy.js";
+import { PAYMENT_METHOD_CODES } from "../../constants/payments/payment-method-codes.js";
 import { PAYMENT_CONFIGURATION_TYPES } from "../../constants/payments/payment-configuration-types.js";
 import { PAYMENT_TRANSACTION_STATUSES } from "../../constants/payments/payment-transaction-statuses.js";
 import { PAYMENT_TRANSACTION_EVENT_SOURCES } from "../../constants/payments/payment-transaction-events.js";
@@ -62,9 +72,16 @@ import {
 import { V1_SELLING_CURRENCIES } from "../../constants/currencies.js";
 
 export const assertV1SellingCurrency = (currency) => {
-  const normalized = String(currency || "").trim().toUpperCase();
+  const normalized = String(currency || "")
+    .trim()
+    .toUpperCase();
   if (!V1_SELLING_CURRENCIES.includes(normalized)) {
-    throw new AppError("SELLING_CURRENCY_NOT_AVAILABLE", 409, "pricing.currency", { currency: normalized });
+    throw new AppError(
+      "SELLING_CURRENCY_NOT_AVAILABLE",
+      409,
+      "pricing.currency",
+      { currency: normalized },
+    );
   }
   return normalized;
 };
@@ -91,14 +108,13 @@ export const shouldResumeProviderPayment = ({
 
   return Boolean(
     existingPayment &&
-      configuration?.configurationType ===
-        PAYMENT_CONFIGURATION_TYPES.PROVIDER &&
-      existingProviderCode === "STRIPE" &&
-      existingMethodCode &&
-      existingMethodCode === requestedMethodCode &&
-      PROVIDER_PAYMENT_RESUMABLE_STATUSES.has(existingPayment.status) &&
-      String(existingPayment.paymentConfigurationId || "") ===
-        String(configuration._id || ""),
+    configuration?.configurationType === PAYMENT_CONFIGURATION_TYPES.PROVIDER &&
+    existingProviderCode === "STRIPE" &&
+    existingMethodCode &&
+    existingMethodCode === requestedMethodCode &&
+    PROVIDER_PAYMENT_RESUMABLE_STATUSES.has(existingPayment.status) &&
+    String(existingPayment.paymentConfigurationId || "") ===
+      String(configuration._id || ""),
   );
 };
 
@@ -138,11 +154,7 @@ const getDraftBooking = async ({ draftId, userId }) => {
   });
 
   if (!draft) {
-    throw new AppError(
-      "DRAFT_BOOKING_UNAVAILABLE",
-      404,
-      "draftId",
-    );
+    throw new AppError("DRAFT_BOOKING_UNAVAILABLE", 404, "draftId");
   }
 
   return draft;
@@ -224,12 +236,9 @@ const validateAmountRules = ({ configuration, amount }) => {
     configuration.minimumAmount !== undefined &&
     numericAmount < configuration.minimumAmount
   ) {
-    throw new AppError(
-      "PAYMENT_MINIMUM_NOT_MET",
-      400,
-      "paymentMethodCode",
-      { amount: configuration.minimumAmount },
-    );
+    throw new AppError("PAYMENT_MINIMUM_NOT_MET", 400, "paymentMethodCode", {
+      amount: configuration.minimumAmount,
+    });
   }
 
   if (
@@ -237,12 +246,9 @@ const validateAmountRules = ({ configuration, amount }) => {
     configuration.maximumAmount !== undefined &&
     numericAmount > configuration.maximumAmount
   ) {
-    throw new AppError(
-      "PAYMENT_MAXIMUM_EXCEEDED",
-      400,
-      "paymentMethodCode",
-      { amount: configuration.maximumAmount },
-    );
+    throw new AppError("PAYMENT_MAXIMUM_EXCEEDED", 400, "paymentMethodCode", {
+      amount: configuration.maximumAmount,
+    });
   }
 };
 
@@ -287,16 +293,6 @@ const resolveSelectedBankAccount = ({
   );
 };
 
-const buildBankAccountSnapshot = (account) => ({
-  bankNameAr: account.bankNameAr || "",
-  bankNameEn: account.bankNameEn || "",
-  accountNameAr: account.accountNameAr || "",
-  accountNameEn: account.accountNameEn || "",
-  beneficiaryName: account.beneficiaryName || "",
-  iban: account.iban || "",
-  currency: account.currency || "",
-});
-
 const sanitizePublicInstructions = (value) => {
   const instructions = String(value || "").trim();
 
@@ -313,11 +309,13 @@ const sanitizePublicInstructions = (value) => {
 const initializeFlightFulfillment = async ({ transaction, draft }) => {
   const external = draft?.trip?.external;
   if (!external?.provider || !external?.offerId) return transaction;
-  return initializeExternalFulfillmentService({
-    transactionId: transaction._id,
-    provider: external.provider,
-    offerId: external.offerId,
-  }) || transaction;
+  return (
+    initializeExternalFulfillmentService({
+      transactionId: transaction._id,
+      provider: external.provider,
+      offerId: external.offerId,
+    }) || transaction
+  );
 };
 
 const initializeNonProviderPaymentResources = async ({
@@ -353,7 +351,10 @@ const initializeNonProviderPaymentResources = async ({
         updatedBy: userId || draft.user || null,
       });
     } catch (transactionError) {
-      console.error("Payment transaction failure update failed:", transactionError?.message || String(transactionError));
+      console.error(
+        "Payment transaction failure update failed:",
+        transactionError?.message || String(transactionError),
+      );
     }
 
     if (hold?._id) {
@@ -364,7 +365,10 @@ const initializeNonProviderPaymentResources = async ({
           req,
         });
       } catch (releaseError) {
-        console.error("Payment inventory hold release failed:", releaseError?.message || String(releaseError));
+        console.error(
+          "Payment inventory hold release failed:",
+          releaseError?.message || String(releaseError),
+        );
       }
     }
 
@@ -399,6 +403,7 @@ const initializeBankTransfer = async ({
     bankAccountSnapshot: buildBankAccountSnapshot(selectedAccount),
     amount: pricing.total,
     currency: pricing.currency || "SAR",
+    paymentReference: createPaymentReference(draft._id),
     status: PAYMENT_TRANSACTION_STATUSES.PENDING_PROOF,
     createdBy: userId || draft.user || null,
     reuseExisting: true,
@@ -443,6 +448,27 @@ const initializeManualPayment = async ({
   userId,
   req,
 }) => {
+  /*
+  الائتمان طلب لا تحصيل: فحص الأهلية مبكر، وحجز الرصيد الذري يتم عند الموافقة.
+  لا تُضبط transaction.expiresAt هنا حتى لا تمتد بها صلاحية InventoryHold.
+  */
+  const isCredit =
+    String(configuration.paymentMethodCode || "").toUpperCase() ===
+    PAYMENT_METHOD_CODES.CREDIT;
+  let credit;
+  if (isCredit) {
+    const eligibility = await assertCreditEligibleService({
+      userId: draft.user || userId,
+      amount: pricing.total,
+      currency: pricing.currency || "SAR",
+      sectionCode: configuration.sectionCode,
+    });
+    credit = buildCreditRequest({
+      termsDays: eligibility.termsDays,
+      eligibilitySnapshot: eligibility,
+    });
+  }
+
   const transaction = await createPaymentTransactionService({
     draftBooking: draft._id,
     user: draft.user || userId || null,
@@ -450,7 +476,9 @@ const initializeManualPayment = async ({
     paymentMethodCode: configuration.paymentMethodCode,
     amount: pricing.total,
     currency: pricing.currency || "SAR",
+    paymentReference: createPaymentReference(draft._id),
     status: PAYMENT_TRANSACTION_STATUSES.PENDING_APPROVAL,
+    credit,
     createdBy: userId || draft.user || null,
     reuseExisting: true,
     eventSource: PAYMENT_TRANSACTION_EVENT_SOURCES.PUBLIC_API,
@@ -499,7 +527,9 @@ export const initializePublicPaymentService = async ({
 
   assertPaymentMethodAllowedForSection({ sectionCode, paymentMethodCode });
 
-  const refreshedExternal = await revalidateDraftExternalFlight({ trip: draft.trip });
+  const refreshedExternal = await revalidateDraftExternalFlight({
+    trip: draft.trip,
+  });
   if (refreshedExternal) {
     draft.trip.external = refreshedExternal;
     draft.trip.unitPrice = refreshedExternal.pricing.total;
@@ -516,9 +546,10 @@ export const initializePublicPaymentService = async ({
 
   await assertDraftAccommodationAvailable(draft);
 
-  const previousPricing = typeof draft.pricing?.toObject === "function"
-    ? draft.pricing.toObject()
-    : { ...(draft.pricing || {}) };
+  const previousPricing =
+    typeof draft.pricing?.toObject === "function"
+      ? draft.pricing.toObject()
+      : { ...(draft.pricing || {}) };
   let coupon = null;
   let couponInvalidated = false;
   if (previousPricing.coupon?.code) {
@@ -532,21 +563,26 @@ export const initializePublicPaymentService = async ({
       couponInvalidated = true;
     }
   }
-  const authoritativeQuote = await buildAuthoritativeDraftQuote({ draft, coupon });
+  const authoritativeQuote = await buildAuthoritativeDraftQuote({
+    draft,
+    coupon,
+  });
   assertV1SellingCurrency(authoritativeQuote.currency);
   const priceChanged = pricingQuoteChanged(previousPricing, authoritativeQuote);
   draft.pricing = authoritativeQuote;
   await draft.save();
-  if (Number(previousPricing.version) === 2 && (priceChanged || couponInvalidated)) {
+  if (
+    Number(previousPricing.version) === 2 &&
+    (priceChanged || couponInvalidated)
+  ) {
     const error = new AppError("PRICE_CHANGED", 409, "pricing");
     error.quote = authoritativeQuote;
     throw error;
   }
 
-  const existingPayment =
-    await findBlockingPublicPaymentForDraftService({
-      draftBookingId: draft._id,
-    });
+  const existingPayment = await findBlockingPublicPaymentForDraftService({
+    draftBookingId: draft._id,
+  });
 
   const pricing = await buildBookingPricingFromDraft(draft);
   const currency = pricing.currency || draft.currency || "SAR";
@@ -574,6 +610,69 @@ export const initializePublicPaymentService = async ({
     existingPayment &&
     !shouldResumeProviderPayment({ existingPayment, configuration })
   ) {
+    if (
+      configuration.configurationType ===
+        PAYMENT_CONFIGURATION_TYPES.BANK_ACCOUNT &&
+      existingPayment.methodCode === configuration.paymentMethodCode &&
+      configuration.paymentMethodCode === "BANK_TRANSFER" &&
+      String(existingPayment.paymentConfigurationId || "") ===
+        String(configuration._id || "") &&
+      [
+        PAYMENT_TRANSACTION_STATUSES.PENDING_PROOF,
+        PAYMENT_TRANSACTION_STATUSES.PENDING_APPROVAL,
+      ].includes(existingPayment.status)
+    ) {
+      if (!existingPayment.bankAccount) {
+        return initializeBankTransfer({
+          draft,
+          configuration,
+          pricing,
+          selectedBankAccountId,
+          userId,
+          req,
+        });
+      }
+
+      const savedAccount = existingPayment.bankAccountSnapshot || {};
+      const configuredAccount = (configuration.bankAccountIds || []).find(
+        (account) =>
+          String(account._id) === String(existingPayment.bankAccount),
+      );
+      const account = configuredAccount || savedAccount;
+
+      return {
+        action: "BANK_TRANSFER",
+        paymentTransactionId: existingPayment._id,
+        status: String(existingPayment.status || "").toUpperCase(),
+        requiresAttachment: Boolean(configuration.requiresAttachment),
+        requiresReference: Boolean(configuration.requiresReference),
+        instructionsAr: sanitizePublicInstructions(
+          configuration.instructionsAr,
+        ),
+        instructionsEn: sanitizePublicInstructions(
+          configuration.instructionsEn,
+        ),
+        bankAccounts: [
+          {
+            _id: existingPayment.bankAccount,
+            bankNameAr: account.bankNameAr || savedAccount.bankNameAr || "",
+            bankNameEn: account.bankNameEn || savedAccount.bankNameEn || "",
+            accountNameAr:
+              account.accountNameAr || savedAccount.accountNameAr || "",
+            accountNameEn:
+              account.accountNameEn || savedAccount.accountNameEn || "",
+            beneficiaryName:
+              account.beneficiaryName || savedAccount.beneficiaryName || "",
+            iban: account.iban || savedAccount.iban || "",
+            accountNumber:
+              account.accountNumber || savedAccount.accountNumber || "",
+            swiftCode: account.swiftCode || savedAccount.swiftCode || "",
+            currency: account.currency || savedAccount.currency || "",
+          },
+        ],
+      };
+    }
+
     return {
       action: "EXISTING_PAYMENT",
       paymentTransactionId: existingPayment._id,
@@ -591,8 +690,7 @@ export const initializePublicPaymentService = async ({
   });
 
   if (
-    configuration.configurationType ===
-    PAYMENT_CONFIGURATION_TYPES.BANK_ACCOUNT
+    configuration.configurationType === PAYMENT_CONFIGURATION_TYPES.BANK_ACCOUNT
   ) {
     return initializeBankTransfer({
       draft,
@@ -605,8 +703,7 @@ export const initializePublicPaymentService = async ({
   }
 
   if (
-    configuration.configurationType ===
-    PAYMENT_CONFIGURATION_TYPES.PROVIDER
+    configuration.configurationType === PAYMENT_CONFIGURATION_TYPES.PROVIDER
   ) {
     const frontendUrl = String(
       process.env.FRONTEND_URL || "http://localhost:3000",
@@ -627,10 +724,24 @@ export const initializePublicPaymentService = async ({
     });
   }
 
-  if (
-    configuration.configurationType ===
-    PAYMENT_CONFIGURATION_TYPES.MANUAL
-  ) {
+  if (configuration.configurationType === PAYMENT_CONFIGURATION_TYPES.MANUAL) {
+    if (configuration.paymentMethodCode === PAYMENT_METHOD_CODES.ADVANCE_BALANCE) {
+      return payDraftWithAdvanceBalanceService({
+        draftId: draft._id,
+        userId,
+        configurationId: configuration._id,
+        amount: pricing.total,
+        currency: pricing.currency || draft.currency || "SAR",
+        req,
+      }).then((result) => ({
+        action: "BOOKING_CONFIRMED",
+        paymentTransactionId: result.transaction?._id || null,
+        bookingId: result.booking?._id || null,
+        status: "SUCCESS",
+        paymentMethodCode: PAYMENT_METHOD_CODES.ADVANCE_BALANCE,
+        reused: Boolean(result.alreadyProcessed),
+      }));
+    }
     return initializeManualPayment({
       draft,
       configuration,

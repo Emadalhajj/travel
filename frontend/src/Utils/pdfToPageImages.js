@@ -1,8 +1,8 @@
 // Kept separate because import.meta (worker URL) cannot be parsed by Jest.
 export const renderPdfBlobToImages = async (blob, scale = 2) => {
-  const pdfjs = await import("pdfjs-dist/build/pdf");
+  const pdfjs = await import("pdfjs-dist/build/pdf.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-    "pdfjs-dist/build/pdf.worker.min.js",
+    "pdfjs-dist/build/pdf.worker.min.mjs",
     import.meta.url,
   ).toString();
 

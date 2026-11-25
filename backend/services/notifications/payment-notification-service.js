@@ -7,7 +7,16 @@ const bookingId = (booking, transaction) => booking?._id || transaction?.booking
 const bookingLabel = (booking, transaction) =>
   booking?.bookingNumber || transaction?.booking?.bookingNumber || transaction?.paymentReference || transaction?._id;
 
-const resolveEmail = async ({ transaction, booking, recipientEmail }) => {
+const resolveEmail = async ({
+  transaction,
+  booking,
+  recipientEmail,
+  recipientSnapshotRequired = false,
+}) => {
+  // Recovery passes the recipient captured with its durable event intent.
+  // An empty or invalid snapshot must remain reviewable on that Notification;
+  // falling back here would silently redirect a historical payment notice.
+  if (recipientSnapshotRequired) return String(recipientEmail || "").trim();
   const directEmail =
     recipientEmail || booking?.customer?.email || transaction?.user?.email || "";
   if (directEmail) return String(directEmail).trim();
@@ -34,8 +43,14 @@ const sendPaymentEvent = async ({
   metadata = {},
   req = null,
   recipientEmail = "",
+  recipientSnapshotRequired = false,
 }) => {
-  const email = await resolveEmail({ transaction, booking, recipientEmail });
+  const email = await resolveEmail({
+    transaction,
+    booking,
+    recipientEmail,
+    recipientSnapshotRequired,
+  });
   return sendNotificationChannels({
     payload: {
       user: transactionUser(transaction),
@@ -57,10 +72,16 @@ const sendPaymentEvent = async ({
     deduplicationBase: `payment:${transaction._id}:${event}`,
     email,
     req,
+    deferExternalDelivery: true,
   });
 };
 
-export const sendPaymentReceivedNotification = async ({ transaction, booking, req = null }) => {
+export const sendPaymentReceivedNotification = async ({
+  transaction,
+  booking,
+  req = null,
+  recipientEmail,
+}) => {
   const label = bookingLabel(booking, transaction);
   return sendPaymentEvent({
     transaction,
@@ -72,6 +93,8 @@ export const sendPaymentReceivedNotification = async ({ transaction, booking, re
     messageAr: `تم استلام دفعتك بنجاح وإكمال الحجز ${label}.`,
     messageEn: `Your payment was received and booking ${label} was completed successfully.`,
     req,
+    recipientEmail,
+    recipientSnapshotRequired: recipientEmail !== undefined,
   });
 };
 
@@ -173,3 +196,34 @@ export const sendPartialRefundCompletedNotification = async ({ transaction, req 
     messageEn: "A partial refund of your payment was completed successfully.",
     req,
   });
+
+// Credit reminders are persisted as normal in-app + deferred email records.
+// They never collect funds, alter a debt, or perform SMTP in the recovery job.
+export const sendCreditDebtReminderNotification = async ({
+  transaction,
+  booking = null,
+  kind,
+  dueDate,
+  remainingAmount,
+  reminderKey,
+  req = null,
+}) => {
+  const overdue = kind === "overdue";
+  const label = bookingLabel(booking, transaction);
+  return sendPaymentEvent({
+    transaction,
+    booking,
+    event: reminderKey,
+    type: overdue ? NOTIFICATION_TYPES.CREDIT_OVERDUE : NOTIFICATION_TYPES.CREDIT_DUE_SOON,
+    titleAr: overdue ? "مديونية متأخرة" : "موعد سداد قريب",
+    titleEn: overdue ? "Credit payment overdue" : "Credit payment due soon",
+    messageAr: overdue
+      ? `يوجد رصيد مستحق قدره ${remainingAmount} ${transaction.currency || ""} للحجز ${label}. يرجى التواصل مع الإدارة.`
+      : `موعد سداد الرصيد ${remainingAmount} ${transaction.currency || ""} للحجز ${label} هو ${new Date(dueDate).toLocaleDateString("ar-SA")}.`,
+    messageEn: overdue
+      ? `An outstanding balance of ${remainingAmount} ${transaction.currency || ""} is overdue for booking ${label}. Please contact the administrator.`
+      : `The outstanding balance of ${remainingAmount} ${transaction.currency || ""} for booking ${label} is due on ${new Date(dueDate).toLocaleDateString("en-GB")}.`,
+    metadata: { creditDueDate: dueDate, creditRemainingAmount: remainingAmount, creditReminderKind: kind },
+    req,
+  });
+};

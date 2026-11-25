@@ -29,10 +29,10 @@ import AppError from "../../utils/AppError.js";
 import { deleteLocalUpload } from "../../utils/deleteLocalUpload.js";
 import { submitCustomerFulfillmentActionService } from "../../services/operations/booking-fulfillment-service.js";
 
-
 import { transitionBookingStatusService } from "../../services/booking/booking-lifecycle-service.js";
 import { BOOKING_STATUS } from "../../constants/booking/booking-status.js";
 import { requestBookingCancellationService } from "../../services/booking/cancellation-approval-service.js";
+import { getPublicBookingCreditDebtService } from "../../services/payment/paymentTransaction-service.js";
 
 export const submitFulfillmentAction = asyncHandler(async (req, res) => {
   try {
@@ -45,18 +45,19 @@ export const submitFulfillmentAction = asyncHandler(async (req, res) => {
     });
     res.status(200).json({ success: true, data: { fulfillment } });
   } catch (error) {
-    await Promise.all((req.files || []).map((file) => deleteLocalUpload({
-      filePath: String(file.path || "").replace(/\\/g, "/"),
-      allowedFolder: "private-uploads/booking-actions",
-    })));
+    await Promise.all(
+      (req.files || []).map((file) =>
+        deleteLocalUpload({
+          filePath: String(file.path || "").replace(/\\/g, "/"),
+          allowedFolder: "private-uploads/booking-actions",
+        }),
+      ),
+    );
     throw error;
   }
 });
 
-
-import {
-  sendBookingConfirmedNotification,
-} from "../../services/notifications/booking-notification-service.js";
+import { sendBookingConfirmedNotification } from "../../services/notifications/booking-notification-service.js";
 import { softDeleteBooking } from "../../services/booking/bookingService.js";
 
 /*
@@ -92,6 +93,8 @@ export const BOOKING_LIST_PROJECTION = {
   "pricing.total": 1,
   "pricing.totalPrice": 1,
   "pricing.currency": 1,
+  paidAmount: 1,
+  remainingAmount: 1,
   totalPilgrims: 1,
   bookingContext: 1,
   serviceType: 1,
@@ -138,19 +141,28 @@ export const serializeBookingListItem = (booking = {}) => ({
     totalPrice: booking.pricing?.totalPrice ?? booking.pricing?.total ?? 0,
     currency: booking.pricing?.currency || "SAR",
   },
+  paidAmount: Number(booking.paidAmount) || 0,
+  remainingAmount: Number(booking.remainingAmount) || 0,
   pilgrimsCount: Number(booking.totalPilgrims) || 0,
   totalPilgrims: Number(booking.totalPilgrims) || 0,
   bookingContext: booking.bookingContext || "CUSTOM_PACKAGE",
   serviceType: booking.serviceType || "",
   fulfillment: booking.fulfillment || null,
-  flight: booking.serviceType === "FLIGHT" ? {
-    bookingReference: booking.bookingItems?.trip?.external?.bookingReference || "",
-    route: booking.bookingItems?.trip?.external?.route || {
-      origin: booking.bookingItems?.trip?.external?.slices?.[0]?.origin || "",
-      destination: booking.bookingItems?.trip?.external?.slices?.at(-1)?.destination || "",
-    },
-    slices: booking.bookingItems?.trip?.external?.slices || [],
-  } : null,
+  flight:
+    booking.serviceType === "FLIGHT"
+      ? {
+          bookingReference:
+            booking.bookingItems?.trip?.external?.bookingReference || "",
+          route: booking.bookingItems?.trip?.external?.route || {
+            origin:
+              booking.bookingItems?.trip?.external?.slices?.[0]?.origin || "",
+            destination:
+              booking.bookingItems?.trip?.external?.slices?.at(-1)
+                ?.destination || "",
+          },
+          slices: booking.bookingItems?.trip?.external?.slices || [],
+        }
+      : null,
   createdAt: booking.createdAt,
 });
 
@@ -161,9 +173,7 @@ GET ALL BOOKINGS
 */
 
 export const getAllBookings = asyncHandler(async (req, res) => {
-  const filter = buildNotDeletedFilter(
-    buildBookingFilter(req.query),
-  );
+  const filter = buildNotDeletedFilter(buildBookingFilter(req.query));
 
   const sortOption = buildBookingSort(req.query);
   const { page, skip, limit } = buildPagination(req.query);
@@ -236,30 +246,37 @@ export const getBookingById = asyncHandler(async (req, res) => {
       _id: req.params.id,
       user: req.user._id,
     }),
-  ).populate(bookingDetailsPopulate);
+  )
+    .select("+confirmationDocumentGenerationIntent")
+    .populate(bookingDetailsPopulate);
 
   if (!booking) {
-    throw new AppError(
-      "BOOKING_NOT_FOUND",
-      404,
-      "booking",
-    );
+    throw new AppError("BOOKING_NOT_FOUND", 404, "booking");
   }
 
   const bookingData = booking.toObject();
+  const hasConfirmationDocument = (bookingData.serviceDocuments || []).some(
+    (document) => document.documentType === "confirmation",
+  );
+  bookingData.confirmationDocumentStatus = hasConfirmationDocument
+    ? "available"
+    : bookingData.confirmationDocumentGenerationIntent?.status || "";
+  delete bookingData.confirmationDocumentGenerationIntent;
 
-  bookingData.serviceDocuments = (bookingData.serviceDocuments || []).map((document) => ({
-    id: document._id,
-    documentType: document.documentType,
-    titleAr: document.titleAr || "",
-    titleEn: document.titleEn || "",
-    note: document.note || "",
-    originalName: document.originalName,
-    url: document.url,
-    mimeType: document.mimeType,
-    size: document.size,
-    uploadedAt: document.uploadedAt,
-  }));
+  bookingData.serviceDocuments = (bookingData.serviceDocuments || []).map(
+    (document) => ({
+      id: document._id,
+      documentType: document.documentType,
+      titleAr: document.titleAr || "",
+      titleEn: document.titleEn || "",
+      note: document.note || "",
+      originalName: document.originalName,
+      url: document.url,
+      mimeType: document.mimeType,
+      size: document.size,
+      uploadedAt: document.uploadedAt,
+    }),
+  );
 
   const needsDraftSnapshot =
     !bookingData.customer?.name ||
@@ -288,6 +305,11 @@ export const getBookingById = asyncHandler(async (req, res) => {
     }
   }
 
+  bookingData.creditDebt = await getPublicBookingCreditDebtService({
+    bookingId: booking._id,
+    userId: req.user._id,
+  });
+
   res.status(200).json({
     success: true,
     data: bookingData,
@@ -310,9 +332,7 @@ export const deleteBooking = asyncHandler(async (req, res, next) => {
 
   res.status(200).json({
     success: true,
-    message: isArabic
-      ? "تم حذف الحجز بنجاح"
-      : "Booking deleted successfully",
+    message: isArabic ? "تم حذف الحجز بنجاح" : "Booking deleted successfully",
     data: booking,
   });
 });
@@ -325,10 +345,12 @@ CANCEL BOOKING
 
 export const cancelBooking = asyncHandler(async (req, res) => {
   const isArabic = isArabicRequest(req);
-  const ownedBooking = await Booking.findOne(buildNotDeletedFilter({
-    _id: req.params.id,
-    user: req.user._id,
-  })).select("_id");
+  const ownedBooking = await Booking.findOne(
+    buildNotDeletedFilter({
+      _id: req.params.id,
+      user: req.user._id,
+    }),
+  ).select("_id");
   if (!ownedBooking) throw new AppError("BOOKING_NOT_FOUND", 404, "booking");
   const result = await requestBookingCancellationService({
     bookingId: ownedBooking._id,
@@ -386,10 +408,10 @@ export const confirmBooking = asyncHandler(async (req, res) => {
     req,
   });
 
-await sendBookingConfirmedNotification({
-  booking,
-  req,
-});
+  await sendBookingConfirmedNotification({
+    booking,
+    req,
+  });
   res.status(200).json({
     success: true,
     message: isArabic

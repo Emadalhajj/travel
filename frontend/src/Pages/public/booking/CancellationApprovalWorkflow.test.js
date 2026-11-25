@@ -63,3 +63,12 @@ test("customer and admin screens expose bilingual review UX", () => {
   expect(admin).toContain("apiRecalculatePendingCancellationEntitlement");
   expect(admin).not.toContain("JSON.stringify(booking.cancellationDecision.breakdown)");
 });
+
+test("customer fulfillment attachments reuse the shared uploader with the server limits", () => {
+  const customer = fs.readFileSync(path.join(__dirname, "PublicBookingDetailsPage.jsx"), "utf8");
+
+  expect(customer).toContain("FileAttachmentUploader");
+  expect(customer).toContain('name="fulfillmentActionAttachments"');
+  expect(customer).toContain("maxFiles={5}");
+  expect(customer).toContain("maxSizeMB={10}");
+});

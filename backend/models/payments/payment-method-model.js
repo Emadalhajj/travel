@@ -36,6 +36,7 @@ const PAYMENT_METHOD_TYPES = [
   "invoice",
   "cash",
   "credit",
+  "wallet",
 ];
 
 const paymentMethodSchema =

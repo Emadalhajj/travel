@@ -74,7 +74,7 @@ const PAYMENT_PROVIDER_CREDENTIAL_SELECT = [
   "+credentials.clientKey",
 ].join(" ");
 
-const createPaymentReference = (draftId) =>
+export const createPaymentReference = (draftId) =>
   `PAY-${Date.now()}-${draftId}`;
 
 const buildProviderConfig = (provider) => ({

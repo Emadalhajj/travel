@@ -1,11 +1,12 @@
-import React, { useState } from "react";
-import { Modal, Form, Button, Spinner } from "react-bootstrap";
+import React, { useId, useState } from "react";
+import { Modal, Form } from "react-bootstrap";
 import { useTranslation } from "react-i18next";
 import { useDispatch } from "react-redux";
 import { toast } from "react-toastify";
 import { changePassword as changePasswordUser } from "../../../redux/auth/usersSlice";
 import { changePassword as changePasswordOwn } from "../../../redux/auth/authSlice";
 import PasswordInput from "../PasswordInput";
+import ActionButton from "../buttons/ActionButton";
 
 export default function ChangePasswordModal({
   show,
@@ -22,6 +23,7 @@ export default function ChangePasswordModal({
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
+  const titleId = useId();
 
   const dispatch = useDispatch();
 
@@ -109,16 +111,33 @@ export default function ChangePasswordModal({
     }
   };
 
+  const handleHide = () => {
+    if (!loading) {
+      onHide?.();
+    }
+  };
+
   return (
-    <Modal show={show} onHide={onHide} centered size="md">
-      <Modal.Header closeButton>
-        <Modal.Title>
+    <Modal
+      show={show}
+      onHide={handleHide}
+      centered
+      size="md"
+      dir={lang === "ar" ? "rtl" : "ltr"}
+      keyboard={!loading}
+      restoreFocus
+      autoFocus
+      aria-labelledby={titleId}
+      contentClassName="overflow-hidden !rounded-app-lg border-0 bg-surface shadow-app-lg"
+    >
+      <Modal.Header closeButton className="items-center border-b border-line bg-surface px-app-4 py-app-3 md:px-app-6">
+        <Modal.Title as="h2" id={titleId} className="text-lg font-bold leading-heading text-content">
           {lang === "ar" ? "تغيير كلمة المرور" : "Change Password"}
           {userName && <small className="text-muted ms-2">({userName})</small>}
         </Modal.Title>
       </Modal.Header>
 
-      <Modal.Body>
+      <Modal.Body className="bg-surface p-app-4 md:p-app-6">
         <Form>
           {requireCurrentPassword && (
             // <Form.Group className="mb-3">
@@ -218,22 +237,21 @@ export default function ChangePasswordModal({
         </Form>
       </Modal.Body>
 
-      <Modal.Footer>
-        <Button variant="secondary" onClick={onHide} disabled={loading}>
-          {lang === "ar" ? "إلغاء" : "Cancel"}
-        </Button>
-        <Button variant="primary" onClick={handleSubmit} disabled={loading}>
-          {loading ? (
-            <>
-              <Spinner animation="border" size="sm" className="me-2" />
-              {lang === "ar" ? "جاري الحفظ..." : "Saving..."}
-            </>
-          ) : lang === "ar" ? (
-            "حفظ التغييرات"
-          ) : (
-            "Save Changes"
-          )}
-        </Button>
+      <Modal.Footer className="flex flex-wrap justify-end gap-app-2 border-t border-line bg-surface-muted px-app-4 py-app-3 md:px-app-6">
+        <ActionButton
+          action="cancel"
+          onClick={handleHide}
+          disabled={loading}
+          showLabel
+          label={lang === "ar" ? "إلغاء" : "Cancel"}
+        />
+        <ActionButton
+          action="save"
+          onClick={handleSubmit}
+          loading={loading}
+          showLabel
+          label={loading ? (lang === "ar" ? "جاري الحفظ..." : "Saving...") : (lang === "ar" ? "حفظ التغييرات" : "Save Changes")}
+        />
       </Modal.Footer>
     </Modal>
   );

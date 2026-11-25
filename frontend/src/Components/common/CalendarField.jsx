@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CalendarDays, ChevronLeft, ChevronRight, X } from "lucide-react";
 
 const toDate = (value) => {
@@ -26,10 +27,10 @@ export default function CalendarField({
   showMessage = true,
   includeTime = false,
   className = "",
+  ariaDescribedBy,
+  placeholder,
 }) {
-  const selectedDate = includeTime && value
-    ? new Date(value)
-    : toDate(value);
+  const selectedDate = includeTime && value ? new Date(value) : toDate(value);
   const today = new Date();
   const initialView = selectedDate || toDate(max) || today;
   const [isOpen, setIsOpen] = useState(false);
@@ -49,7 +50,10 @@ export default function CalendarField({
 
   useEffect(() => {
     const close = (event) => {
-      if (!containerRef.current?.contains(event.target)) setIsOpen(false);
+      if (
+        !containerRef.current?.contains(event.target) &&
+        !popoverRef.current?.contains(event.target)
+      ) setIsOpen(false);
     };
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
@@ -73,16 +77,26 @@ export default function CalendarField({
       const width = Math.min(popoverRect.width, window.innerWidth - margin * 2);
       const spaceBelow = window.innerHeight - triggerRect.bottom - gap - margin;
       const spaceAbove = triggerRect.top - gap - margin;
-      const openAbove = spaceBelow < popoverRect.height && spaceAbove > spaceBelow;
+      const openAbove =
+        spaceBelow < popoverRect.height && spaceAbove > spaceBelow;
       const availableHeight = Math.max(0, openAbove ? spaceAbove : spaceBelow);
       const height = Math.min(popoverRect.height, availableHeight);
       const top = openAbove
         ? Math.max(margin, triggerRect.top - gap - height)
         : Math.min(window.innerHeight - margin, triggerRect.bottom + gap);
-      const preferredLeft = isArabic ? triggerRect.right - width : triggerRect.left;
-      const left = Math.max(margin, Math.min(preferredLeft, window.innerWidth - width - margin));
+      const preferredLeft = isArabic
+        ? triggerRect.right - width
+        : triggerRect.left;
+      const left = Math.max(
+        margin,
+        Math.min(preferredLeft, window.innerWidth - width - margin),
+      );
 
-      setPopoverStyle({ left: `${left}px`, maxHeight: `${availableHeight}px`, top: `${top}px` });
+      setPopoverStyle({
+        left: `${left}px`,
+        maxHeight: `${availableHeight}px`,
+        top: `${top}px`,
+      });
     };
 
     const frame = window.requestAnimationFrame(positionPopover);
@@ -165,8 +179,8 @@ export default function CalendarField({
         ...(includeTime ? { hour: "2-digit", minute: "2-digit" } : {}),
       }).format(selectedDate)
     : isArabic
-      ? "اختر التاريخ"
-      : "Choose date";
+      ? placeholder || "اختر التاريخ"
+      : placeholder || "Choose date";
 
   return (
     <div ref={containerRef} className="relative" dir={isArabic ? "rtl" : "ltr"}>
@@ -177,6 +191,7 @@ export default function CalendarField({
         onClick={() => setIsOpen((open) => !open)}
         aria-haspopup="dialog"
         aria-expanded={isOpen}
+        aria-describedby={ariaDescribedBy}
         className={`flex w-full items-center justify-between rounded-xl border bg-white px-4 py-3 text-sm outline-none transition focus:ring-2 ${error ? "border-red-400 focus:ring-red-100" : "border-slate-200 focus:border-emerald-500 focus:ring-emerald-100"} ${className}`.trim()}
       >
         <span
@@ -189,13 +204,16 @@ export default function CalendarField({
         <CalendarDays size={19} className="shrink-0 text-emerald-600" />
       </button>
 
-      {isOpen && (
+      {isOpen && createPortal(
         <div
           ref={popoverRef}
           role="dialog"
           aria-label={isArabic ? "اختيار التاريخ" : "Choose date"}
-          className="fixed left-3 top-3 z-[100] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-xl"
-          style={{ ...popoverStyle, visibility: popoverStyle ? "visible" : "hidden" }}
+          className="fixed left-3 top-3 z-[1080] w-[min(22rem,calc(100vw-2rem))] overflow-visible rounded-2xl border border-slate-200 bg-white p-4 shadow-xl"
+          style={{
+            ...popoverStyle,
+            visibility: popoverStyle ? "visible" : "hidden",
+          }}
         >
           <div className="mb-4 flex items-center gap-2">
             <button
@@ -213,7 +231,7 @@ export default function CalendarField({
             <select
               value={viewMonth}
               onChange={(event) => setViewMonth(Number(event.target.value))}
-              className="min-w-0 flex-1 rounded-lg border border-slate-200 px-2 py-2 text-sm font-semibold"
+              className="relative z-10 min-w-0 flex-1 rounded-lg border border-slate-200 px-2 py-2 text-sm font-semibold"
             >
               {months.map((month, index) => (
                 <option key={month} value={index}>
@@ -224,7 +242,7 @@ export default function CalendarField({
             <select
               value={viewYear}
               onChange={(event) => setViewYear(Number(event.target.value))}
-              className="w-24 rounded-lg border border-slate-200 px-2 py-2 text-sm font-semibold"
+              className="relative z-10 w-24 rounded-lg border border-slate-200 px-2 py-2 text-sm font-semibold"
             >
               {years.map((year) => (
                 <option key={year} value={year}>
@@ -323,7 +341,8 @@ export default function CalendarField({
               {isArabic ? "اليوم" : "Today"}
             </button>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
       {showMessage && (
@@ -331,11 +350,12 @@ export default function CalendarField({
           className={`mt-1 text-xs ${error ? "font-semibold text-red-600" : "text-slate-500"}`}
         >
           {
-          error
-          /* {error ||
+            error
+            /* {error ||
             (isArabic
               ? "اختر التاريخ من التقويم"
-              : "Choose a date from the calendar")} */}
+              : "Choose a date from the calendar")} */
+          }
         </p>
       )}
     </div>

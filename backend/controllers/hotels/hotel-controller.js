@@ -5,7 +5,7 @@ import { buildSearchQuery } from "../../utils/Builders/buildSearchQuery.js";
 import { buildSort } from "../../utils/Builders/buildSort.js";
 import { buildPagination } from "../../utils/Builders/buildPagination.js";
 import { isArabicRequest } from "../../utils/getRequestLanguage.js";
-import { createHotelService, deleteHotelService, updateHotelService } from "../../services/hotels/hotel-service.js";
+import { createHotelService, deleteHotelService, updateHotelService, listPublicMapHotels } from "../../services/hotels/hotel-service.js";
 import { createAuditLog } from "../../services/audit/audit-log-service.js";
 import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
 import { AUDIT_ENTITIES } from "../../constants/audit/audit-entities.js";
@@ -23,6 +23,10 @@ export const getAllHotels = asyncHandler(async (req, res) => {
     Hotel.countDocuments(filter),
   ]);
   res.status(200).json({ success: true, total, page, limit, hotels });
+});
+
+export const getPublicMapHotels = asyncHandler(async (_req, res) => {
+  res.status(200).json({ success: true, data: await listPublicMapHotels() });
 });
 
 export const getHotelById = asyncHandler(async (req, res) => {

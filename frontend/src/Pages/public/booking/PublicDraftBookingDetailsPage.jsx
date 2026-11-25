@@ -860,7 +860,6 @@ export default function PublicDraftBookingDetailsPage() {
                 {travelers.map((traveler, index) => (
                   <TravelerReviewCard
                     key={
-                      traveler.travelerId ||
                       traveler._id ||
                       `traveler-${index}`
                     }

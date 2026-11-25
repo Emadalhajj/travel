@@ -5,6 +5,7 @@ import {
   faUser,
   faGlobe,
   faRightFromBracket,
+  faGauge,
 } from "@fortawesome/free-solid-svg-icons";
 import { Link, useNavigate } from "react-router-dom";
 import { useDispatch } from "react-redux";
@@ -87,58 +88,29 @@ export default function Header() {
             )}
           </Nav>
 
-        {/* ✅ أيقونات ويمين الهيدر */}
+          {/* ✅ أيقونات ويمين الهيدر */}
           <div className="d-flex flex-wrap align-items-center gap-3 position-relative">
-          {currentUser && (
-            <Nav.Link
-              as={Link}
-              to="/my-bookings"
-              className="btn btn-info text-white"
-            >
-              {t("myOrders")}
-            </Nav.Link>
-          )}
+            {currentUser && (
+              <Nav.Link
+                as={Link}
+                to="/my-bookings"
+                className="btn btn-info text-white"
+              >
+                {t("myOrders")}
+              </Nav.Link>
+            )}
 
-          {/* ✅ إذا كان المستخدم لم يسجل دخول، نعرض زر Login */}
+            {currentUser && (
+              <span className="text-white fw-bold">
+                {t("welcome")} {user?.username}
+              </span>
+            )}
 
-          {!currentUser ? (
-            <Nav.Link as={Link} to="/authpage">
-              {t("SignIn")}
-            </Nav.Link>
-          ) : (
-            <span className="text-white fw-bold">
-              {t("welcome")} {user?.username}
-            </span>
-          )}
+            {currentUser && <NotificationBell />}
 
-          {/* صورة المستخدم */}
-          {currentUser?.profileImage ? (
-            <Image
-              key={currentUser.profileImage}
-              src={formatImagePath(currentUser.profileImage)}
-              alt={t("profileImage", "صورة الملف الشخصي")}
-              width={40}
-              height={40}
-              roundedCircle
-              onClick={() => navigate("/profile")}
-              className="cursor-pointer"
-            />
-          ) : currentUser ? (
-            <button
-              type="button"
-              className="border-0 bg-transparent p-0 text-white"
-              aria-label={t("profile", "Profile")}
-              onClick={() => navigate("/profile")}
-            >
-              <FontAwesomeIcon icon={faUser} className="fs-5" />
-            </button>
-          ) : null}
+            {/* ShoppingCart */}
 
-          {currentUser && <NotificationBell />}
-
-          {/* ShoppingCart */}
-
-          {/* <div className="position-relative">
+            {/* <div className="position-relative">
             <FontAwesomeIcon
               onClick={() => navigate("/cartPage")}
               icon={faShoppingCart}
@@ -163,28 +135,84 @@ export default function Header() {
             )}
           </div> */}
 
-          <button
-            type="button"
-            onClick={toggleLanguage}
-            className="d-flex align-items-center gap-1 border-0 bg-transparent p-0 fw-bold text-white"
-            aria-label={lang === "ar" ? "Switch to English" : "التبديل إلى العربية"}
-          >
-            <FontAwesomeIcon icon={faGlobe} className="fs-5" />
-            <span>{i18n.language === "ar" ? "AR" : "EN"}</span>
-          </button>
-
-          {currentUser && (
             <button
               type="button"
-              onClick={handleLogout}
-              className="border-0 bg-transparent p-0 text-white"
-              aria-label={t("logout")}
+              onClick={toggleLanguage}
+              className="d-flex align-items-center gap-1 border-0 bg-transparent p-0 fw-bold text-white"
+              aria-label={
+                lang === "ar" ? "Switch to English" : "التبديل إلى العربية"
+              }
             >
-              <FontAwesomeIcon icon={faRightFromBracket} className="fs-5" />
+              <FontAwesomeIcon icon={faGlobe} className="fs-5" />
+              <span>{i18n.language === "ar" ? "AR" : "EN"}</span>
             </button>
-          )}
+
+            {currentUser && (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="border-0 bg-transparent p-0 text-white"
+                aria-label={t("logout")}
+              >
+                <FontAwesomeIcon icon={faRightFromBracket} className="fs-5" />
+              </button>
+            )}
           </div>
         </Navbar.Collapse>
+
+        <div className="d-flex align-items-center gap-3 ms-3">
+          {isAdmin && (
+            <Nav.Link
+              as={Link}
+              to="/admin"
+              className="p-1 text-white"
+              aria-label={lang === "ar" ? "لوحة الإدارة" : "Admin dashboard"}
+              title={lang === "ar" ? "لوحة الإدارة" : "Admin dashboard"}
+            >
+              <FontAwesomeIcon
+                icon={faGauge}
+                className="fs-5"
+                aria-hidden="true"
+              />
+            </Nav.Link>
+          )}
+          <Nav.Link
+            as={Link}
+            to={currentUser ? "/profile" : "/authpage"}
+            className="d-flex align-items-center gap-2 p-1 text-white"
+            aria-label={
+              currentUser
+                ? t("profile", "الملف الشخصي")
+                : lang === "ar"
+                  ? "تسجيل الدخول أو إنشاء حساب"
+                  : "Sign in or create an account"
+            }
+            title={
+              currentUser
+                ? t("profile", "الملف الشخصي")
+                : lang === "ar"
+                  ? "تسجيل الدخول أو إنشاء حساب"
+                  : "Sign in or create an account"
+            }
+          >
+            {currentUser?.profileImage ? (
+              <Image
+                src={formatImagePath(currentUser.profileImage)}
+                alt=""
+                width={36}
+                height={36}
+                roundedCircle
+              />
+            ) : (
+              <FontAwesomeIcon
+                icon={faUser}
+                className="fs-5"
+                aria-hidden="true"
+              />
+            )}
+            {!currentUser && <span>{t("SignIn")}</span>}
+          </Nav.Link>
+        </div>
       </Container>
     </Navbar>
   );

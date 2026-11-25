@@ -1,74 +1,657 @@
-import fs from "fs";
-import path from "path";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import PublicBookingPaymentPage from "./PublicBookingPaymentPage";
 
-test("manual pending approval uses the existing refresh-safe payment result route", () => {
-  const pageSource = fs.readFileSync(
-    path.join(__dirname, "PublicBookingPaymentPage.jsx"),
-    "utf8",
-  );
-  const appSource = fs.readFileSync(
-    path.join(__dirname, "../../../app/App.tsx"),
-    "utf8",
-  );
+let mockDraft;
+let mockConfigurations;
+let mockInitializeResult;
+let mockCurrentUser;
+const mockDispatch = jest.fn();
+const mockNavigate = jest.fn();
+const mockAcceptTerms = jest.fn();
+const mockInitializePayment = jest.fn((payload) => ({
+  type: "payment/initialize",
+  isPaymentInitialization: true,
+  payload,
+}));
+const mockToastError = jest.fn();
+const mockLoadStripe = jest.fn();
+const mockEnsurePublicDraftBooking = jest.fn((...args) => ({
+  type: "draft/load",
+  payload: args,
+}));
+const mockFetchPaymentConfigurations = jest.fn((payload) => ({
+  type: "config/load",
+  payload,
+}));
 
-  expect(pageSource).toContain('result.action === "PENDING_APPROVAL"');
-  expect(pageSource).toContain("/result?transactionId=${encodeURIComponent(");
-  expect(pageSource).not.toContain("/pending/${result.paymentTransactionId}");
-  expect(appSource).toContain('path="/booking/payment/:draftId/result"');
+jest.mock("react-redux", () => ({
+  useDispatch: () => mockDispatch,
+  useSelector: (selector) => selector({ auth: { currentUser: mockCurrentUser } }),
+}));
+jest.mock("react-router-dom", () => ({
+  ...jest.requireActual("react-router-dom"),
+  useNavigate: () => mockNavigate,
+  useParams: () => ({ draftId: "draft-1" }),
+  Link: ({ to, children, ...props }) => (
+    <a href={to} {...props}>
+      {children}
+    </a>
+  ),
+}));
+jest.mock("react-toastify", () => ({
+  toast: { error: (...args) => mockToastError(...args), success: jest.fn() },
+}));
+jest.mock("@stripe/stripe-js", () => ({
+  loadStripe: (...args) => mockLoadStripe(...args),
+}));
+jest.mock("@stripe/react-stripe-js", () => ({
+  EmbeddedCheckoutProvider: ({ children }) => <div>{children}</div>,
+  EmbeddedCheckout: () => <div>Stripe checkout</div>,
+}));
+jest.mock(
+  "../../../Components/common/feedback/LoadingOverlay",
+  () => () => null,
+);
+jest.mock("../../../Components/common/feedback/ErrorOverlay", () => () => null);
+jest.mock("../../../Components/layout/PageHeader", () => () => null);
+jest.mock(
+  "../../../Components/shared/booking/BookingProgressTimeline",
+  () => () => null,
+);
+jest.mock("../../../Components/common/CopyableValue", () => () => null);
+jest.mock("../../../redux/public/bookingSlice", () => ({
+  ensurePublicDraftBooking: (...args) => mockEnsurePublicDraftBooking(...args),
+  selectPublicDraftBooking: () => mockDraft,
+  selectPublicDraftError: () => null,
+  selectPublicDraftLoading: () => false,
+}));
+jest.mock("../../../redux/public/publicPaymentConfigurationSlice", () => ({
+  fetchPublicPaymentConfigurations: (...args) => mockFetchPaymentConfigurations(...args),
+  selectPublicPaymentConfigurations: () => mockConfigurations,
+  selectPublicPaymentConfigurationsError: () => null,
+  selectPublicPaymentConfigurationsLoading: () => false,
+}));
+jest.mock("../../../redux/public/publicPaymentSlice", () => ({
+  clearPublicPaymentError: jest.fn(() => ({ type: "payment/clear" })),
+  initializePublicPayment: (...args) => mockInitializePayment(...args),
+}));
+jest.mock("../../../services/api/public/paymentApi", () => ({
+  apiVerifyPublicProviderPayment: jest.fn(),
+}));
+jest.mock("../../../services/api/public/bookingApi", () => ({
+  apiAcceptDraftTerms: (...args) => mockAcceptTerms(...args),
+  apiApplyDraftCoupon: jest.fn(),
+  apiRemoveDraftCoupon: jest.fn(),
+}));
+
+const createDraft = () => ({
+  _id: "draft-1",
+  bookingContext: "SERVICE",
+  serviceType: "EXTRA_SERVICE",
+  currency: "SAR",
+  travelers: [],
+  data: {},
+  pricing: { version: 2, total: 100, currency: "SAR" },
+  policyContract: {
+    componentCancellationPolicies: [],
+    legalDocuments: {
+      terms: { version: "terms-v1", contentEn: "Terms" },
+      privacy: { version: "privacy-v1", contentEn: "Privacy" },
+    },
+  },
 });
 
-test("Stripe checkout renders inline on the payment page", () => {
-  const pageSource = fs.readFileSync(
-    path.join(__dirname, "PublicBookingPaymentPage.jsx"),
-    "utf8",
-  );
-
-  expect(pageSource).toContain("<EmbeddedCheckout />");
-  expect(pageSource).toContain('result.action === "EMBEDDED_CHECKOUT"');
-  expect(pageSource).toContain('aria-label={isArabic ? "إتمام الدفع الآمن" : "Secure Payment"}');
-  expect(pageSource).not.toContain("متابعة الدفع الآمن");
-  expect(pageSource).not.toContain("Continue to secure payment");
-  expect(pageSource).not.toContain('import Modal from "react-bootstrap/Modal"');
-  expect(pageSource).not.toContain("paymentModalOpen");
-  expect(pageSource).toContain("await apiVerifyPublicProviderPayment(");
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockInitializePayment.mockImplementation((payload) => ({
+    type: "payment/initialize",
+    isPaymentInitialization: true,
+    payload,
+  }));
+  mockEnsurePublicDraftBooking.mockImplementation((...args) => ({
+    type: "draft/load",
+    payload: args,
+  }));
+  mockFetchPaymentConfigurations.mockImplementation((payload) => ({
+    type: "config/load",
+    payload,
+  }));
+  cleanup();
+  window.history.replaceState({}, "", "/booking/payment/draft-1");
+  localStorage.setItem("lang", "en");
+  mockDraft = createDraft();
+  mockConfigurations = [];
+  mockCurrentUser = { _id: "customer-1" };
+  mockInitializeResult = {};
+  mockAcceptTerms.mockResolvedValue({});
+  mockLoadStripe.mockResolvedValue({ id: "stripe" });
+  mockDispatch.mockImplementation(() => ({
+    unwrap: async () => ({ data: mockInitializeResult }),
+  }));
 });
 
-test("online initialization is event-driven and guarded without an effect", () => {
-  const pageSource = fs.readFileSync(
-    path.join(__dirname, "PublicBookingPaymentPage.jsx"),
-    "utf8",
-  );
-  const embeddedBranch = pageSource.slice(
-    pageSource.indexOf('result.action === "EMBEDDED_CHECKOUT"'),
-    pageSource.indexOf('result.action === "REDIRECT"'),
+const bankTransferConfiguration = {
+  _id: "bank-configuration",
+  configurationType: "BANK_ACCOUNT",
+  paymentMethodCode: "BANK_TRANSFER",
+  bankAccounts: [
+    {
+      _id: "bank-account-1",
+      bankNameEn: "Test Bank",
+      beneficiaryName: "Travel Platform",
+      iban: "SA0000000000000000000000",
+    },
+  ],
+};
+
+test("uses the authenticated eligibility request scope and keeps CREDIT out of the guest request", async () => {
+  render(<PublicBookingPaymentPage />);
+
+  await waitFor(() =>
+    expect(mockFetchPaymentConfigurations).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authenticated: true,
+        userScope: "customer-1",
+        amount: 100,
+      }),
+    ),
   );
 
-  expect(pageSource).toContain("void handleContinuePayment({");
-  expect(pageSource).toContain("handlePolicyAcceptanceChange");
-  expect(pageSource).toContain("paymentInitializationInFlight.current");
-  expect(pageSource).toContain("if (!acceptedPolicies)");
-  expect(pageSource).toContain("group.code !== PUBLIC_PAYMENT_GROUPS.ONLINE");
-  expect(pageSource).toContain("selectedGroupCode === PUBLIC_PAYMENT_GROUPS.ONLINE");
-  expect(pageSource).toContain("dispatch(\n        initializePublicPayment({");
-  expect(pageSource).not.toContain("autoInitializedConfigurationId");
-  expect(embeddedBranch).toContain("setEmbeddedPayment({");
-  expect(embeddedBranch).not.toContain("navigate(");
+  cleanup();
+  mockCurrentUser = null;
+  render(<PublicBookingPaymentPage />);
+
+  await waitFor(() =>
+    expect(mockFetchPaymentConfigurations).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authenticated: false,
+        userScope: "guest",
+      }),
+    ),
+  );
 });
 
-test("a resumable Stripe EXISTING_PAYMENT response never navigates to result", () => {
-  const pageSource = fs.readFileSync(
-    path.join(__dirname, "PublicBookingPaymentPage.jsx"),
-    "utf8",
+test("CREDIT explains the pending approval lifecycle and never treats it as a successful payment", async () => {
+  mockConfigurations = [{
+    _id: "credit-configuration",
+    configurationType: "MANUAL",
+    paymentMethodCode: "CREDIT",
+  }];
+  mockInitializeResult = {
+    action: "PENDING_APPROVAL",
+    paymentTransactionId: "credit-request-1",
+  };
+  render(<PublicBookingPaymentPage />);
+
+  fireEvent.click(screen.getByRole("button", { name: /Pay Later/i }));
+  expect(
+    screen.getByText(/require administrative approval/i),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Continue Payment" }));
+
+  await waitFor(() =>
+    expect(mockNavigate).toHaveBeenCalledWith(
+      "/booking/payment/draft-1/result?transactionId=credit-request-1",
+    ),
   );
-  const existingBranch = pageSource.slice(
-    pageSource.indexOf('result.action === "EXISTING_PAYMENT"'),
-    pageSource.indexOf('result.action === "EMBEDDED_CHECKOUT"'),
+});
+
+test.each([
+  {
+    name: "an existing CREDIT request awaiting approval",
+    status: "PENDING_APPROVAL",
+    paymentMethodCode: "CREDIT",
+    providerCode: "",
+  },
+  {
+    name: "an existing HyperPay transaction still processing",
+    status: "PROCESSING",
+    paymentMethodCode: "CARD",
+    providerCode: "HYPERPAY",
+  },
+  {
+    name: "an existing Stripe transaction that cannot be resumed in this selection",
+    status: "PROCESSING",
+    paymentMethodCode: "CARD",
+    providerCode: "STRIPE",
+  },
+])("routes $name to its current status without starting another payment", async (existing) => {
+  mockConfigurations = [
+    {
+      _id: "credit-configuration",
+      configurationType: "MANUAL",
+      paymentMethodCode: "CREDIT",
+    },
+  ];
+  mockInitializeResult = {
+    action: "EXISTING_PAYMENT",
+    paymentTransactionId: "existing-transaction-1",
+    ...existing,
+  };
+  render(<PublicBookingPaymentPage />);
+
+  fireEvent.click(screen.getByRole("button", { name: /Pay Later/i }));
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Continue Payment" }));
+
+  await waitFor(() =>
+    expect(mockNavigate).toHaveBeenCalledWith(
+      "/booking/payment/draft-1/result?transactionId=existing-transaction-1&existingPayment=true&requestedMethod=CREDIT",
+      { replace: true },
+    ),
+  );
+  expect(mockInitializePayment).toHaveBeenCalledTimes(1);
+  expect(mockToastError).not.toHaveBeenCalled();
+});
+
+test("shows a clear error for unsupported initialization actions", async () => {
+  mockConfigurations = [
+    {
+      _id: "credit-configuration",
+      configurationType: "MANUAL",
+      paymentMethodCode: "CREDIT",
+    },
+  ];
+  mockInitializeResult = { action: "UNSUPPORTED_ACTION" };
+  render(<PublicBookingPaymentPage />);
+
+  fireEvent.click(screen.getByRole("button", { name: /Pay Later/i }));
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Continue Payment" }));
+
+  await waitFor(() =>
+    expect(mockToastError).toHaveBeenCalledWith(
+      "The payment initialization result is unsupported. Retry or check the payment status.",
+    ),
+  );
+  expect(mockNavigate).not.toHaveBeenCalled();
+});
+
+test("a CREDIT eligibility error clears the stale choice and reloads the server-filtered options", async () => {
+  mockConfigurations = [{
+    _id: "credit-configuration",
+    configurationType: "MANUAL",
+    paymentMethodCode: "CREDIT",
+  }];
+  mockDispatch.mockImplementation((action) => {
+    if (action?.isPaymentInitialization) {
+      return {
+        unwrap: async () => {
+          throw {
+            response: {
+              data: {
+                code: "CREDIT_NOT_ELIGIBLE",
+                message: "Credit is no longer available.",
+              },
+            },
+          };
+        },
+      };
+    }
+    return { unwrap: async () => ({ data: mockInitializeResult }) };
+  });
+  render(<PublicBookingPaymentPage />);
+
+  fireEvent.click(screen.getByRole("button", { name: /Pay Later/i }));
+  fireEvent.click(screen.getByRole("checkbox"));
+  const continueButton = screen.getByRole("button", { name: "Continue Payment" });
+  await waitFor(() => expect(continueButton.disabled).toBe(false));
+  fireEvent.click(continueButton);
+
+  await waitFor(() => expect(mockInitializePayment).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(window.location.search).toBe(""));
+  expect(screen.getByRole("button", { name: /Pay Later/i }).className)
+    .toContain("border-slate-200");
+  expect(mockToastError).toHaveBeenCalledWith("Credit is no longer available.");
+  expect(mockFetchPaymentConfigurations).toHaveBeenCalledTimes(2);
+});
+
+test("manual payment navigates to the refresh-safe result route after acceptance", async () => {
+  mockConfigurations = [
+    {
+      _id: "cash-configuration",
+      configurationType: "MANUAL",
+      paymentMethodCode: "CASH",
+    },
+  ];
+  mockInitializeResult = {
+    action: "PENDING_APPROVAL",
+    paymentTransactionId: "transaction/with space",
+  };
+  render(<PublicBookingPaymentPage />);
+
+  const policyCheckbox = screen.getByRole("checkbox");
+  fireEvent.click(policyCheckbox);
+  await waitFor(() => expect(policyCheckbox.checked).toBe(true));
+  fireEvent.click(screen.getByRole("button", { name: /Cash Payment/i }));
+  const continueButton = screen.getByRole("button", {
+    name: "Continue Payment",
+  });
+  await waitFor(() => expect(continueButton.disabled).toBe(false));
+  fireEvent.click(continueButton);
+
+  await waitFor(() => {
+    expect(mockNavigate).toHaveBeenCalledWith(
+      "/booking/payment/draft-1/result?transactionId=transaction%2Fwith%20space",
+    );
+  });
+  expect(mockAcceptTerms).toHaveBeenCalledWith(
+    expect.objectContaining({ draftId: "draft-1", accepted: true }),
+  );
+});
+
+test("bank transfer opens the proof page instead of the payment result page", async () => {
+  mockConfigurations = [bankTransferConfiguration];
+  mockInitializeResult = {
+    action: "BANK_TRANSFER",
+    paymentTransactionId: "transfer-1",
+  };
+  render(<PublicBookingPaymentPage />);
+
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: /Bank Transfer/i }));
+  fireEvent.click(screen.getByRole("radio", { name: "Select Test Bank" }));
+  const continueButton = screen.getByRole("button", {
+    name: "Continue Bank Transfer",
+  });
+  await waitFor(() => expect(continueButton.disabled).toBe(false));
+  fireEvent.click(continueButton);
+
+  await waitFor(() =>
+    expect(mockNavigate).toHaveBeenCalledWith(
+      "/booking/payment/draft-1/bank-transfer/transfer-1",
+    ),
+  );
+  expect(mockNavigate).not.toHaveBeenCalledWith(
+    expect.stringContaining("/result"),
+  );
+});
+
+test("online payment renders the embedded checkout instead of navigating away", async () => {
+  mockConfigurations = [
+    {
+      _id: "card-configuration",
+      configurationType: "PROVIDER",
+      paymentMethodCode: "CARD",
+    },
+  ];
+  mockInitializeResult = {
+    action: "EMBEDDED_CHECKOUT",
+    paymentTransactionId: "transaction-1",
+    publishableKey: "pk_test_safe",
+    clientSecret: "secret_test_safe",
+  };
+  render(<PublicBookingPaymentPage />);
+
+  const policyCheckbox = screen.getByRole("checkbox");
+  fireEvent.click(policyCheckbox);
+  await waitFor(() => expect(policyCheckbox.checked).toBe(true));
+  fireEvent.click(screen.getByRole("button", { name: /Electronic Payment/i }));
+
+  expect(await screen.findByLabelText("Secure Payment")).toBeTruthy();
+  expect(screen.getByText("Stripe checkout")).toBeTruthy();
+  expect(mockLoadStripe).toHaveBeenCalledWith("pk_test_safe");
+  expect(mockNavigate).not.toHaveBeenCalled();
+});
+
+test("a 409 legal acceptance failure clears local consent and prevents payment initialization", async () => {
+  mockConfigurations = [
+    {
+      _id: "cash-configuration",
+      configurationType: "MANUAL",
+      paymentMethodCode: "CASH",
+    },
+  ];
+  mockAcceptTerms.mockRejectedValue({
+    response: {
+      data: {
+        code: "TERMS_ACCEPTANCE_STALE",
+        message: "The terms changed; please review them again.",
+      },
+    },
+  });
+  render(<PublicBookingPaymentPage />);
+  fireEvent.click(screen.getByRole("button", { name: /Cash Payment/i }));
+  const policyCheckbox = screen.getByRole("checkbox");
+  fireEvent.click(policyCheckbox);
+  const continueButton = screen.getByRole("button", {
+    name: "Continue Payment",
+  });
+  await waitFor(() => expect(continueButton.disabled).toBe(false));
+  fireEvent.click(continueButton);
+  await waitFor(() => expect(screen.getByRole("checkbox").checked).toBe(false));
+  expect(mockToastError).toHaveBeenCalledWith(
+    "The terms changed; please review them again.",
+  );
+  expect(mockEnsurePublicDraftBooking).toHaveBeenCalledWith("draft-1", {
+    force: true,
+  });
+  expect(mockInitializePayment).not.toHaveBeenCalled();
+});
+
+test("a transient consent API failure clears local approval and permits an explicit successful retry", async () => {
+  mockConfigurations = [
+    {
+      _id: "cash-configuration",
+      configurationType: "MANUAL",
+      paymentMethodCode: "CASH",
+    },
+  ];
+  mockAcceptTerms
+    .mockRejectedValueOnce(new Error("Network unavailable"))
+    .mockResolvedValueOnce({});
+  render(<PublicBookingPaymentPage />);
+
+  fireEvent.click(screen.getByRole("button", { name: /Cash Payment/i }));
+  const policyCheckbox = screen.getByRole("checkbox");
+  fireEvent.click(policyCheckbox);
+  const continueButton = screen.getByRole("button", {
+    name: "Continue Payment",
+  });
+  await waitFor(() => expect(continueButton.disabled).toBe(false));
+  fireEvent.click(continueButton);
+
+  await waitFor(() => expect(policyCheckbox.checked).toBe(false));
+  expect(mockToastError).toHaveBeenCalledWith("Network unavailable");
+  expect(mockInitializePayment).not.toHaveBeenCalled();
+
+  fireEvent.click(policyCheckbox);
+  await waitFor(() => expect(policyCheckbox.checked).toBe(true));
+  fireEvent.click(continueButton);
+
+  await waitFor(() => expect(mockInitializePayment).toHaveBeenCalledTimes(1));
+  expect(mockAcceptTerms).toHaveBeenCalledTimes(2);
+});
+
+test("preserves a CARD selection through legal terms and browser Back without storing payment data", async () => {
+  mockConfigurations = [
+    {
+      _id: "card-configuration",
+      configurationType: "PROVIDER",
+      paymentMethodCode: "CARD",
+    },
+  ];
+  render(<PublicBookingPaymentPage />);
+
+  fireEvent.click(screen.getByRole("button", { name: /Electronic Payment/i }));
+  const termsLink = screen.getByRole("link", { name: /Terms & Conditions/i });
+  expect(termsLink.getAttribute("href")).toBe(
+    "/booking/payment/draft-1/legal-terms?paymentGroup=ONLINE&paymentConfiguration=card-configuration#terms",
+  );
+  expect(termsLink.getAttribute("href")).not.toContain("clientSecret");
+
+  cleanup();
+  window.history.replaceState(
+    {},
+    "",
+    "/booking/payment/draft-1?paymentGroup=ONLINE&paymentConfiguration=card-configuration",
+  );
+  render(<PublicBookingPaymentPage />);
+
+  fireEvent.click(screen.getByRole("checkbox"));
+  await waitFor(() =>
+    expect(mockInitializePayment).toHaveBeenCalledWith(
+      expect.objectContaining({ configurationId: "card-configuration" }),
+    ),
+  );
+});
+
+test("preserves the selected bank account through legal terms and restores it from browser Back", async () => {
+  mockConfigurations = [bankTransferConfiguration];
+  render(<PublicBookingPaymentPage />);
+
+  fireEvent.click(screen.getByRole("button", { name: /Bank Transfer/i }));
+  expect(screen.getByRole("radio", { name: "Select Test Bank" }).checked).toBe(
+    true,
+  );
+  expect(window.location.search).toBe(
+    "?paymentGroup=BANK_TRANSFER&paymentConfiguration=bank-configuration&bankAccount=bank-account-1",
   );
 
-  expect(existingBranch).toContain('existingProvider === "STRIPE"');
-  expect(existingBranch).toContain('["INITIATED", "PROCESSING"]');
-  expect(existingBranch).toContain("setPaymentContractError({");
-  expect(existingBranch.indexOf("return;")).toBeLessThan(
-    existingBranch.indexOf("navigate("),
+  cleanup();
+  window.history.replaceState(
+    {},
+    "",
+    "/booking/payment/draft-1?paymentGroup=BANK_TRANSFER&paymentConfiguration=bank-configuration&bankAccount=bank-account-1",
   );
+  render(<PublicBookingPaymentPage />);
+
+  expect(screen.getByRole("radio", { name: "Select Test Bank" }).checked).toBe(
+    true,
+  );
+});
+
+test("clears a restored payment selection that is no longer available", async () => {
+  window.history.replaceState(
+    {},
+    "",
+    "/booking/payment/draft-1?paymentGroup=ONLINE&paymentConfiguration=removed-configuration",
+  );
+  mockConfigurations = [
+    {
+      _id: "cash-configuration",
+      configurationType: "MANUAL",
+      paymentMethodCode: "CASH",
+    },
+  ];
+  render(<PublicBookingPaymentPage />);
+
+  await waitFor(() =>
+    expect(mockToastError).toHaveBeenCalledWith(
+      "Your previously selected payment method is no longer available for this booking.",
+    ),
+  );
+  expect(window.location.search).toBe("");
+});
+
+test("a stale response after a successful consent write clears consent, refreshes the contract, and requires a new acceptance", async () => {
+  mockConfigurations = [
+    {
+      _id: "cash-configuration",
+      configurationType: "MANUAL",
+      paymentMethodCode: "CASH",
+    },
+  ];
+  render(<PublicBookingPaymentPage />);
+
+  fireEvent.click(screen.getByRole("button", { name: /Cash Payment/i }));
+  const policyCheckbox = screen.getByRole("checkbox");
+  fireEvent.click(policyCheckbox);
+  const continueButton = screen.getByRole("button", {
+    name: "Continue Payment",
+  });
+  await waitFor(() => expect(continueButton.disabled).toBe(false));
+  let paymentDispatches = 0;
+  mockDispatch.mockImplementation(() => {
+    paymentDispatches += 1;
+    if (paymentDispatches === 1) {
+      return {
+        unwrap: async () => {
+          throw {
+            response: {
+              data: {
+                code: "TERMS_ACCEPTANCE_STALE",
+                message: "The terms changed; please review them again.",
+              },
+            },
+          };
+        },
+      };
+    }
+    if (paymentDispatches === 2) {
+      return Promise.resolve({ meta: { requestStatus: "fulfilled" } });
+    }
+    return {
+      unwrap: async () => ({
+        data: { action: "PENDING_APPROVAL", paymentTransactionId: "tx-1" },
+      }),
+    };
+  });
+  fireEvent.click(continueButton);
+
+  await waitFor(() => expect(mockInitializePayment).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.getByRole("checkbox").checked).toBe(false));
+  expect(mockAcceptTerms).toHaveBeenCalledTimes(1);
+  expect(mockInitializePayment).toHaveBeenCalledTimes(1);
+  expect(mockEnsurePublicDraftBooking).toHaveBeenCalledWith("draft-1", {
+    force: true,
+  });
+
+  fireEvent.click(policyCheckbox);
+  await waitFor(() => expect(continueButton.disabled).toBe(false));
+  fireEvent.click(continueButton);
+  await waitFor(() => expect(mockInitializePayment).toHaveBeenCalledTimes(2));
+  expect(mockAcceptTerms).toHaveBeenCalledTimes(2);
+});
+
+test("a failed legal-contract refresh keeps payment disabled until the customer can refresh the terms", async () => {
+  mockConfigurations = [
+    {
+      _id: "cash-configuration",
+      configurationType: "MANUAL",
+      paymentMethodCode: "CASH",
+    },
+  ];
+  render(<PublicBookingPaymentPage />);
+
+  fireEvent.click(screen.getByRole("button", { name: /Cash Payment/i }));
+  const policyCheckbox = screen.getByRole("checkbox");
+  fireEvent.click(policyCheckbox);
+  const continueButton = screen.getByRole("button", {
+    name: "Continue Payment",
+  });
+  await waitFor(() => expect(continueButton.disabled).toBe(false));
+  let paymentDispatches = 0;
+  mockDispatch.mockImplementation(() => {
+    paymentDispatches += 1;
+    if (paymentDispatches === 1) {
+      return {
+        unwrap: async () => {
+          throw {
+            response: {
+              data: {
+                code: "TERMS_ACCEPTANCE_REQUIRED",
+                message: "Terms acceptance is required.",
+              },
+            },
+          };
+        },
+      };
+    }
+    return Promise.resolve({ meta: { requestStatus: "rejected" } });
+  });
+  fireEvent.click(continueButton);
+
+  await waitFor(() => expect(screen.getByRole("checkbox").disabled).toBe(true));
+  expect(screen.getByRole("alert").textContent).toContain(
+    "The terms changed or could not be refreshed",
+  );
+  expect(continueButton.disabled).toBe(true);
 });

@@ -28,3 +28,78 @@ test("keeps pricing-period routing inside the save flow", async () => {
     "pricing.pricingPeriods": "Periods overlap",
   });
 });
+
+test("maps generated attachment errors to the attachment field", async () => {
+  const apiError = {
+    message: "Invalid attachment URL",
+    response: {
+      data: {
+        errors: { "newAttachments[0].url": "Attachment URL is invalid" },
+      },
+    },
+  };
+  const dispatch = jest.fn(() => ({ unwrap: () => Promise.reject(apiError) }));
+  const setFormErrors = jest.fn();
+  const handleSave = createHandleSave({
+    dispatch,
+    createAction: jest.fn((payload) => ({ type: "create", payload })),
+    formConfig: {
+      commonFields: [{ name: "attachments", type: "file-attachment" }],
+    },
+    toast: { success: jest.fn() },
+    setFormErrors,
+    useFormData: false,
+  });
+
+  await handleSave({}, { formMode: "create" });
+
+  expect(setFormErrors).toHaveBeenCalledWith({
+    attachments: "Attachment URL is invalid",
+  });
+});
+
+test("shows backend errors for unknown fields in the form alert", async () => {
+  const apiError = {
+    message: "Invalid server-generated field",
+    response: {
+      data: { errors: { "serverField.deep": "Invalid generated value" } },
+    },
+  };
+  const dispatch = jest.fn(() => ({ unwrap: () => Promise.reject(apiError) }));
+  const setFormErrors = jest.fn();
+  const handleSave = createHandleSave({
+    dispatch,
+    createAction: jest.fn((payload) => ({ type: "create", payload })),
+    formConfig: { commonFields: [{ name: "name", type: "text" }] },
+    toast: { success: jest.fn() },
+    setFormErrors,
+    useFormData: false,
+  });
+
+  await handleSave({}, { formMode: "create" });
+
+  expect(setFormErrors).toHaveBeenCalledWith({
+    _form: "Invalid generated value",
+  });
+});
+
+test("keeps the backend message when a rejected thunk provides a data string", async () => {
+  const dispatch = jest.fn(() => ({
+    unwrap: () => Promise.reject({ data: 'قيمة الحقل "data" غير صحيحة' }),
+  }));
+  const setFormErrors = jest.fn();
+  const handleSave = createHandleSave({
+    dispatch,
+    createAction: jest.fn((payload) => ({ type: "create", payload })),
+    formConfig: { commonFields: [{ name: "name", type: "text" }] },
+    toast: { success: jest.fn() },
+    setFormErrors,
+    useFormData: false,
+  });
+
+  await handleSave({}, { formMode: "create" });
+
+  expect(setFormErrors).toHaveBeenCalledWith({
+    _form: 'قيمة الحقل "data" غير صحيحة',
+  });
+});

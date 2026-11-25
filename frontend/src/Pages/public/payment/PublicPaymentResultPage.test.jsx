@@ -286,6 +286,99 @@ test.each(["PENDING_VERIFICATION", "PENDING_REVIEW"])(
   },
 );
 
+test("shows a CREDIT pending approval request without presenting payment success", async () => {
+  jest.useFakeTimers();
+  apiGetPaymentStatus.mockResolvedValue({
+    status: "PENDING_APPROVAL",
+    paymentMethodCode: "CREDIT",
+  });
+  renderPage();
+
+  expect(
+    await screen.findByText("Your pay-later request was received"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/No amount has been collected and the booking is not confirmed yet/i),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Payment completed successfully")).toBeNull();
+
+  await advanceTimers(9000);
+  expect(apiGetPaymentStatus).toHaveBeenCalledTimes(1);
+});
+
+test("keeps a CREDIT transaction reported as PROCESSING unresolved without claiming payment success", async () => {
+  jest.useFakeTimers();
+  apiGetPaymentStatus.mockResolvedValue({
+    status: "PROCESSING",
+    paymentMethodCode: "CREDIT",
+  });
+  renderPage();
+
+  expect(
+    await screen.findByText("Pay-later request status is unresolved"),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Check status again" })).toBeInTheDocument();
+  expect(screen.queryByText("Payment completed successfully")).toBeNull();
+  await advanceTimers(3000);
+  expect(apiGetPaymentStatus).toHaveBeenCalledTimes(1);
+});
+
+test("shows an existing bank transfer awaiting proof with a continuation action", async () => {
+  apiGetPaymentStatus.mockResolvedValue({
+    status: "PENDING_PROOF",
+    paymentMethodCode: "BANK_TRANSFER",
+  });
+  renderPage();
+
+  expect(
+    await screen.findByText("Bank transfer proof is still required"),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Continue bank transfer" }));
+  expect(screen.getByRole("heading", { name: "Payment page" })).toBeInTheDocument();
+});
+
+test("shows CREDIT approval without implying that the debt was collected", async () => {
+  apiGetPaymentStatus.mockResolvedValue({
+    status: "APPROVED_PENDING_COLLECTION",
+    paymentMethodCode: "CREDIT",
+    bookingId: "booking-credit-1",
+  });
+  renderPage();
+
+  expect(await screen.findByText("Pay-later request approved")).toBeInTheDocument();
+  expect(screen.getByText(/No money has been collected yet/)).toBeInTheDocument();
+  expect(screen.queryByText("Payment completed successfully")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "View booking" }));
+  expect(screen.getByRole("heading", { name: "Booking page" })).toBeInTheDocument();
+});
+
+test("does not automatically poll or imply payment success for CREDIT PROCESSING", async () => {
+  jest.useFakeTimers();
+  apiGetPaymentStatus.mockResolvedValue({
+    status: "PROCESSING",
+    paymentMethodCode: "CREDIT",
+  });
+  renderPage();
+
+  expect(await screen.findByText("Pay-later request status is unresolved")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Check status again" })).toBeInTheDocument();
+  expect(screen.queryByText("Payment completed successfully")).toBeNull();
+  await advanceTimers(9000);
+  expect(apiGetPaymentStatus).toHaveBeenCalledTimes(1);
+});
+
+test("shows CASH PENDING_APPROVAL as awaiting review without reporting payment success", async () => {
+  apiGetPaymentStatus.mockResolvedValue({
+    status: "PENDING_APPROVAL",
+    paymentMethodCode: "CASH",
+  });
+  renderPage();
+
+  expect(await screen.findByText("Payment request is awaiting approval")).toBeInTheDocument();
+  expect(screen.queryByText("Payment completed successfully")).toBeNull();
+  expect(screen.getByRole("button", { name: "Refresh status" })).toBeInTheDocument();
+});
+
 test.each([
   {
     language: "en",
@@ -331,6 +424,26 @@ test.each([
   await waitFor(() => expect(apiGetPaymentStatus).toHaveBeenCalledTimes(2));
   await advanceTimers(9000);
   expect(apiGetPaymentStatus).toHaveBeenCalledTimes(2);
+});
+
+test("explains that a prior CARD transaction is shown instead of the selected CREDIT request", async () => {
+  apiGetPaymentStatus.mockResolvedValue({
+    status: "PROCESSING",
+    paymentMethodCode: "CARD",
+    providerCode: "HYPERPAY",
+  });
+  renderPage({
+    path: "/booking/payment/draft-1/result?transactionId=txn-1&existingPayment=true&requestedMethod=CREDIT",
+  });
+
+  expect(
+    await screen.findByText(
+      "Your Pay later request was not started. An existing Card transaction is shown instead of creating another payment.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/Existing transaction status: PROCESSING · HYPERPAY/)).toBeInTheDocument();
+  expect(screen.getByText("Payment is being verified or processed")).toBeInTheDocument();
+  expect(screen.queryByText("Payment completed successfully")).toBeNull();
 });
 
 test("manual AUTHORIZED refresh continues into the existing captured flow", async () => {

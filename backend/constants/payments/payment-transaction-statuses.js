@@ -19,6 +19,8 @@ export const PAYMENT_TRANSACTION_STATUSES = Object.freeze({
   PENDING: "pending",
   PENDING_PROOF: "pending_proof",
   PENDING_APPROVAL: "pending_approval",
+  // CREDIT only: administratively approved debt; no money has been captured.
+  APPROVED_PENDING_COLLECTION: "approved_pending_collection",
   PENDING_VERIFICATION: "pending_verification",
   PENDING_REVIEW: "pending_review",
   PROCESSING: "processing",

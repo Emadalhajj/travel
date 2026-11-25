@@ -41,6 +41,36 @@ const getGeneralErrorField = (message, formConfig) => {
   return "_form";
 };
 
+const mapBackendErrorsToForm = (errors, formConfig) => {
+  const configuredFields = getConfiguredFieldNames(formConfig);
+  const mapped = {};
+  const unmapped = [];
+
+  Object.entries(errors || {}).forEach(([rawPath, message]) => {
+    const path = String(rawPath).replace(/\[(\d+)\]/g, ".$1");
+    const formField = path.startsWith("newAttachments.")
+      ? "attachments"
+      : path.startsWith("newImages.")
+        ? "images"
+        : path;
+
+    if (configuredFields.has(formField)) {
+      mapped[formField] = mapped[formField]
+        ? `${mapped[formField]}\n${message}`
+        : message;
+    } else {
+      unmapped.push(message);
+    }
+  });
+
+  if (unmapped.length) {
+    mapped._form = [...(mapped._form ? [mapped._form] : []), ...unmapped].join(
+      "\n",
+    );
+  }
+  return mapped;
+};
+
 export const createHandleSave = ({
   dispatch,
   createAction,
@@ -138,6 +168,7 @@ export const createHandleSave = ({
         "حدث خطأ";
 
       let backendErrors = extractFieldErrors(err, { fallbackMessage: message });
+      backendErrors = mapBackendErrorsToForm(backendErrors, formConfig);
       const generalMessage = backendErrors._form;
       const generalErrorField = getGeneralErrorField(
         `${message || ""} ${generalMessage || ""}`,
@@ -155,7 +186,7 @@ export const createHandleSave = ({
       setFormErrors?.(backendErrors);
       onError?.(err);
 
-    //   toast.error(message);
+      //   toast.error(message);
     } finally {
       setLoading?.(false);
     }

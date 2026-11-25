@@ -4,6 +4,9 @@ import Booking from "../../models/booking/booking-model.js";
 import PaymentTransaction from "../../models/payments/paymentTransaction-model.js";
 import AppError from "../../utils/AppError.js";
 import { FINANCIAL_EVENT_TYPES } from "../../constants/payments/payment-financial-events.js";
+import { PAYMENT_METHOD_CODES } from "../../constants/payments/payment-method-codes.js";
+import { PAYMENT_TRANSACTION_STATUSES } from "../../constants/payments/payment-transaction-statuses.js";
+import { CREDIT_APPROVAL_STATUSES } from "../../constants/payments/credit-constants.js";
 import { getFulfillmentSteps } from "../../constants/booking/booking-fulfillment.js";
 import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
 import { AUDIT_ENTITIES } from "../../constants/audit/audit-entities.js";
@@ -36,6 +39,13 @@ const firstNightAmount = (pricing) => round(
 );
 
 const percentageAmount = (amount, percentage) => round(amount * Number(percentage || 0) / 100);
+const refundAfterVerifiedExternalFees = (amount, rule, evidence) => {
+  const before = rule?.refundType === "LESS_EXTERNAL_FEES" ? amount : percentageAmount(amount, rule?.refundValue);
+  const deductExternalFees = rule?.refundType === "LESS_EXTERNAL_FEES" || Boolean(rule?.deductVerifiedExternalFees);
+  if (deductExternalFees && !evidence) return { before, externalFees: 0, refundable: 0, requiresEvidence: true };
+  const externalFees = deductExternalFees ? round(evidence.externalFees) : 0;
+  return { before, externalFees, refundable: round(Math.max(0, before - externalFees)), requiresEvidence: false };
+};
 
 const componentResult = ({ booking, pricing, componentPolicy, requestedAt, origin,
   noShow, approvedResolution, packageBooking }) => {
@@ -73,23 +83,32 @@ const componentResult = ({ booking, pricing, componentPolicy, requestedAt, origi
     if (!fulfillment) return { ...base, eligible: false, blockedReason: "FULFILLMENT_STATE_MISSING" };
     const steps = getFulfillmentSteps("VISA");
     if (steps.indexOf(fulfillment.currentStep) >= steps.indexOf("VISA_ISSUED")) {
-      const before = percentageAmount(gross, policy.atOrAfterFulfillmentStep?.refundValue);
+      const rule = policy.atOrAfterFulfillmentStep || {};
+      const evidence = rule.deductVerifiedExternalFees ? confirmedEvidence(booking, componentPolicy) : null;
+      const refund = refundAfterVerifiedExternalFees(gross, rule, evidence);
+      if (refund.requiresEvidence) return { ...base, eligible: false, blockedReason: "COST_ASSESSMENT_REQUIRED" };
       return {
         ...base,
-        eligible: before > 0,
-        blockedReason: before > 0 ? "" : "VISA_ALREADY_ISSUED",
-        refundableBeforeDeductions: before,
-        penalties: round(gross - before),
-        refundableAmount: before,
-        retainedAmount: round(gross - before),
+        eligible: refund.refundable > 0,
+        blockedReason: refund.refundable > 0 ? "" : "VISA_ALREADY_ISSUED",
+        refundableBeforeDeductions: refund.before,
+        penalties: round(gross - refund.before),
+        externalFees: refund.externalFees,
+        refundableAmount: refund.refundable,
+        retainedAmount: round(gross - refund.refundable),
       };
     }
-    const evidence = confirmedEvidence(booking, componentPolicy);
-    if (!evidence) return { ...base, eligible: false, blockedReason: "COST_ASSESSMENT_REQUIRED" };
-    const externalFees = round(evidence.externalFees);
-    return { ...base, refundableBeforeDeductions: gross, externalFees,
-      refundableAmount: round(Math.max(0, gross - externalFees)),
-      retainedAmount: round(Math.min(gross, externalFees)) };
+    const rule = policy.beforeFulfillmentStep || {};
+    const evidence = (rule.refundType === "LESS_EXTERNAL_FEES" || rule.deductVerifiedExternalFees)
+      ? confirmedEvidence(booking, componentPolicy) : null;
+    const refund = refundAfterVerifiedExternalFees(gross, rule, evidence);
+    if (refund.requiresEvidence) return { ...base, eligible: false, blockedReason: "COST_ASSESSMENT_REQUIRED" };
+    return { ...base,
+      eligible: refund.refundable > 0,
+      blockedReason: refund.refundable > 0 ? "" : "VISA_REFUND_NOT_ALLOWED",
+      refundableBeforeDeductions: refund.before,
+      penalties: round(gross - refund.before), externalFees: refund.externalFees,
+      refundableAmount: refund.refundable, retainedAmount: round(gross - refund.refundable) };
   }
 
   if (serviceType === "EXTRA_SERVICE") {
@@ -174,6 +193,12 @@ const financialTotals = (transactions = [], currency) => {
   return { grossPaid: round(captured), alreadyRefunded: round(refunded) };
 };
 
+const approvedCreditTransaction = (transactions = []) => transactions.find((transaction) =>
+  String(transaction?.methodCode || "").toUpperCase() === PAYMENT_METHOD_CODES.CREDIT &&
+  String(transaction?.status || "") === PAYMENT_TRANSACTION_STATUSES.APPROVED_PENDING_COLLECTION &&
+  String(transaction?.credit?.approvalStatus || "") === CREDIT_APPROVAL_STATUSES.APPROVED,
+);
+
 export const calculateCancellationEntitlement = ({ booking, paymentTransactions = [],
   requestedAt = new Date(), origin = "CUSTOMER", reason = "", noShow = false,
   approvedResolution = "", calculatedAt = new Date() }) => {
@@ -208,18 +233,27 @@ export const calculateCancellationEntitlement = ({ booking, paymentTransactions 
   const componentBlocking = breakdown.find((item) => ["COST_ASSESSMENT_REQUIRED", "FULFILLMENT_STATE_MISSING",
     "POLICY_ANCHOR_MISSING"].includes(item.blockedReason));
   const { grossPaid, alreadyRefunded } = financialTotals(paymentTransactions, currency);
+  const creditTransaction = approvedCreditTransaction(paymentTransactions);
+  const isCreditSettlement = Boolean(creditTransaction);
+  const creditTotalAmount = round(breakdown.reduce((sum, item) => sum + item.grossPaid, 0));
   const ineligible = breakdown.find((item) => !item.eligible);
   const blockedReason = componentBlocking?.blockedReason || ineligible?.blockedReason ||
-    (grossPaid <= 0 ? "CONFIRMED_CAPTURE_EVIDENCE_REQUIRED" : "");
+    (!isCreditSettlement && grossPaid <= 0 ? "CONFIRMED_CAPTURE_EVIDENCE_REQUIRED" : "");
   const refundableBeforeDeductions = round(breakdown.reduce((sum, item) => sum + item.refundableBeforeDeductions, 0));
   const penalties = round(breakdown.reduce((sum, item) => sum + item.penalties, 0));
   const externalFees = round(breakdown.reduce((sum, item) => sum + item.externalFees, 0));
   const supplierCosts = round(breakdown.reduce((sum, item) => sum + item.supplierCosts, 0));
   const totalEntitlement = round(breakdown.reduce((sum, item) => sum + item.refundableAmount, 0));
+  const policyRetainedAmount = round(breakdown.reduce((sum, item) => sum + item.retainedAmount, 0));
   const remainingPaid = round(Math.max(0, grossPaid - alreadyRefunded));
   const refundNow = blockedReason ? 0 : round(Math.max(0,
     Math.min(remainingPaid, totalEntitlement - alreadyRefunded)));
-  const retainedAmount = round(Math.max(0, grossPaid - alreadyRefunded - refundNow));
+  const retainedAmount = isCreditSettlement
+    ? policyRetainedAmount
+    : round(Math.max(0, grossPaid - alreadyRefunded - refundNow));
+  const creditRemainingDebt = isCreditSettlement
+    ? round(Math.max(0, retainedAmount - remainingPaid))
+    : 0;
   return {
     requestedAt: at,
     origin: normalizedOrigin,
@@ -237,6 +271,11 @@ export const calculateCancellationEntitlement = ({ booking, paymentTransactions 
     refundableAmount: refundNow,
     refundNow,
     retainedAmount,
+    isCreditSettlement,
+    creditTotalAmount: isCreditSettlement ? creditTotalAmount : 0,
+    creditRemainingDebt,
+    creditRefundDue: isCreditSettlement ? refundNow : 0,
+    creditRefundConfirmed: alreadyRefunded,
     currency,
     breakdown,
     policyVersions: [...new Set(breakdown.map((item) => item.policyVersion))].sort(),

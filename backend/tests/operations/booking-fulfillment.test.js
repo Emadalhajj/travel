@@ -37,19 +37,20 @@ test("uses a service-specific workflow", () => {
 
 test("rejects an explicit unknown fulfillment service type", () => {
   assert.throws(
-    () => validateFulfillmentTransition({
-      booking: {
-        bookingStatus: "confirmed",
-        paymentStatus: "paid",
-        fulfillment: {
-          serviceType: "UNKNOWN_SERVICE",
-          status: "in_progress",
-          currentStep: "REQUEST_RECEIVED",
+    () =>
+      validateFulfillmentTransition({
+        booking: {
+          bookingStatus: "confirmed",
+          paymentStatus: "paid",
+          fulfillment: {
+            serviceType: "UNKNOWN_SERVICE",
+            status: "in_progress",
+            currentStep: "REQUEST_RECEIVED",
+          },
         },
-      },
-      nextStep: "IN_PROGRESS",
-      status: "in_progress",
-    }),
+        nextStep: "IN_PROGRESS",
+        status: "in_progress",
+      }),
     ({ message, field }) =>
       message === "INVALID_FULFILLMENT_SERVICE_TYPE" && field === "serviceType",
   );
@@ -57,29 +58,41 @@ test("rejects an explicit unknown fulfillment service type", () => {
 
 test("rejects skipped fulfillment steps", () => {
   assert.throws(
-    () => validateFulfillmentTransition({
-      booking: {
-        paymentStatus: "paid",
-        fulfillment: { serviceType: "FLIGHT", status: "in_progress", currentStep: "PAYMENT_RECEIVED" },
-      },
-      nextStep: "TICKET_ISSUED",
-      status: "in_progress",
-    }),
-    ({ message, field }) => message === "INVALID_FULFILLMENT_TRANSITION" && field === "currentStep",
+    () =>
+      validateFulfillmentTransition({
+        booking: {
+          paymentStatus: "paid",
+          fulfillment: {
+            serviceType: "FLIGHT",
+            status: "in_progress",
+            currentStep: "PAYMENT_RECEIVED",
+          },
+        },
+        nextStep: "TICKET_ISSUED",
+        status: "in_progress",
+      }),
+    ({ message, field }) =>
+      message === "INVALID_FULFILLMENT_TRANSITION" && field === "currentStep",
   );
 });
 
 test("rejects operational progress before payment", () => {
   assert.throws(
-    () => validateFulfillmentTransition({
-      booking: {
-        paymentStatus: "pending",
-        fulfillment: { serviceType: "HOTEL", status: "pending", currentStep: "REQUEST_RECEIVED" },
-      },
-      nextStep: "AVAILABILITY_CHECK",
-      status: "in_progress",
-    }),
-    ({ message, field }) => message === "FULFILLMENT_PAYMENT_REQUIRED" && field === "paymentStatus",
+    () =>
+      validateFulfillmentTransition({
+        booking: {
+          paymentStatus: "pending",
+          fulfillment: {
+            serviceType: "HOTEL",
+            status: "pending",
+            currentStep: "REQUEST_RECEIVED",
+          },
+        },
+        nextStep: "AVAILABILITY_CHECK",
+        status: "in_progress",
+      }),
+    ({ message, field }) =>
+      message === "FULFILLMENT_PAYMENT_REQUIRED" && field === "paymentStatus",
   );
 });
 
@@ -101,14 +114,19 @@ test("allows action-required to resume in progress on the same step", () => {
 
 test("does not allow completed before the last workflow step", () => {
   assert.throws(
-    () => validateFulfillmentTransition({
-      booking: {
-        paymentStatus: "paid",
-        fulfillment: { serviceType: "FLIGHT", status: "in_progress", currentStep: "TICKET_ISSUED" },
-      },
-      nextStep: "TICKET_ISSUED",
-      status: "completed",
-    }),
+    () =>
+      validateFulfillmentTransition({
+        booking: {
+          paymentStatus: "paid",
+          fulfillment: {
+            serviceType: "FLIGHT",
+            status: "in_progress",
+            currentStep: "TICKET_ISSUED",
+          },
+        },
+        nextStep: "TICKET_ISSUED",
+        status: "completed",
+      }),
     ({ message }) => message === "INVALID_FULFILLMENT_TRANSITION",
   );
 });
@@ -116,27 +134,40 @@ test("does not allow completed before the last workflow step", () => {
 test("failed and cancelled are terminal and cannot skip a step while being set", () => {
   const base = {
     paymentStatus: "paid",
-    fulfillment: { serviceType: "HOTEL", status: "in_progress", currentStep: "AVAILABILITY_CHECK" },
-  };
-  assert.doesNotThrow(() => validateFulfillmentTransition({
-    booking: base,
-    nextStep: "AVAILABILITY_CHECK",
-    status: "failed",
-  }));
-  assert.throws(() => validateFulfillmentTransition({
-    booking: base,
-    nextStep: "BOOKING_REQUESTED",
-    status: "cancelled",
-  }));
-  assert.throws(
-    () => validateFulfillmentTransition({
-      booking: {
-        paymentStatus: "paid",
-        fulfillment: { serviceType: "HOTEL", status: "failed", currentStep: "AVAILABILITY_CHECK" },
-      },
-      nextStep: "AVAILABILITY_CHECK",
+    fulfillment: {
+      serviceType: "HOTEL",
       status: "in_progress",
+      currentStep: "AVAILABILITY_CHECK",
+    },
+  };
+  assert.doesNotThrow(() =>
+    validateFulfillmentTransition({
+      booking: base,
+      nextStep: "AVAILABILITY_CHECK",
+      status: "failed",
     }),
+  );
+  assert.throws(() =>
+    validateFulfillmentTransition({
+      booking: base,
+      nextStep: "BOOKING_REQUESTED",
+      status: "cancelled",
+    }),
+  );
+  assert.throws(
+    () =>
+      validateFulfillmentTransition({
+        booking: {
+          paymentStatus: "paid",
+          fulfillment: {
+            serviceType: "HOTEL",
+            status: "failed",
+            currentStep: "AVAILABILITY_CHECK",
+          },
+        },
+        nextStep: "AVAILABILITY_CHECK",
+        status: "in_progress",
+      }),
     ({ message }) => message === "FULFILLMENT_TERMINAL",
   );
 });
@@ -151,7 +182,8 @@ test("failure requires a reason and records it in the fulfillment state", async 
       dependencies: { findBooking: async () => booking },
     }),
     ({ message, field }) =>
-      message === "FULFILLMENT_ACTION_REASON_REQUIRED" && field === "actionRequiredReason",
+      message === "FULFILLMENT_ACTION_REASON_REQUIRED" &&
+      field === "actionRequiredReason",
   );
   let stored;
   await updateBookingFulfillmentService({
@@ -182,7 +214,13 @@ test("identifies an exact repeated administrative request as idempotent", () => 
     actionRequiredReason: "Upload a clear passport copy",
   };
   assert.equal(isSameFulfillment(state, { ...state }), true);
-  assert.equal(isSameFulfillment(state, { ...state, actionRequiredReason: "Different request" }), false);
+  assert.equal(
+    isSameFulfillment(state, {
+      ...state,
+      actionRequiredReason: "Different request",
+    }),
+    false,
+  );
 });
 
 const BOOKING_ID = "507f1f77bcf86cd799439011";
@@ -203,6 +241,34 @@ const baseBooking = () => ({
   },
 });
 
+test("allows operational progress for approved and reserved credit", async () => {
+  const booking = { ...baseBooking(), paymentStatus: "pending" };
+  let creditLookupCount = 0;
+  const result = await updateBookingFulfillmentService({
+    bookingId: BOOKING_ID,
+    nextStep: "AVAILABILITY_CHECK",
+    status: "in_progress",
+    dependencies: {
+      findBooking: async () => booking,
+      findApprovedCreditPayment: async () => {
+        creditLookupCount += 1;
+        return true;
+      },
+      compareAndSetBooking: async (_filter, update) => ({
+        ...booking,
+        __v: 4,
+        fulfillment: update.$set.fulfillment,
+      }),
+      createBookingLog: async () => {},
+      createAudit: async () => {},
+      notify: async () => {},
+    },
+  });
+
+  assert.equal(creditLookupCount, 1);
+  assert.equal(result.currentStep, "AVAILABILITY_CHECK");
+});
+
 test("an exact retry does not write booking, log, audit, or notification twice", async () => {
   const calls = { cas: 0, log: 0, audit: 0, notify: 0 };
   const result = await updateBookingFulfillmentService({
@@ -211,10 +277,18 @@ test("an exact retry does not write booking, log, audit, or notification twice",
     status: "in_progress",
     dependencies: {
       findBooking: async () => baseBooking(),
-      compareAndSetBooking: async () => { calls.cas += 1; },
-      createBookingLog: async () => { calls.log += 1; },
-      createAudit: async () => { calls.audit += 1; },
-      notify: async () => { calls.notify += 1; },
+      compareAndSetBooking: async () => {
+        calls.cas += 1;
+      },
+      createBookingLog: async () => {
+        calls.log += 1;
+      },
+      createAudit: async () => {
+        calls.audit += 1;
+      },
+      notify: async () => {
+        calls.notify += 1;
+      },
     },
   });
   assert.equal(result.currentStep, "REQUEST_RECEIVED");
@@ -236,9 +310,15 @@ test("a successful compare-and-set writes one log and one audit", async () => {
         __v: 4,
         fulfillment: update.$set.fulfillment,
       }),
-      createBookingLog: async () => { calls.log += 1; },
-      createAudit: async () => { calls.audit += 1; },
-      notify: async () => { throw new Error("notification should not run for this step"); },
+      createBookingLog: async () => {
+        calls.log += 1;
+      },
+      createAudit: async () => {
+        calls.audit += 1;
+      },
+      notify: async () => {
+        throw new Error("notification should not run for this step");
+      },
     },
   });
   assert.deepEqual(calls, { log: 1, audit: 1 });
@@ -255,21 +335,29 @@ test("a concurrent identical winner is treated as an idempotent success by the l
     dependencies: {
       findBooking: async () => {
         reads += 1;
-        return reads === 1 ? original : {
-          ...original,
-          __v: 4,
-          fulfillment: {
-            ...original.fulfillment,
-            status: "in_progress",
-            currentStep: "AVAILABILITY_CHECK",
-            actionRequiredReason: "",
-          },
-        };
+        return reads === 1
+          ? original
+          : {
+              ...original,
+              __v: 4,
+              fulfillment: {
+                ...original.fulfillment,
+                status: "in_progress",
+                currentStep: "AVAILABILITY_CHECK",
+                actionRequiredReason: "",
+              },
+            };
       },
       compareAndSetBooking: async () => null,
-      createBookingLog: async () => { calls.log += 1; },
-      createAudit: async () => { calls.audit += 1; },
-      notify: async () => { calls.notify += 1; },
+      createBookingLog: async () => {
+        calls.log += 1;
+      },
+      createAudit: async () => {
+        calls.audit += 1;
+      },
+      notify: async () => {
+        calls.notify += 1;
+      },
     },
   });
   assert.equal(result.currentStep, "AVAILABILITY_CHECK");
@@ -294,22 +382,42 @@ test("customer action response is ownership-scoped and resumes the same step", a
     bookingId: BOOKING_ID,
     userId: booking.user,
     note: "Attached",
-    files: [{ filename: "safe.pdf", originalname: "document.pdf", mimetype: "application/pdf", size: 12 }],
+    files: [
+      {
+        filename: "safe.pdf",
+        originalname: "document.pdf",
+        mimetype: "application/pdf",
+        size: 12,
+      },
+    ],
     dependencies: {
-      findBooking: async (filter) => { ownershipFilter = filter; return booking; },
+      findBooking: async (filter) => {
+        ownershipFilter = filter;
+        return booking;
+      },
       compareAndSetBooking: async (_filter, update) => {
         updatePayload = update;
         return { ...booking, fulfillment: update.$set.fulfillment };
       },
-      createBookingLog: async () => { calls.log += 1; },
-      createAudit: async () => { calls.audit += 1; },
+      createBookingLog: async () => {
+        calls.log += 1;
+      },
+      createAudit: async () => {
+        calls.audit += 1;
+      },
     },
   });
   assert.equal(String(ownershipFilter.user), String(booking.user));
-  assert.equal(updatePayload.$set.fulfillment.currentStep, "AVAILABILITY_CHECK");
+  assert.equal(
+    updatePayload.$set.fulfillment.currentStep,
+    "AVAILABILITY_CHECK",
+  );
   assert.equal(result.status, "in_progress");
   assert.equal(result.customerAction.status, "submitted");
-  assert.match(result.customerAction.documents[0].url, /private-files\/booking-actions/);
+  assert.match(
+    result.customerAction.documents[0].url,
+    /private-files\/booking-actions/,
+  );
   assert.deepEqual(calls, { log: 1, audit: 1 });
 });
 
@@ -318,7 +426,11 @@ test("repeated customer submission after success is idempotent", async () => {
     ...baseBooking(),
     fulfillment: {
       ...baseBooking().fulfillment,
-      customerAction: { status: "submitted", submittedAt: new Date(), documents: [] },
+      customerAction: {
+        status: "submitted",
+        submittedAt: new Date(),
+        documents: [],
+      },
     },
   };
   let writes = 0;
@@ -328,9 +440,15 @@ test("repeated customer submission after success is idempotent", async () => {
     note: "Repeated",
     dependencies: {
       findBooking: async () => booking,
-      compareAndSetBooking: async () => { writes += 1; },
-      createBookingLog: async () => { writes += 1; },
-      createAudit: async () => { writes += 1; },
+      compareAndSetBooking: async () => {
+        writes += 1;
+      },
+      createBookingLog: async () => {
+        writes += 1;
+      },
+      createAudit: async () => {
+        writes += 1;
+      },
     },
   });
   assert.equal(result.customerAction.status, "submitted");

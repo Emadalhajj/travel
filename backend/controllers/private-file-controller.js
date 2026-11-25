@@ -8,6 +8,7 @@ import Voucher from "../models/voucher-model.js";
 import Hotel from "../models/hotels/hotel-model.js";
 import PrivateDocument from "../models/private-document-model.js";
 import AppError from "../utils/AppError.js";
+import { resolveServiceDocumentStorageFile } from "../services/operations/service-document-storage-service.js";
 
 const ADMIN_ROLES = new Set(["admin", "superAdmin"]);
 
@@ -33,18 +34,19 @@ const sendPrivateFile = ({ res, folder, filename, downloadName }) => {
 export const downloadPaymentProof = async (req, res, next) => {
   try {
     const filename = safeFilename(req.params.filename);
-    const accessFilter = ADMIN_ROLES.has(req.user.role) ? {} : { user: req.user._id };
+    const isAdmin = ADMIN_ROLES.has(req.user.role);
+    const accessFilter = isAdmin ? {} : { user: req.user._id };
+    const attachmentFilter = isAdmin
+      ? [{ "proofAttachments.publicId": filename }, { "proofAttachments.url": { $regex: `${filename.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$` } }, { "payoutAttachments.publicId": filename }, { "payoutAttachments.url": { $regex: `${filename.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$` } }]
+      : [{ "proofAttachments.publicId": filename }, { "proofAttachments.url": { $regex: `${filename.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$` } }];
     const transaction = await PaymentTransaction.findOne({
       _id: req.params.transactionId,
       isDeleted: { $ne: true },
       ...accessFilter,
-      $or: [
-        { "proofAttachments.publicId": filename },
-        { "proofAttachments.url": { $regex: `${filename.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$` } },
-      ],
-    }).select("proofAttachments").lean();
+      $or: attachmentFilter,
+    }).select("proofAttachments payoutAttachments").lean();
     if (!transaction) throw new AppError("DOCUMENT_NOT_FOUND", 404);
-    const attachment = transaction.proofAttachments?.find((item) =>
+    const attachment = [...(transaction.proofAttachments || []), ...(isAdmin ? transaction.payoutAttachments || [] : [])].find((item) =>
       item.publicId === filename || String(item.url || "").endsWith(`/${filename}`),
     );
     return sendPrivateFile({
@@ -145,13 +147,12 @@ export const downloadServiceDocument = async (req, res, next) => {
       String(item._id) === String(req.params.documentId),
     );
     if (!document) throw new AppError("DOCUMENT_NOT_FOUND", 404);
-    const filename = safeFilename(document.storageName);
-    return sendPrivateFile({
-      res,
-      folder: "service-documents",
-      filename,
-      downloadName: document.originalName,
+    const file = await resolveServiceDocumentStorageFile({
+      storageName: document.storageName,
     });
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.download(file.filePath, document.originalName || file.storageName);
   } catch (error) {
     return next(error);
   }

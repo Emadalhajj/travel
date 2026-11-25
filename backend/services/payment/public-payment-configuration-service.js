@@ -6,6 +6,9 @@ import {
 } from "./providers/payment-provider-factory.js";
 import { isPublicBankAccountOperational } from "./payment-operational-policy.js";
 import { isPaymentConfigurationAllowedForSection } from "./payment-section-policy.js";
+import { getCreditEligibilityForDisplayService } from "./credit-account-service.js";
+import { PAYMENT_METHOD_CODES } from "../../constants/payments/payment-method-codes.js";
+import { assertAdvanceBalanceEligibleService } from "./advance-balance-service.js";
 
 const createServiceError = (message, statusCode = 400) => {
   const error = new Error(message);
@@ -191,6 +194,7 @@ export const getPublicPaymentConfigurationsService = async ({
   sectionCode,
   currency = "SAR",
   amount,
+  userId = null,
 }) => {
   if (!sectionCode) {
     throw createServiceError("sectionCode is required");
@@ -231,7 +235,7 @@ export const getPublicPaymentConfigurationsService = async ({
     ).map((method) => method.code),
   );
 
-  return keepConfigurationsWithActiveMethods(configurations, activeMethodCodes)
+  const candidates = keepConfigurationsWithActiveMethods(configurations, activeMethodCodes)
     .filter(isPaymentConfigurationAllowedForSection)
     .filter((configuration) => isAmountAllowed(configuration, amount))
     .filter((configuration) => {
@@ -253,6 +257,30 @@ export const getPublicPaymentConfigurationsService = async ({
       }
 
       return configuration.configurationType === "MANUAL";
-    })
-    .map(serializeConfiguration);
+    });
+
+  const eligibility = userId
+    ? await getCreditEligibilityForDisplayService({ userId, sectionCode, currency })
+    : { eligible: false };
+
+  const creditFiltered = candidates
+    // Generic public configuration remains safe for unauthenticated callers:
+    // CREDIT is disclosed only through the authenticated eligibility view.
+    .filter((configuration) =>
+      configuration.paymentMethodCode !== PAYMENT_METHOD_CODES.CREDIT || eligibility.eligible,
+    );
+
+  const eligibleConfigurations = [];
+  for (const configuration of creditFiltered) {
+    if (configuration.paymentMethodCode === PAYMENT_METHOD_CODES.ADVANCE_BALANCE) {
+      if (!userId) continue;
+      try {
+        await assertAdvanceBalanceEligibleService({ userId, configuration, currency, amount });
+      } catch (_error) {
+        continue;
+      }
+    }
+    eligibleConfigurations.push(configuration);
+  }
+  return eligibleConfigurations.map(serializeConfiguration);
 };

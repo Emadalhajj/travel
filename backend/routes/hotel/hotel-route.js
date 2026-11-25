@@ -9,6 +9,7 @@ import {
 
 import {
   getAllHotels,
+  getPublicMapHotels,
   getHotelById,
   createHotel,
   updateHotel,
@@ -36,7 +37,8 @@ const uploadAndParse = [
 
 const HotelsRoute = express.Router();
 
-//public routes
+HotelsRoute.get("/hotels/public/map", getPublicMapHotels);
+// Admin routes
 HotelsRoute.get("/hotels", protect, authorize("admin", "superAdmin"), getAllHotels);
 HotelsRoute.get("/hotel/:id", protect, authorize("admin", "superAdmin"), getHotelById);
 

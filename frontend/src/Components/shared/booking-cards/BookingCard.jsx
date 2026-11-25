@@ -1,6 +1,6 @@
 // import BookingStatusBadge from "./BookingStatusBadge";
 import ActionButton from "../../common/buttons/ActionButton";
-import { formatDate } from "../../../Utils/dateUtils";
+import { formatDateTime } from "../../../Utils/dateUtils";
 import BookingFulfillmentTimeline from "../booking/BookingFulfillmentTimeline";
 import StatusBadge from "../common/StatusBadge";
 
@@ -49,7 +49,7 @@ export default function BookingCard({ booking, onView, isArabic = true, t }) {
 
           <p className="text-sm text-gray-500 mt-1">
             {t?.("createdAt", "تاريخ الإنشاء") || "تاريخ الإنشاء"}:{" "}
-            {formatDate(booking?.createdAt, { isArabic })}
+            {formatDateTime(booking?.createdAt, { isArabic })}
           </p>
           {isFlight && (
             <p className="text-sm font-semibold text-emerald-700 mt-1">

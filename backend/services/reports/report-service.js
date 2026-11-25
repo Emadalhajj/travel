@@ -2,6 +2,9 @@ import mongoose from "mongoose";
 
 import Booking from "../../models/booking/booking-model.js";
 import PaymentTransaction from "../../models/payments/paymentTransaction-model.js";
+import AdvanceBalanceAccount from "../../models/payments/advance-balance-account-model.js";
+import AdvanceBalanceLedger from "../../models/payments/advance-balance-ledger-model.js";
+import User from "../../models/user-model.js";
 import AuditLog from "../../models/audit/audit-log-model.js";
 import AppError from "../../utils/AppError.js";
 import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from "../../constants/currencies.js";
@@ -19,6 +22,12 @@ import { deriveAttentionRequired } from "../operations/booking-operations-servic
 import {
   FINANCIAL_EVENT_TYPES,
 } from "../../constants/payments/payment-financial-events.js";
+import { PAYMENT_TRANSACTION_PURPOSES } from "../../constants/payments/payment-transaction-purposes.js";
+import { ADVANCE_BALANCE_ENTRY_TYPES } from "../../constants/payments/advance-balance-constants.js";
+import { COMMERCIAL_ACCOUNT_TYPES } from "../../constants/payments/credit-eligibility-constants.js";
+import { SALES_CHANNELS } from "../../constants/booking/sales-attribution.js";
+import { buildPagination } from "../../utils/Builders/buildPagination.js";
+import { listCreditDebtMonitoringService } from "../payment/credit-account-service.js";
 import {
   classifyLegacyFinancialEvidence,
   FINANCIAL_EVIDENCE_CLASSIFICATIONS,
@@ -42,6 +51,7 @@ const PENDING_TRANSACTION_STATUSES = new Set([
   PAYMENT_TRANSACTION_STATUSES.PENDING,
   PAYMENT_TRANSACTION_STATUSES.PENDING_PROOF,
   PAYMENT_TRANSACTION_STATUSES.PENDING_APPROVAL,
+  PAYMENT_TRANSACTION_STATUSES.APPROVED_PENDING_COLLECTION,
   PAYMENT_TRANSACTION_STATUSES.PENDING_VERIFICATION,
   PAYMENT_TRANSACTION_STATUSES.PENDING_REVIEW,
   PAYMENT_TRANSACTION_STATUSES.PROCESSING,
@@ -59,6 +69,14 @@ export const REPORT_BOOKING_SOURCES = Object.freeze([
 export const REPORT_SERVICE_TYPES = Object.freeze([
   "ACCOMMODATION", "TRIP", "FLIGHT", "TRANSPORT", "VISA",
   "ZIYARAT", "EXTRA_SERVICE", "VEHICLE_RENTAL",
+]);
+export const CORE_ANALYTICS_CONTRACT_VERSION = "analytics-core-v1";
+export const ANALYTICS_GRANULARITIES = Object.freeze({
+  DAILY: "DAILY",
+  MONTHLY: "MONTHLY",
+});
+export const EXTENDED_ANALYTICS_DOMAINS = Object.freeze([
+  "ADVANCE_BALANCES", "PRODUCTS", "PARTIES", "OPERATIONS", "SALES_ATTRIBUTION",
 ]);
 
 const PRODUCT_SERVICE_TYPES = Object.freeze({
@@ -131,6 +149,7 @@ const parseDate = (value, field, endOfDay = false) => {
 export const normalizeReportFilters = ({
   dateFrom,
   dateTo,
+  currency,
   bookingStatus,
   paymentStatus,
   paymentMethod,
@@ -138,7 +157,13 @@ export const normalizeReportFilters = ({
   bookingSource,
   serviceType,
   fulfillmentStatus,
+  salesAgentId,
+  salesChannel,
 } = {}) => {
+  const normalizedCurrency = String(currency || "").trim().toUpperCase();
+  if (normalizedCurrency && !SUPPORTED_CURRENCIES.includes(normalizedCurrency)) {
+    throw new AppError("INVALID_CURRENCY", 400, "currency");
+  }
   if (bookingStatus && !BOOKING_STATUS_LIST.includes(bookingStatus)) {
     throw new AppError("INVALID_BOOKING_STATUS", 400, "bookingStatus");
   }
@@ -151,6 +176,13 @@ export const normalizeReportFilters = ({
   }
   if (programId && !mongoose.Types.ObjectId.isValid(programId)) {
     throw new AppError("INVALID_PROGRAM_ID", 400, "programId");
+  }
+  if (salesAgentId && !mongoose.Types.ObjectId.isValid(salesAgentId)) {
+    throw new AppError("INVALID_SALES_AGENT_ID", 400, "salesAgentId");
+  }
+  const normalizedSalesChannel = String(salesChannel || "").trim().toUpperCase();
+  if (normalizedSalesChannel && ![...Object.values(SALES_CHANNELS), "UNATTRIBUTED"].includes(normalizedSalesChannel)) {
+    throw new AppError("INVALID_SALES_CHANNEL", 400, "salesChannel");
   }
   const normalizedBookingSource = String(bookingSource || "").trim().toUpperCase();
   if (normalizedBookingSource && !REPORT_BOOKING_SOURCES.includes(normalizedBookingSource)) {
@@ -172,6 +204,7 @@ export const normalizeReportFilters = ({
   return {
     dateFrom: from,
     dateTo: to,
+    currency: normalizedCurrency,
     bookingStatus: bookingStatus || "",
     paymentStatus: paymentStatus || "",
     paymentMethod: normalizedMethod,
@@ -179,11 +212,58 @@ export const normalizeReportFilters = ({
     bookingSource: normalizedBookingSource,
     serviceType: normalizedServiceType,
     fulfillmentStatus: normalizedFulfillmentStatus,
+    salesAgentId: salesAgentId || "",
+    salesChannel: normalizedSalesChannel,
   };
+};
+
+// Analytics is intentionally date-bounded. Booking indicators use Booking.createdAt,
+// while cash indicators use financialEvents.occurredAt; the response documents that
+// distinction instead of presenting the two as one historical timeline.
+export const normalizeCoreAnalyticsFilters = (rawFilters = {}, { now = new Date() } = {}) => {
+  const filters = normalizeReportFilters(rawFilters);
+  const granularity = String(rawFilters.granularity || ANALYTICS_GRANULARITIES.DAILY).trim().toUpperCase();
+  if (!Object.values(ANALYTICS_GRANULARITIES).includes(granularity)) {
+    throw new AppError("INVALID_ANALYTICS_GRANULARITY", 400, "granularity");
+  }
+  const end = filters.dateTo || new Date(now);
+  const start = filters.dateFrom || new Date(Date.UTC(
+    end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate() - 29,
+  ));
+  const maxDays = granularity === ANALYTICS_GRANULARITIES.DAILY ? 93 : 1095;
+  if (end.getTime() - start.getTime() > maxDays * 24 * 60 * 60 * 1000) {
+    throw new AppError("ANALYTICS_DATE_RANGE_TOO_LARGE", 400, "dateFrom", { maxDays });
+  }
+  return {
+    ...filters,
+    dateFrom: start,
+    dateTo: end,
+    granularity,
+    comparePrevious: rawFilters.comparePrevious === true ||
+      rawFilters.comparePrevious === "true" || rawFilters.comparePrevious === "1",
+  };
+};
+
+const previousAnalyticsPeriod = (filters) => {
+  const previousEnd = new Date(filters.dateFrom.getTime() - 1);
+  const previousStart = new Date(previousEnd.getTime() - (filters.dateTo.getTime() - filters.dateFrom.getTime()));
+  return { ...filters, dateFrom: previousStart, dateTo: previousEnd, comparePrevious: false };
+};
+
+export const normalizeExtendedAnalyticsFilters = (rawFilters = {}, options = {}) => {
+  const filters = normalizeCoreAnalyticsFilters(rawFilters, options);
+  const domain = String(rawFilters.domain || "").trim().toUpperCase();
+  if (!EXTENDED_ANALYTICS_DOMAINS.includes(domain)) {
+    throw new AppError("INVALID_ANALYTICS_DOMAIN", 400, "domain", {
+      allowed: EXTENDED_ANALYTICS_DOMAINS,
+    });
+  }
+  return { ...filters, domain };
 };
 
 export const buildReportBookingFilter = (filters, paymentMethodBookingIds = []) => {
   const filter = { isDeleted: false };
+  if (filters.currency) filter["pricing.currency"] = filters.currency;
   if (filters.bookingStatus) filter.bookingStatus = filters.bookingStatus;
   if (filters.paymentStatus) filter.paymentStatus = filters.paymentStatus;
   if (filters.programId) filter["program.programId"] = filters.programId;
@@ -193,6 +273,15 @@ export const buildReportBookingFilter = (filters, paymentMethodBookingIds = []) 
     filter.bookingContext = filters.bookingSource;
   }
   if (filters.fulfillmentStatus) filter["fulfillment.status"] = filters.fulfillmentStatus;
+  if (filters.salesAgentId) filter["salesAttribution.salesAgent.userId"] = filters.salesAgentId;
+  if (filters.salesChannel === "UNATTRIBUTED") {
+    filter.$and = [...(filter.$and || []), { $or: [
+      { salesAttribution: { $exists: false } }, { salesAttribution: null },
+      { "salesAttribution.channel": { $exists: false } },
+    ] }];
+  } else if (filters.salesChannel) {
+    filter["salesAttribution.channel"] = filters.salesChannel;
+  }
   if (filters.serviceType) {
     const aliases = SERVICE_QUERY_ALIASES[filters.serviceType] || [];
     const structured = {
@@ -208,7 +297,7 @@ export const buildReportBookingFilter = (filters, paymentMethodBookingIds = []) 
       TRANSPORT: [{ "bookingItems.transport.transportId": { $ne: null } }],
       VISA: [{ "bookingItems.visa.visaId": { $ne: null } }],
     }[filters.serviceType] || [];
-    filter.$and = [{ $or: [
+    filter.$and = [...(filter.$and || []), { $or: [
       ...structured,
       { "data.selectedProducts.category": { $in: aliases } },
       { "data.selectedProducts.type": { $in: aliases } },
@@ -233,6 +322,7 @@ export const buildReportBookingFilter = (filters, paymentMethodBookingIds = []) 
 
 export const buildReportPaymentFilter = (filters, dimensionBookingIds = null) => {
   const filter = { isDeleted: false };
+  if (filters.currency) filter.currency = filters.currency;
   if (filters.paymentMethod) filter.methodCode = filters.paymentMethod;
   if (filters.dateFrom || filters.dateTo) {
     filter.createdAt = {
@@ -326,8 +416,17 @@ export const buildOperationalMetrics = (bookings = []) => {
 
 export const buildFinancialTransactionFilter = (filters, dimensionBookingIds = null) => {
   const filter = { isDeleted: false };
+  if (filters.currency) filter.currency = filters.currency;
   if (filters.paymentMethod) filter.methodCode = filters.paymentMethod;
   if (dimensionBookingIds) filter.booking = { $in: dimensionBookingIds };
+  // ADVANCE_BALANCE is an internal settlement movement. It must not be
+  // reported as external capture/refund cash flow in the overview or the
+  // financial report, matching the core analytics contract.
+  if (filters.paymentMethod === PAYMENT_METHOD_CODES.ADVANCE_BALANCE) {
+    filter.methodCode = "__NO_EXTERNAL_CASH_FLOW__";
+  } else if (!filters.paymentMethod) {
+    filter.methodCode = { $ne: PAYMENT_METHOD_CODES.ADVANCE_BALANCE };
+  }
   return filter;
 };
 
@@ -830,6 +929,574 @@ export const buildFinancialTransactionAggregation = (filter) => [{
   },
 }];
 
+const analyticsDateFormat = (granularity) => (
+  granularity === ANALYTICS_GRANULARITIES.MONTHLY ? "%Y-%m" : "%Y-%m-%d"
+);
+
+// These aggregations return only pre-aggregated buckets.  They deliberately
+// do not materialize bookings or payment documents in Node.js.
+export const buildBookingAnalyticsTimeSeriesAggregation = (
+  filter,
+  { granularity = ANALYTICS_GRANULARITIES.DAILY } = {},
+) => [{
+  $match: filter,
+}, {
+  $group: {
+    _id: {
+      period: { $dateToString: { format: analyticsDateFormat(granularity), date: "$createdAt", timezone: "UTC" } },
+      currency: { $ifNull: ["$pricing.currency", DEFAULT_CURRENCY] },
+    },
+    bookingsCount: { $sum: 1 },
+    confirmedBookingsCount: {
+      $sum: { $cond: [{ $in: ["$bookingStatus", [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.COMPLETED]] }, 1, 0] },
+    },
+    travelersCount: {
+      $sum: { $ifNull: ["$totalPilgrims", { $size: { $ifNull: ["$pilgrims", []] } }] },
+    },
+    bookingValue: { $sum: { $ifNull: ["$pricing.total", { $ifNull: ["$pricing.totalPrice", 0] }] } },
+    confirmedSales: {
+      $sum: {
+        $cond: [
+          { $in: ["$bookingStatus", [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.COMPLETED]] },
+          { $ifNull: ["$pricing.total", { $ifNull: ["$pricing.totalPrice", 0] }] },
+          0,
+        ],
+      },
+    },
+    taxAmount: {
+      $sum: {
+        $cond: [
+          { $gte: [{ $ifNull: ["$pricing.version", 0] }, 2] },
+          { $ifNull: ["$pricing.taxAmount", 0] },
+          { $ifNull: ["$pricing.tax", 0] },
+        ],
+      },
+    },
+  },
+}, {
+  $sort: { "_id.period": 1, "_id.currency": 1 },
+}];
+
+export const buildCoreBookingPaymentFilter = (filters, dimensionBookingIds = null) => {
+  const filter = buildReportPaymentFilter(filters, dimensionBookingIds);
+  // purpose was introduced after some valid booking transactions existed.
+  // Missing/null/empty purpose therefore remains a compatibility alias for a
+  // booking payment; it is never an alias for a top-up or withdrawal.
+  filter.$and = [
+    ...(filter.$and || []),
+    {
+      $or: [
+        { purpose: PAYMENT_TRANSACTION_PURPOSES.BOOKING_PAYMENT },
+        { purpose: { $exists: false } },
+        { purpose: null },
+        { purpose: "" },
+      ],
+    },
+  ];
+  // ADVANCE_BALANCE is an internal settlement method. It is never external
+  // collection even where it settles an otherwise valid CREDIT debt.
+  if (filters.paymentMethod === PAYMENT_METHOD_CODES.ADVANCE_BALANCE) {
+    filter.methodCode = "__NO_EXTERNAL_CASH_FLOW__";
+  } else if (!filters.paymentMethod) {
+    filter.methodCode = { $ne: PAYMENT_METHOD_CODES.ADVANCE_BALANCE };
+  }
+  return filter;
+};
+
+export const buildCoreExternalCashFlowFilter = (filters, dimensionBookingIds = null) => {
+  const filter = buildFinancialTransactionFilter(filters, dimensionBookingIds);
+  filter.$and = [
+    ...(filter.$and || []),
+    {
+      $or: [
+        { purpose: PAYMENT_TRANSACTION_PURPOSES.BOOKING_PAYMENT },
+        { purpose: PAYMENT_TRANSACTION_PURPOSES.ADVANCE_TOP_UP },
+        { purpose: { $exists: false } },
+        { purpose: null },
+        { purpose: "" },
+      ],
+    },
+  ];
+  if (filters.paymentMethod === PAYMENT_METHOD_CODES.ADVANCE_BALANCE) {
+    filter.methodCode = "__NO_EXTERNAL_CASH_FLOW__";
+  } else if (!filters.paymentMethod) {
+    filter.methodCode = { $ne: PAYMENT_METHOD_CODES.ADVANCE_BALANCE };
+  }
+  return filter;
+};
+
+export const buildCashFlowAnalyticsTimeSeriesAggregation = (
+  filter,
+  { granularity = ANALYTICS_GRANULARITIES.DAILY, dateFrom = null, dateTo = null } = {},
+) => [{
+  $match: filter,
+}, {
+  $set: { _analyticsEvents: { $ifNull: ["$financialEvents", []] } },
+}, {
+  $set: {
+    _analyticsOperationKeys: {
+      $map: { input: "$_analyticsEvents", as: "event", in: "$$event.operationKey" },
+    },
+    _analyticsGrossCaptured: {
+      $sum: {
+        $map: {
+          input: "$_analyticsEvents",
+          as: "event",
+          in: { $cond: [{ $eq: ["$$event.type", FINANCIAL_EVENT_TYPES.CAPTURE] }, "$$event.amount", 0] },
+        },
+      },
+    },
+    _analyticsConfirmedRefunded: {
+      $sum: {
+        $map: {
+          input: "$_analyticsEvents",
+          as: "event",
+          in: { $cond: [{ $eq: ["$$event.type", FINANCIAL_EVENT_TYPES.REFUND] }, "$$event.amount", 0] },
+        },
+      },
+    },
+  },
+}, {
+  // Keep aggregate-only execution while applying the ledger invariants that
+  // matter to confirmed money: no duplicate operation key, no cross-currency
+  // event, no over-capture and no refund above captured value.
+  $match: {
+    $expr: {
+      $and: [
+        { $eq: [{ $size: "$_analyticsOperationKeys" }, { $size: { $setUnion: ["$_analyticsOperationKeys", []] } }] },
+        { $lte: ["$_analyticsGrossCaptured", "$amount"] },
+        { $lte: ["$_analyticsConfirmedRefunded", "$_analyticsGrossCaptured"] },
+        {
+          $eq: [{
+            $size: {
+              $filter: {
+                input: "$_analyticsEvents",
+                as: "event",
+                cond: { $ne: ["$$event.currency", "$currency"] },
+              },
+            },
+          }, 0],
+        },
+      ],
+    },
+  },
+}, {
+  $unwind: "$financialEvents",
+}, {
+  $match: {
+    "financialEvents.type": { $in: [FINANCIAL_EVENT_TYPES.CAPTURE, FINANCIAL_EVENT_TYPES.REFUND] },
+    ...(dateFrom || dateTo ? {
+      "financialEvents.occurredAt": {
+        ...(dateFrom ? { $gte: dateFrom } : {}),
+        ...(dateTo ? { $lte: dateTo } : {}),
+      },
+    } : {}),
+  },
+}, {
+  // Storage validation already constrains the event schema. These checks make
+  // legacy malformed events unavailable to Analytics rather than counting
+  // them as confirmed money.
+  $match: {
+    $expr: {
+      $and: [
+        { $eq: ["$financialEvents.currency", "$currency"] },
+        { $gt: ["$financialEvents.amount", 0] },
+        { $ne: ["$financialEvents.occurredAt", null] },
+      ],
+    },
+  },
+}, {
+  $group: {
+    _id: {
+      period: { $dateToString: { format: analyticsDateFormat(granularity), date: "$financialEvents.occurredAt", timezone: "UTC" } },
+      currency: "$financialEvents.currency",
+      purpose: { $ifNull: ["$purpose", PAYMENT_TRANSACTION_PURPOSES.BOOKING_PAYMENT] },
+      methodCode: { $ifNull: ["$methodCode", "UNSPECIFIED"] },
+      providerCode: { $ifNull: ["$providerCode", "NONE"] },
+    },
+    grossCaptured: {
+      $sum: { $cond: [{ $eq: ["$financialEvents.type", FINANCIAL_EVENT_TYPES.CAPTURE] }, "$financialEvents.amount", 0] },
+    },
+    confirmedRefunded: {
+      $sum: { $cond: [{ $eq: ["$financialEvents.type", FINANCIAL_EVENT_TYPES.REFUND] }, "$financialEvents.amount", 0] },
+    },
+  },
+}, {
+  $sort: { "_id.period": 1, "_id.currency": 1, "_id.methodCode": 1, "_id.providerCode": 1 },
+}];
+
+const finalizeCashRows = (rows) => rows.map((row) => ({
+  currency: row.currency,
+  grossCaptured: money(row.grossCaptured),
+  confirmedRefunded: money(row.confirmedRefunded),
+  netCollected: money(asNumber(row.grossCaptured) - asNumber(row.confirmedRefunded)),
+})).sort((left, right) => left.currency.localeCompare(right.currency));
+
+export const buildCashFlowAnalyticsContract = ({ rows = [] } = {}) => {
+  const totals = new Map();
+  const byMethod = new Map();
+  const byProvider = new Map();
+  const byPurpose = new Map();
+  const timeSeries = new Map();
+  const add = (groups, key, currency, captured, refunded) => {
+    const group = groups.get(key) || new Map();
+    const current = group.get(currency) || { currency, grossCaptured: 0, confirmedRefunded: 0 };
+    current.grossCaptured = money(current.grossCaptured + asNumber(captured));
+    current.confirmedRefunded = money(current.confirmedRefunded + asNumber(refunded));
+    group.set(currency, current);
+    groups.set(key, group);
+  };
+  const addTotals = (currency, captured, refunded) => {
+    const current = totals.get(currency) || { currency, grossCaptured: 0, confirmedRefunded: 0 };
+    current.grossCaptured = money(current.grossCaptured + asNumber(captured));
+    current.confirmedRefunded = money(current.confirmedRefunded + asNumber(refunded));
+    totals.set(currency, current);
+  };
+  rows.forEach((row) => {
+    const currency = normalizeCurrency(row?._id?.currency, DEFAULT_CURRENCY);
+    const period = String(row?._id?.period || "");
+    const methodCode = String(row?._id?.methodCode || "UNSPECIFIED");
+    const providerCode = String(row?._id?.providerCode || "NONE");
+    const purpose = String(row?._id?.purpose || PAYMENT_TRANSACTION_PURPOSES.BOOKING_PAYMENT);
+    const captured = asNumber(row.grossCaptured);
+    const refunded = asNumber(row.confirmedRefunded);
+    addTotals(currency, captured, refunded);
+    add(byMethod, methodCode, currency, captured, refunded);
+    add(byProvider, providerCode, currency, captured, refunded);
+    add(byPurpose, purpose, currency, captured, refunded);
+    if (period) add(timeSeries, period, currency, captured, refunded);
+  });
+  const breakdown = (groups, field) => [...groups.entries()].map(([code, amounts]) => ({
+    [field]: code,
+    amounts: finalizeCashRows([...amounts.values()]),
+  })).sort((left, right) => String(left[field]).localeCompare(String(right[field])));
+  return {
+    totals: finalizeCashRows([...totals.values()]),
+    byMethod: breakdown(byMethod, "methodCode"),
+    byProvider: breakdown(byProvider, "providerCode"),
+    byPurpose: breakdown(byPurpose, "purpose"),
+    timeSeries: breakdown(timeSeries, "period"),
+  };
+};
+
+export const buildBookingAnalyticsContract = ({
+  bookings = {},
+  financialMetrics = {},
+  timeSeries = [],
+} = {}) => ({
+  total: bookings.total || 0,
+  byStatus: bookings.byStatus || {},
+  byPaymentStatus: bookings.byPaymentStatus || {},
+  travelers: bookings.travelers || { total: 0 },
+  bookingValue: financialMetrics.bookingValue || [],
+  paidBalance: financialMetrics.paidBalance || [],
+  outstandingBalance: financialMetrics.outstandingBalance || [],
+  taxAmount: currencyRows((timeSeries || []).reduce((amounts, row) => {
+    addCurrencyAmount(
+      amounts,
+      normalizeCurrency(row?._id?.currency, DEFAULT_CURRENCY),
+      row.taxAmount,
+    );
+    return amounts;
+  }, createCurrencyMap())),
+  timeSeries: (timeSeries || []).map((row) => ({
+    period: row?._id?.period || "",
+    currency: normalizeCurrency(row?._id?.currency, DEFAULT_CURRENCY),
+    bookingsCount: row.bookingsCount || 0,
+    confirmedBookingsCount: row.confirmedBookingsCount || 0,
+    travelersCount: row.travelersCount || 0,
+    bookingValue: money(row.bookingValue),
+    confirmedSales: money(row.confirmedSales),
+    taxAmount: money(row.taxAmount),
+  })),
+});
+
+export const buildAdvanceBalanceAnalytics = ({ accounts = [], ledger = [], timeSeries = [] } = {}) => {
+  const current = new Map();
+  accounts.forEach((row) => {
+    const currency = normalizeCurrency(row._id, DEFAULT_CURRENCY);
+    current.set(currency, {
+      currency,
+      accountsCount: row.accountsCount || 0,
+      availableAmount: money(row.availableAmount),
+      reservedAmount: money(row.reservedAmount),
+    });
+  });
+  const flow = new Map();
+  ledger.forEach((row) => {
+    const currency = normalizeCurrency(row._id?.currency, DEFAULT_CURRENCY);
+    const entryType = String(row._id?.entryType || "UNKNOWN");
+    const direction = String(row._id?.direction || "UNKNOWN");
+    const key = `${currency}:${entryType}:${direction}`;
+    flow.set(key, { currency, entryType, direction, movementsCount: row.movementsCount || 0, amount: money(row.amount) });
+  });
+  const amountsFor = (entryType, direction = null) => currencyRows([...flow.values()]
+    .filter((row) => row.entryType === entryType && (!direction || row.direction === direction))
+    .reduce((amounts, row) => {
+      addCurrencyAmount(amounts, row.currency, row.amount);
+      return amounts;
+    }, createCurrencyMap()));
+  return {
+    currentBalances: [...current.values()].sort((left, right) => left.currency.localeCompare(right.currency)),
+    ledgerMovements: [...flow.values()].sort((left, right) =>
+      `${left.currency}:${left.entryType}:${left.direction}`.localeCompare(`${right.currency}:${right.entryType}:${right.direction}`)),
+    topUps: amountsFor(ADVANCE_BALANCE_ENTRY_TYPES.TOP_UP, "CREDIT"),
+    bookingUsage: amountsFor(ADVANCE_BALANCE_ENTRY_TYPES.BOOKING_DEBIT, "DEBIT"),
+    creditCollections: amountsFor(ADVANCE_BALANCE_ENTRY_TYPES.CREDIT_COLLECTION_DEBIT, "DEBIT"),
+    cancellationRefunds: amountsFor(ADVANCE_BALANCE_ENTRY_TYPES.CANCELLATION_REFUND, "CREDIT"),
+    externalRefunds: amountsFor(ADVANCE_BALANCE_ENTRY_TYPES.EXTERNAL_REFUND_DEBIT, "DEBIT"),
+    timeSeries: (timeSeries || []).map((row) => ({
+      period: row?._id?.period || "",
+      currency: normalizeCurrency(row?._id?.currency, DEFAULT_CURRENCY),
+      entryType: String(row?._id?.entryType || "UNKNOWN"),
+      direction: String(row?._id?.direction || "UNKNOWN"),
+      movementsCount: row.movementsCount || 0,
+      amount: money(row.amount),
+    })),
+  };
+};
+
+export const buildProductAnalyticsAggregation = (filter) => [{
+  $match: filter,
+}, { $unwind: "$pricing.lines" }, {
+  $match: { "pricing.lines.sourceId": { $nin: [null, ""] }, "pricing.lines.sourceType": { $nin: [null, ""] } },
+}, {
+  $group: {
+    _id: {
+      sourceType: "$pricing.lines.sourceType",
+      sourceId: "$pricing.lines.sourceId",
+      currency: { $ifNull: ["$pricing.lines.currency", "$pricing.currency"] },
+    },
+    bookingIds: { $addToSet: "$_id" },
+    units: { $sum: { $ifNull: ["$pricing.lines.quantity", 1] } },
+    travelers: { $sum: { $ifNull: ["$totalPilgrims", { $size: { $ifNull: ["$pilgrims", []] } }] } },
+    salesValue: { $sum: { $ifNull: ["$pricing.lines.total", 0] } },
+    missingValueCount: { $sum: { $cond: [{ $eq: [{ $ifNull: ["$pricing.lines.total", null] }, null] }, 1, 0] } },
+  },
+}, {
+  $project: {
+    _id: 0,
+    sourceType: "$_id.sourceType",
+    sourceId: "$_id.sourceId",
+    currency: { $ifNull: ["$_id.currency", DEFAULT_CURRENCY] },
+    bookingsCount: { $size: "$bookingIds" },
+    units: 1,
+    travelers: 1,
+    salesValue: 1,
+    missingValueCount: 1,
+  },
+}, { $sort: { salesValue: -1, units: -1 } }, { $limit: 100 }];
+
+export const buildSalesAttributionBookingAnalyticsAggregation = (filter) => [{
+  $match: filter,
+}, {
+  $group: {
+    _id: {
+      channel: { $ifNull: ["$salesAttribution.channel", "UNATTRIBUTED"] },
+      salesAgentUserId: "$salesAttribution.salesAgent.userId",
+      salesAgentDisplayName: { $ifNull: ["$salesAttribution.salesAgent.displayName", ""] },
+      salesAgentEmail: { $ifNull: ["$salesAttribution.salesAgent.email", ""] },
+      currency: { $ifNull: ["$pricing.currency", DEFAULT_CURRENCY] },
+    },
+    bookingsCount: { $sum: 1 },
+    bookingValue: { $sum: { $ifNull: ["$pricing.total", { $ifNull: ["$pricing.totalPrice", 0] }] } },
+    confirmedBookingsCount: { $sum: { $cond: [{ $in: ["$bookingStatus", [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.COMPLETED]] }, 1, 0] } },
+    confirmedSales: { $sum: { $cond: [{ $in: ["$bookingStatus", [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.COMPLETED]] }, { $ifNull: ["$pricing.total", { $ifNull: ["$pricing.totalPrice", 0] }] }, 0] } },
+    cancelledBookingsCount: { $sum: { $cond: [{ $eq: ["$bookingStatus", BOOKING_STATUS.CANCELLED] }, 1, 0] } },
+    cancelledBookingValue: { $sum: { $cond: [{ $eq: ["$bookingStatus", BOOKING_STATUS.CANCELLED] }, { $ifNull: ["$pricing.total", { $ifNull: ["$pricing.totalPrice", 0] }] }, 0] } },
+  },
+}, { $sort: { "_id.currency": 1, bookingValue: -1, bookingsCount: -1 } }];
+
+export const buildSalesAttributionCashAnalyticsAggregation = (
+  filter,
+  { dateFrom = null, dateTo = null } = {},
+) => [{
+  $match: filter,
+}, {
+  $lookup: {
+    from: Booking.collection.name,
+    localField: "booking",
+    foreignField: "_id",
+    as: "attributedBooking",
+  },
+}, {
+  $unwind: { path: "$attributedBooking", preserveNullAndEmptyArrays: true },
+}, { $unwind: "$financialEvents" }, {
+  $match: {
+    "financialEvents.type": { $in: [FINANCIAL_EVENT_TYPES.CAPTURE, FINANCIAL_EVENT_TYPES.REFUND] },
+    ...(dateFrom || dateTo ? { "financialEvents.occurredAt": {
+      ...(dateFrom ? { $gte: dateFrom } : {}),
+      ...(dateTo ? { $lte: dateTo } : {}),
+    } } : {}),
+  },
+}, {
+  $match: {
+    $expr: {
+      $and: [
+        { $eq: ["$financialEvents.currency", "$currency"] },
+        { $gt: ["$financialEvents.amount", 0] },
+        { $ne: ["$financialEvents.occurredAt", null] },
+      ],
+    },
+  },
+}, {
+  $group: {
+    _id: {
+      channel: { $ifNull: ["$attributedBooking.salesAttribution.channel", "UNATTRIBUTED"] },
+      salesAgentUserId: "$attributedBooking.salesAttribution.salesAgent.userId",
+      salesAgentDisplayName: { $ifNull: ["$attributedBooking.salesAttribution.salesAgent.displayName", ""] },
+      salesAgentEmail: { $ifNull: ["$attributedBooking.salesAttribution.salesAgent.email", ""] },
+      currency: "$financialEvents.currency",
+    },
+    grossCaptured: { $sum: { $cond: [{ $eq: ["$financialEvents.type", FINANCIAL_EVENT_TYPES.CAPTURE] }, "$financialEvents.amount", 0] } },
+    confirmedRefunded: { $sum: { $cond: [{ $eq: ["$financialEvents.type", FINANCIAL_EVENT_TYPES.REFUND] }, "$financialEvents.amount", 0] } },
+  },
+}, { $sort: { "_id.currency": 1, grossCaptured: -1, confirmedRefunded: -1 } }];
+
+const salesAgentFromAnalyticsRow = (row = {}) => {
+  const agentId = row?._id?.salesAgentUserId;
+  return agentId ? {
+    userId: String(agentId),
+    displayName: row?._id?.salesAgentDisplayName || "",
+    email: row?._id?.salesAgentEmail || "",
+  } : null;
+};
+
+const analyticsSalesChannel = (value) => Object.values(SALES_CHANNELS).includes(value)
+  ? value
+  : "UNATTRIBUTED";
+
+const summarizeSalesAttributionRows = (rows, fields) => {
+  const grouped = new Map();
+  rows.forEach((row) => {
+    const channel = String(row.channel || "UNATTRIBUTED");
+    const key = `${channel}:${row.currency}`;
+    const current = grouped.get(key) || { channel, currency: row.currency };
+    fields.forEach((field) => { current[field] = money((current[field] || 0) + asNumber(row[field])); });
+    grouped.set(key, current);
+  });
+  return [...grouped.values()].sort((left, right) => `${left.channel}:${left.currency}`.localeCompare(`${right.channel}:${right.currency}`));
+};
+
+export const buildSalesAttributionAnalytics = ({ bookingRows = [], cashRows = [] } = {}) => {
+  const bookings = bookingRows.map((row) => ({
+    channel: analyticsSalesChannel(String(row?._id?.channel || "")),
+    salesAgent: salesAgentFromAnalyticsRow(row),
+    currency: normalizeCurrency(row?._id?.currency, DEFAULT_CURRENCY),
+    bookingsCount: row.bookingsCount || 0,
+    bookingValue: money(row.bookingValue),
+    confirmedBookingsCount: row.confirmedBookingsCount || 0,
+    confirmedSales: money(row.confirmedSales),
+    cancelledBookingsCount: row.cancelledBookingsCount || 0,
+    cancelledBookingValue: money(row.cancelledBookingValue),
+  }));
+  const cashFlow = cashRows.map((row) => ({
+    channel: analyticsSalesChannel(String(row?._id?.channel || "")),
+    salesAgent: salesAgentFromAnalyticsRow(row),
+    currency: normalizeCurrency(row?._id?.currency, DEFAULT_CURRENCY),
+    grossCaptured: money(row.grossCaptured),
+    confirmedRefunded: money(row.confirmedRefunded),
+    netCollected: money(asNumber(row.grossCaptured) - asNumber(row.confirmedRefunded)),
+  }));
+  const attributed = (rows) => rows.filter((row) => row.channel !== "UNATTRIBUTED");
+  const unattributed = (rows) => rows.filter((row) => row.channel === "UNATTRIBUTED");
+  return {
+    bookings: {
+      byChannel: summarizeSalesAttributionRows(bookings, ["bookingsCount", "bookingValue", "confirmedBookingsCount", "confirmedSales", "cancelledBookingsCount", "cancelledBookingValue"]),
+      byAgent: attributed(bookings).filter((row) => row.salesAgent)
+        .sort((left, right) => right.bookingValue - left.bookingValue || right.bookingsCount - left.bookingsCount),
+      unattributed: unattributed(bookings),
+    },
+    cashFlow: {
+      byChannel: summarizeSalesAttributionRows(cashFlow, ["grossCaptured", "confirmedRefunded", "netCollected"]),
+      byAgent: attributed(cashFlow).filter((row) => row.salesAgent)
+        .sort((left, right) => right.netCollected - left.netCollected || right.grossCaptured - left.grossCaptured),
+      unattributed: unattributed(cashFlow),
+    },
+  };
+};
+
+export const buildPartyAnalyticsAggregation = () => [{
+  $group: {
+    _id: {
+      accountType: { $ifNull: ["$commercialProfile.accountType", COMMERCIAL_ACCOUNT_TYPES.CUSTOMER] },
+      isActive: "$isActive",
+      agentApprovalStatus: { $ifNull: ["$commercialProfile.agentApprovalStatus", "NOT_APPLICABLE"] },
+    },
+    count: { $sum: 1 },
+    creditEnabled: { $sum: { $cond: [{ $eq: ["$creditAccount.enabled", true] }, 1, 0] } },
+  },
+}];
+
+export const buildCustomerBookingAnalyticsAggregation = (filter, ranking = "VALUE") => [{
+  $match: { ...filter, user: { $ne: null } },
+}, {
+  $group: {
+    _id: { user: "$user", currency: { $ifNull: ["$pricing.currency", DEFAULT_CURRENCY] } },
+    bookingsCount: { $sum: 1 },
+    bookingValue: { $sum: { $ifNull: ["$pricing.total", 0] } },
+  },
+}, {
+  $lookup: {
+    from: User.collection.name,
+    localField: "_id.user",
+    foreignField: "_id",
+    as: "party",
+  },
+}, { $unwind: "$party" }, {
+  // Legacy records without commercialProfile are customers; agents are deliberately excluded.
+  $match: { "party.commercialProfile.accountType": { $ne: COMMERCIAL_ACCOUNT_TYPES.AGENT } },
+}, {
+  $project: {
+    _id: 0,
+    customerId: "$_id.user",
+    currency: "$_id.currency",
+    bookingsCount: 1,
+    bookingValue: 1,
+  },
+}, { $sort: ranking === "BOOKINGS"
+  ? { bookingsCount: -1, bookingValue: -1 }
+  : { bookingValue: -1, bookingsCount: -1 } }, { $limit: 100 }];
+
+export const buildNewCustomerAnalyticsAggregation = ({ dateFrom, dateTo } = {}) => [{
+  $match: {
+    ...(dateFrom || dateTo ? { createdAt: {
+      ...(dateFrom ? { $gte: dateFrom } : {}),
+      ...(dateTo ? { $lte: dateTo } : {}),
+    } } : {}),
+    "commercialProfile.accountType": { $ne: COMMERCIAL_ACCOUNT_TYPES.AGENT },
+  },
+}, { $count: "count" }];
+
+const aggregateTimeSeriesMoney = (rows = [], field) => {
+  const amounts = createCurrencyMap();
+  rows.forEach((row) => addCurrencyAmount(
+    amounts,
+    normalizeCurrency(row?._id?.currency, DEFAULT_CURRENCY),
+    row?.[field],
+  ));
+  return currencyRows(amounts);
+};
+
+const buildCurrencyComparison = (currentRows = [], previousRows = []) => {
+  const current = new Map(currentRows.map((row) => [row.currency, asNumber(row.amount)]));
+  const previous = new Map(previousRows.map((row) => [row.currency, asNumber(row.amount)]));
+  return [...new Set([...current.keys(), ...previous.keys()])]
+    .sort((left, right) => left.localeCompare(right))
+    .map((currency) => {
+      const currentAmount = money(current.get(currency) || 0);
+      const previousAmount = money(previous.get(currency) || 0);
+      const difference = money(currentAmount - previousAmount);
+      return {
+        currency,
+        current: currentAmount,
+        previous: previousAmount,
+        difference,
+        percentChange: previousAmount === 0 ? null : money((difference / previousAmount) * 100),
+      };
+    });
+};
+
 const countsFromAggregation = (rows, keys) => ({
   ...Object.fromEntries(keys.map((key) => [key, 0])),
   ...Object.fromEntries((rows || []).map((row) => [String(row._id || "").toLowerCase(), row.count])),
@@ -971,6 +1638,51 @@ const defaultRepository = {
     (await PaymentTransaction.aggregate(buildPaymentReportAggregation(filter)))[0] || {},
   aggregateFinancialTransactions: (filter) =>
     PaymentTransaction.aggregate(buildFinancialTransactionAggregation(filter)),
+  aggregateBookingAnalyticsTimeSeries: (filter, options) =>
+    Booking.aggregate(buildBookingAnalyticsTimeSeriesAggregation(filter, options)),
+  aggregateCashFlowAnalyticsTimeSeries: (filter, options) =>
+    PaymentTransaction.aggregate(buildCashFlowAnalyticsTimeSeriesAggregation(filter, options)),
+  aggregateAdvanceBalanceAccounts: (currency = "") => AdvanceBalanceAccount.aggregate([
+    ...(currency ? [{ $match: { currency } }] : []),
+    { $group: { _id: "$currency", accountsCount: { $sum: 1 }, availableAmount: { $sum: "$availableAmount" }, reservedAmount: { $sum: "$reservedAmount" } } },
+  ]),
+  aggregateAdvanceBalanceLedger: (filters) => AdvanceBalanceLedger.aggregate([
+    { $match: {
+      ...(filters.currency ? { currency: filters.currency } : {}),
+      ...(filters.dateFrom || filters.dateTo ? { createdAt: {
+        ...(filters.dateFrom ? { $gte: filters.dateFrom } : {}),
+        ...(filters.dateTo ? { $lte: filters.dateTo } : {}),
+      } } : {}),
+    } },
+    { $group: { _id: { currency: "$currency", entryType: "$entryType", direction: "$direction" }, movementsCount: { $sum: 1 }, amount: { $sum: "$amount" } } },
+  ]),
+  aggregateAdvanceBalanceLedgerTimeSeries: (filters) => AdvanceBalanceLedger.aggregate([
+    { $match: {
+      ...(filters.currency ? { currency: filters.currency } : {}),
+      createdAt: { $gte: filters.dateFrom, $lte: filters.dateTo },
+    } },
+    { $group: {
+      _id: {
+        period: { $dateToString: { format: analyticsDateFormat(filters.granularity), date: "$createdAt", timezone: "UTC" } },
+        currency: "$currency",
+        entryType: "$entryType",
+        direction: "$direction",
+      },
+      movementsCount: { $sum: 1 },
+      amount: { $sum: "$amount" },
+    } },
+    { $sort: { "_id.period": 1, "_id.currency": 1, "_id.entryType": 1, "_id.direction": 1 } },
+  ]),
+  aggregateProductsAnalytics: (filter) => Booking.aggregate(buildProductAnalyticsAggregation(filter)),
+  aggregateSalesAttributionBookings: (filter) =>
+    Booking.aggregate(buildSalesAttributionBookingAnalyticsAggregation(filter)),
+  aggregateSalesAttributionCash: (filter, options) =>
+    PaymentTransaction.aggregate(buildSalesAttributionCashAnalyticsAggregation(filter, options)),
+  aggregatePartiesAnalytics: () => User.aggregate(buildPartyAnalyticsAggregation()),
+  aggregateCustomerBookingsAnalytics: (filter, ranking) =>
+    Booking.aggregate(buildCustomerBookingAnalyticsAggregation(filter, ranking)),
+  aggregateNewCustomersAnalytics: (filters) => User.aggregate(buildNewCustomerAnalyticsAggregation(filters)),
+  getCreditDebtMonitoring: () => listCreditDebtMonitoringService({ page: 1, limit: 1 }),
   getFinancialAuditLogs: (transactionIds) => transactionIds.length
     ? AuditLog.find({
       entity: AUDIT_ENTITIES.PAYMENT_TRANSACTION,
@@ -1015,7 +1727,7 @@ export const createReportServiceLayer = (repository = {}) => {
     const bookingFilter = buildReportBookingFilter(filters, paymentMethodBookingIds);
     const hasBookingDimensionFilter = Boolean(
       filters.bookingStatus || filters.paymentStatus || filters.programId ||
-      filters.bookingSource || filters.serviceType || filters.fulfillmentStatus,
+      filters.bookingSource || filters.serviceType || filters.fulfillmentStatus || filters.salesAgentId || filters.salesChannel,
     );
     const dimensionBookingIds = includePayments && hasBookingDimensionFilter
       ? await repo.findBookingIds(bookingFilter)
@@ -1144,6 +1856,349 @@ export const createReportServiceLayer = (repository = {}) => {
     return buildProgramReport(context);
   };
 
+  const getSalesAttributionDetailsService = async (rawFilters = {}) => {
+    // Use the same bounded default period as SALES_ATTRIBUTION analytics so a
+    // drill-down never silently expands a chart's scope to all history.
+    const filters = normalizeCoreAnalyticsFilters(rawFilters, { now: repository.now || new Date() });
+    const pagination = buildPagination(rawFilters);
+    const bookingFilter = buildReportBookingFilter(filters);
+    const [total, bookings] = await Promise.all([
+      Booking.countDocuments(bookingFilter),
+      Booking.find(bookingFilter)
+        .select("bookingNumber bookingStatus paymentStatus pricing.total pricing.totalPrice pricing.currency salesAttribution customer.name customer.email createdAt")
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(pagination.skip)
+        .limit(pagination.limit)
+        .lean(),
+    ]);
+    const bookingIds = bookings.map((booking) => booking._id);
+    const transactionFilter = {
+      booking: { $in: bookingIds },
+      isDeleted: false,
+      methodCode: { $nin: [PAYMENT_METHOD_CODES.CREDIT, PAYMENT_METHOD_CODES.ADVANCE_BALANCE] },
+      ...(filters.currency ? { currency: filters.currency } : {}),
+      ...(filters.dateFrom || filters.dateTo ? { financialEvents: { $elemMatch: {
+        type: { $in: [FINANCIAL_EVENT_TYPES.CAPTURE, FINANCIAL_EVENT_TYPES.REFUND] },
+        occurredAt: { ...(filters.dateFrom ? { $gte: filters.dateFrom } : {}), ...(filters.dateTo ? { $lte: filters.dateTo } : {}) },
+      } } } : {}),
+    };
+    const transactions = bookingIds.length ? await PaymentTransaction.find(transactionFilter)
+      .select("booking methodCode providerCode currency financialEvents")
+      .lean() : [];
+    const visibleTransactions = transactions.map((transaction) => ({
+      ...transaction,
+      // A transaction may have events outside the selected collection period.
+      // Returning only the matching confirmed cash events keeps the drill-down
+      // aligned with the aggregate while preserving booking-date filtering above.
+      financialEvents: (transaction.financialEvents || []).filter((event) =>
+        [FINANCIAL_EVENT_TYPES.CAPTURE, FINANCIAL_EVENT_TYPES.REFUND].includes(event.type) &&
+        eventWithinPeriod(event.occurredAt, filters),
+      ),
+    }));
+    return {
+      items: bookings,
+      transactions: visibleTransactions,
+      pagination: { page: pagination.page, limit: pagination.limit, total, pages: Math.ceil(total / pagination.limit) },
+      definitions: {
+        salesDate: "Booking.createdAt",
+        collectionDate: "PaymentTransaction.financialEvents.occurredAt",
+        excludedCashMethods: [PAYMENT_METHOD_CODES.CREDIT, PAYMENT_METHOD_CODES.ADVANCE_BALANCE],
+      },
+    };
+  };
+
+  const getCoreAnalyticsService = async (rawFilters = {}) => {
+    const filters = normalizeCoreAnalyticsFilters(rawFilters, { now: repository.now || new Date() });
+    const paymentMethodBookingIds = filters.paymentMethod
+      ? await repo.findBookingIdsByPaymentMethod(filters.paymentMethod)
+      : [];
+    const bookingFilter = buildReportBookingFilter(filters, paymentMethodBookingIds);
+    const hasBookingDimensionFilter = Boolean(
+      filters.bookingStatus || filters.paymentStatus || filters.programId ||
+      filters.bookingSource || filters.serviceType || filters.fulfillmentStatus ||
+      filters.salesAgentId || filters.salesChannel,
+    );
+    const dimensionBookingIds = hasBookingDimensionFilter
+      ? await repo.findBookingIds(bookingFilter)
+      : null;
+    const paymentFilter = buildCoreBookingPaymentFilter(filters, dimensionBookingIds);
+    const cashFlowFilter = buildCoreExternalCashFlowFilter(
+      { ...filters, dateFrom: null, dateTo: null },
+      dimensionBookingIds,
+    );
+    const comparisonPromise = filters.comparePrevious ? (async () => {
+      const previousFilters = previousAnalyticsPeriod(filters);
+      const previousBookingFilter = buildReportBookingFilter(
+        previousFilters,
+        paymentMethodBookingIds,
+      );
+      const previousDimensionBookingIds = hasBookingDimensionFilter
+        ? await repo.findBookingIds(previousBookingFilter)
+        : null;
+      const previousCashFlowFilter = buildCoreExternalCashFlowFilter(
+        { ...previousFilters, dateFrom: null, dateTo: null },
+        previousDimensionBookingIds,
+      );
+      const [bookingTimeSeries, cashFlowRows] = await Promise.all([
+        repo.aggregateBookingAnalyticsTimeSeries(previousBookingFilter, previousFilters),
+        repo.aggregateCashFlowAnalyticsTimeSeries(previousCashFlowFilter, previousFilters),
+      ]);
+      return { period: previousFilters, bookingTimeSeries, cashFlowRows };
+    })() : Promise.resolve(null);
+    const [bookingAggregation, paymentAggregation, bookingTimeSeries, cashFlowRows, debtMonitoring] = await Promise.all([
+      repo.aggregateBookings(bookingFilter, { includeAttention: false }),
+      repo.aggregatePayments(paymentFilter),
+      repo.aggregateBookingAnalyticsTimeSeries(bookingFilter, filters),
+      repo.aggregateCashFlowAnalyticsTimeSeries(cashFlowFilter, filters),
+      repo.getCreditDebtMonitoring(),
+    ]);
+    const comparisonData = await comparisonPromise;
+    const reports = reportsFromAggregations({
+      bookingAggregation,
+      paymentAggregation,
+      financialTransactions: [],
+      financialAuditLogs: [],
+      filters,
+    });
+    const debtSummary = debtMonitoring?.summary || {};
+    const bookingAnalytics = buildBookingAnalyticsContract({
+      bookings: reports.bookings,
+      financialMetrics: reports.payments.bookingMetrics,
+      timeSeries: bookingTimeSeries,
+    });
+    const cashFlow = buildCashFlowAnalyticsContract({ rows: cashFlowRows });
+    const cashFlowByPurpose = (purpose) => cashFlow.byPurpose.find(
+      (item) => item.purpose === purpose,
+    )?.amounts || [];
+    const comparison = comparisonData ? {
+      period: {
+        dateFrom: comparisonData.period.dateFrom.toISOString(),
+        dateTo: comparisonData.period.dateTo.toISOString(),
+      },
+      bookingValue: buildCurrencyComparison(
+        aggregateTimeSeriesMoney(bookingTimeSeries, "bookingValue"),
+        aggregateTimeSeriesMoney(comparisonData.bookingTimeSeries, "bookingValue"),
+      ),
+      confirmedSales: buildCurrencyComparison(
+        aggregateTimeSeriesMoney(bookingTimeSeries, "confirmedSales"),
+        aggregateTimeSeriesMoney(comparisonData.bookingTimeSeries, "confirmedSales"),
+      ),
+      netCollected: buildCurrencyComparison(
+        cashFlow.totals.map(({ currency, netCollected }) => ({ currency, amount: netCollected })),
+        buildCashFlowAnalyticsContract({ rows: comparisonData.cashFlowRows }).totals
+          .map(({ currency, netCollected }) => ({ currency, amount: netCollected })),
+      ),
+    } : { status: "NOT_REQUESTED" };
+    return {
+      contractVersion: CORE_ANALYTICS_CONTRACT_VERSION,
+      period: {
+        dateFrom: filters.dateFrom.toISOString(),
+        dateTo: filters.dateTo.toISOString(),
+        granularity: filters.granularity,
+      },
+      filters: {
+        currency: filters.currency || null,
+        bookingStatus: filters.bookingStatus || null,
+        paymentStatus: filters.paymentStatus || null,
+        paymentMethod: filters.paymentMethod || null,
+        programId: filters.programId || null,
+        bookingSource: filters.bookingSource || null,
+        serviceType: filters.serviceType || null,
+        fulfillmentStatus: filters.fulfillmentStatus || null,
+        comparePrevious: filters.comparePrevious,
+      },
+      definitions: {
+        bookingValue: {
+          source: "Booking.pricing snapshot",
+          eventDate: "Booking.createdAt",
+          includedBookingStatuses: "all filtered statuses",
+        },
+        confirmedSales: {
+          source: "Booking.pricing snapshot",
+          eventDate: "Booking.createdAt",
+          includedBookingStatuses: [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.COMPLETED],
+        },
+        vat: {
+          source: "Booking.pricing.taxAmount for V2 snapshots; legacy pricing.tax fallback",
+          eventDate: "Booking.createdAt",
+          availability: "only where the booking pricing snapshot exists",
+        },
+        cashFlow: {
+          source: "PaymentTransaction.financialEvents",
+          eventDate: "financialEvents.occurredAt",
+          includedPurposes: [
+            PAYMENT_TRANSACTION_PURPOSES.BOOKING_PAYMENT,
+            PAYMENT_TRANSACTION_PURPOSES.ADVANCE_TOP_UP,
+          ],
+          excludedMethods: [PAYMENT_METHOD_CODES.ADVANCE_BALANCE],
+          excludedFlows: ["ADVANCE_WITHDRAWAL", "pending bank transfers", "unconfirmed refunds"],
+        },
+        debts: {
+          source: "Credit debt monitoring",
+          eventDate: "current snapshot at request time",
+          historicalReconstruction: "unavailable",
+        },
+      },
+      availability: {
+        cashFlow: { status: "AVAILABLE", dataQuality: "aggregate-ledger-invariants-enforced" },
+        debts: { status: "AVAILABLE_CURRENT_SNAPSHOT" },
+        advanceBalances: { status: "DEFERRED_TO_ANALYTICS_EXTENDED" },
+        agentSalesRanking: { status: "UNAVAILABLE_NO_HISTORICAL_ATTRIBUTION" },
+      },
+      bookings: bookingAnalytics,
+      payments: {
+        transactions: reports.payments.transactions,
+        bankTransfers: reports.payments.bankTransfers,
+        paidPendingBooking: reports.payments.paidPendingBooking,
+        cashFlow,
+        bookingPaymentCashFlow: cashFlowByPurpose(PAYMENT_TRANSACTION_PURPOSES.BOOKING_PAYMENT),
+        advanceTopUpCashFlow: cashFlowByPurpose(PAYMENT_TRANSACTION_PURPOSES.ADVANCE_TOP_UP),
+      },
+      debts: {
+        totalDebtByCurrency: debtSummary.totalDebtByCurrency || [],
+        totalCollectedByCurrency: debtSummary.totalCollectedByCurrency || [],
+        totalRemainingByCurrency: debtSummary.totalRemainingByCurrency || [],
+        statusCounts: debtSummary.statusCounts || {},
+        asOf: new Date().toISOString(),
+      },
+      comparison,
+    };
+  };
+
+  const getExtendedAnalyticsService = async (rawFilters = {}) => {
+    const filters = normalizeExtendedAnalyticsFilters(rawFilters, { now: repository.now || new Date() });
+    const base = {
+      contractVersion: "analytics-extended-v1",
+      domain: filters.domain,
+      period: { dateFrom: filters.dateFrom.toISOString(), dateTo: filters.dateTo.toISOString(), granularity: filters.granularity },
+      filters: { currency: filters.currency || null, bookingStatus: filters.bookingStatus || null, paymentStatus: filters.paymentStatus || null, programId: filters.programId || null, bookingSource: filters.bookingSource || null, serviceType: filters.serviceType || null, fulfillmentStatus: filters.fulfillmentStatus || null },
+    };
+    if (filters.domain === "ADVANCE_BALANCES") {
+      const [accounts, ledger, timeSeries] = await Promise.all([
+        repo.aggregateAdvanceBalanceAccounts(filters.currency),
+        repo.aggregateAdvanceBalanceLedger(filters),
+        repo.aggregateAdvanceBalanceLedgerTimeSeries(filters),
+      ]);
+      return {
+        ...base,
+        definitions: {
+          currentBalances: "AdvanceBalanceAccount current projection; not historical cash",
+          ledgerMovements: "Immutable AdvanceBalanceLedger flow by entry type/direction and createdAt",
+          externalCash: "Available separately in analytics/core; never added to sales",
+        },
+        data: buildAdvanceBalanceAnalytics({ accounts, ledger, timeSeries }),
+      };
+    }
+    if (filters.domain === "PRODUCTS") {
+      const bookingFilter = buildReportBookingFilter(filters);
+      const rows = await repo.aggregateProductsAnalytics(bookingFilter);
+      return {
+        ...base,
+        definitions: {
+          source: "Booking.pricing.lines snapshot",
+          eventDate: "Booking.createdAt",
+          salesValue: "line total only; no booking total is copied to every product",
+        },
+        availability: { productNames: "UNAVAILABLE_IN_PRICING_LINE_CONTRACT", rankingsLimitedTo: 100 },
+        data: { rankings: rows },
+        dataQuality: { missingValueLines: rows.reduce((sum, row) => sum + (row.missingValueCount || 0), 0) },
+      };
+    }
+    if (filters.domain === "SALES_ATTRIBUTION") {
+      const paymentMethodBookingIds = filters.paymentMethod
+        ? await repo.findBookingIdsByPaymentMethod(filters.paymentMethod)
+        : [];
+      const bookingFilter = buildReportBookingFilter(filters, paymentMethodBookingIds);
+      const hasBookingDimensionFilter = Boolean(
+        filters.bookingStatus || filters.paymentStatus || filters.programId ||
+        filters.bookingSource || filters.serviceType || filters.fulfillmentStatus || filters.salesAgentId || filters.salesChannel,
+      );
+      const cashDimensionFilter = buildReportBookingFilter(
+        { ...filters, dateFrom: null, dateTo: null },
+        paymentMethodBookingIds,
+      );
+      const dimensionBookingIds = hasBookingDimensionFilter
+        ? await repo.findBookingIds(cashDimensionFilter)
+        : null;
+      const cashFilter = buildCoreBookingPaymentFilter(
+        { ...filters, dateFrom: null, dateTo: null },
+        dimensionBookingIds,
+      );
+      const [bookingRows, cashRows] = await Promise.all([
+        repo.aggregateSalesAttributionBookings(bookingFilter),
+        repo.aggregateSalesAttributionCash(cashFilter, filters),
+      ]);
+      return {
+        ...base,
+        definitions: {
+          sales: "Booking.pricing snapshot once per booking, dated by Booking.createdAt",
+          confirmedSales: "Confirmed booking value; cancellations remain a separate booking metric",
+          cashFlow: "Confirmed PaymentTransaction financialEvents dated by occurredAt; CAPTURE minus REFUND",
+          excluded: "CREDIT approval and ADVANCE_BALANCE internal settlement are not external cash collection",
+          unattributed: "Missing booking attribution or a payment that cannot be linked to an attributed booking; never inferred",
+        },
+        data: buildSalesAttributionAnalytics({ bookingRows, cashRows }),
+      };
+    }
+    if (filters.domain === "PARTIES") {
+      const bookingFilter = buildReportBookingFilter(filters);
+      const [rows, customerValueRankings, customerBookingRankings, newCustomerRows] = await Promise.all([
+        repo.aggregatePartiesAnalytics(),
+        repo.aggregateCustomerBookingsAnalytics(bookingFilter, "VALUE"),
+        repo.aggregateCustomerBookingsAnalytics(bookingFilter, "BOOKINGS"),
+        repo.aggregateNewCustomersAnalytics(filters),
+      ]);
+      const summary = rows.reduce((result, row) => {
+        const type = row._id?.accountType || COMMERCIAL_ACCOUNT_TYPES.CUSTOMER;
+        result[type] ||= { total: 0, active: 0, inactive: 0, creditEnabled: 0 };
+        result[type].total += row.count || 0;
+        result[type][row._id?.isActive === false ? "inactive" : "active"] += row.count || 0;
+        result[type].creditEnabled += row.creditEnabled || 0;
+        if (type === COMMERCIAL_ACCOUNT_TYPES.AGENT) {
+          result[type].approvalStatuses ||= {};
+          const status = row._id?.agentApprovalStatus || "NOT_APPLICABLE";
+          result[type].approvalStatuses[status] = (result[type].approvalStatuses[status] || 0) + (row.count || 0);
+        }
+        return result;
+      }, {});
+      return {
+        ...base,
+        definitions: {
+          customers: "User.commercialProfile.accountType CUSTOMER (missing legacy value is CUSTOMER)",
+          agents: "User.commercialProfile.accountType AGENT; approval and debt details remain account-level operations",
+        },
+        data: summary,
+        customerAnalytics: {
+          newDuringPeriod: newCustomerRows[0]?.count || 0,
+          rankings: {
+            byBookingValue: customerValueRankings,
+            byBookingsCount: customerBookingRankings,
+          },
+          rankingEventDate: "Booking.createdAt",
+        },
+        availability: {
+          agentSalesRanking: "UNAVAILABLE_NO_HISTORICAL_SALES_ATTRIBUTION",
+          agentDebtAging: "AVAILABLE_IN_CREDIT_DEBT_MONITORING_NOT_AGGREGATED_HERE",
+          sectionEligibility: "AVAILABLE_PER_USER_FROM_CREDIT_ELIGIBILITY_SERVICE_NOT_A_GLOBAL_BALANCE",
+        },
+      };
+    }
+    const operations = await getBookingsReportService(filters);
+    return {
+      ...base,
+      definitions: { source: "Booking.fulfillment and payment transaction operational states", eventDate: "Booking.createdAt" },
+      data: {
+        fulfillment: operations.fulfillmentMetrics,
+        services: operations.serviceMetrics,
+        bookingSources: operations.bookingMetrics,
+        attentionRequired: operations.attentionRequired,
+        bookingStatuses: operations.byStatus,
+        paymentStatuses: operations.byPaymentStatus,
+      },
+      availability: { historicalFulfillmentTrend: "UNAVAILABLE_NO_FULFILLMENT_STATE_HISTORY" },
+    };
+  };
+
   const getReportsOverviewService = async (filters) => {
     if (typeof repo.aggregateBookings === "function" && !repository.getBookings) {
       const reports = await loadAggregatedReports(filters);
@@ -1209,6 +2264,9 @@ export const createReportServiceLayer = (repository = {}) => {
     getBookingsReportService,
     getPaymentsReportService,
     getProgramsReportService,
+    getSalesAttributionDetailsService,
+    getCoreAnalyticsService,
+    getExtendedAnalyticsService,
   };
 };
 
@@ -1217,3 +2275,6 @@ export const getReportsOverviewService = reportService.getReportsOverviewService
 export const getBookingsReportService = reportService.getBookingsReportService;
 export const getPaymentsReportService = reportService.getPaymentsReportService;
 export const getProgramsReportService = reportService.getProgramsReportService;
+export const getSalesAttributionDetailsService = reportService.getSalesAttributionDetailsService;
+export const getCoreAnalyticsService = reportService.getCoreAnalyticsService;
+export const getExtendedAnalyticsService = reportService.getExtendedAnalyticsService;

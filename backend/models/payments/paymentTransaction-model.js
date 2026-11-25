@@ -15,7 +15,17 @@ Payment Transaction Model
 
 import mongoose from "mongoose";
 import { buildPaymentProviderReferenceIndexContract } from "../../constants/payments/payment-index-contracts.js";
-import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from "../../constants/currencies.js";
+import {
+  DEFAULT_CURRENCY,
+  SUPPORTED_CURRENCIES,
+} from "../../constants/currencies.js";
+import {
+  CREDIT_APPROVAL_STATUSES,
+  CREDIT_APPROVAL_STATUS_VALUES,
+  CREDIT_MAX_TERMS_DAYS,
+  CREDIT_RESERVATION_STATUSES,
+  CREDIT_RESERVATION_STATUS_VALUES,
+} from "../../constants/payments/credit-constants.js";
 
 import { PAYMENT_METHOD_CODE_VALUES } from "../../constants/payments/payment-method-codes.js";
 import { PAYMENT_PROVIDER_CODE_VALUES } from "../../constants/payments/payment-provider-codes.js";
@@ -35,28 +45,35 @@ import {
   FINANCIAL_EVENT_TYPE_VALUES,
   FINANCIAL_EVIDENCE_SOURCE_VALUES,
 } from "../../constants/payments/payment-financial-events.js";
+import {
+  PAYMENT_TRANSACTION_PURPOSES,
+  PAYMENT_TRANSACTION_PURPOSE_VALUES,
+} from "../../constants/payments/payment-transaction-purposes.js";
 
-const externalFulfillmentSchema = new mongoose.Schema({
-  required: { type: Boolean, default: false },
-  provider: { type: String, uppercase: true, trim: true, default: "" },
-  offerId: { type: String, trim: true, default: "" },
-  status: {
-    type: String,
-    enum: EXTERNAL_FULFILLMENT_STATUS_VALUES,
-    default: EXTERNAL_FULFILLMENT_STATUSES.NOT_REQUIRED,
+const externalFulfillmentSchema = new mongoose.Schema(
+  {
+    required: { type: Boolean, default: false },
+    provider: { type: String, uppercase: true, trim: true, default: "" },
+    offerId: { type: String, trim: true, default: "" },
+    status: {
+      type: String,
+      enum: EXTERNAL_FULFILLMENT_STATUS_VALUES,
+      default: EXTERNAL_FULFILLMENT_STATUSES.NOT_REQUIRED,
+    },
+    attemptKey: { type: String, trim: true, default: "" },
+    providerOrderId: { type: String, trim: true, default: "" },
+    providerStatus: { type: String, trim: true, default: "" },
+    attemptedAt: { type: Date, default: null },
+    confirmedAt: { type: Date, default: null },
+    failedAt: { type: Date, default: null },
+    lastCheckedAt: { type: Date, default: null },
+    lastErrorCode: { type: String, trim: true, default: "" },
+    retryable: { type: Boolean, default: false },
+    orderSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
+    processedEventIds: { type: [String], default: [], select: false },
   },
-  attemptKey: { type: String, trim: true, default: "" },
-  providerOrderId: { type: String, trim: true, default: "" },
-  providerStatus: { type: String, trim: true, default: "" },
-  attemptedAt: { type: Date, default: null },
-  confirmedAt: { type: Date, default: null },
-  failedAt: { type: Date, default: null },
-  lastCheckedAt: { type: Date, default: null },
-  lastErrorCode: { type: String, trim: true, default: "" },
-  retryable: { type: Boolean, default: false },
-  orderSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
-  processedEventIds: { type: [String], default: [], select: false },
-}, { _id: false });
+  { _id: false },
+);
 
 const paymentProofSchema = new mongoose.Schema(
   {
@@ -209,20 +226,138 @@ const paymentTransactionEventSchema = new mongoose.Schema(
   },
 );
 
-const providerWebhookEventSchema = new mongoose.Schema({
-  eventId: { type: String, required: true, trim: true, maxlength: 255 },
-  eventType: { type: String, required: true, trim: true, maxlength: 128 },
-  status: {
-    type: String,
-    enum: ["PROCESSING", "PROCESSED", "FAILED"],
-    default: "PROCESSING",
+/*
+طلب الائتمان (الدفع الآجل). حالة الموافقة هنا منفصلة عن status المالي،
+وتوجد فقط في معاملات CREDIT.
+*/
+const creditRequestSchema = new mongoose.Schema(
+  {
+    approvalStatus: {
+      type: String,
+      enum: CREDIT_APPROVAL_STATUS_VALUES,
+      default: CREDIT_APPROVAL_STATUSES.PENDING,
+      required: true,
+    },
+    requestedAt: { type: Date, required: true },
+    approvalExpiresAt: { type: Date, required: true },
+    termsDays: {
+      type: Number,
+      required: true,
+      min: 1,
+      max: CREDIT_MAX_TERMS_DAYS,
+    },
+    dueDate: { type: Date, default: null },
+    decidedAt: { type: Date, default: null },
+    decidedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    approvedAt: { type: Date, default: null },
+    approvedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    // Frozen commercial terms for the debt created by an approval. It is
+    // deliberately separate from the mutable User credit-account settings.
+    approvedTermsSnapshot: {
+      termsDays: { type: Number, min: 1, max: CREDIT_MAX_TERMS_DAYS },
+      amount: { type: Number, min: 0 },
+      currency: { type: String, enum: SUPPORTED_CURRENCIES },
+      sectionCode: { type: String, default: "", trim: true, uppercase: true },
+      grantSource: { type: String, default: "", trim: true },
+      approvedAt: { type: Date, default: null },
+    },
+    // Captures why this new request was eligible. It is deliberately a
+    // request/decision snapshot, not a substitute for the policy recheck at
+    // approval time.
+    eligibilitySnapshot: {
+      sectionCode: { type: String, default: "", trim: true, uppercase: true },
+      accountType: { type: String, default: "", trim: true, uppercase: true },
+      grantSource: { type: String, default: "", trim: true },
+      sectionLimit: { type: Number, default: 0, min: 0 },
+      sectionLimitMode: { type: String, enum: ["LIMITED", "UNLIMITED"], default: "LIMITED" },
+      globalLimitMode: { type: String, enum: ["LIMITED", "UNLIMITED", null], default: null },
+      termsDays: { type: Number, default: null, min: 1, max: CREDIT_MAX_TERMS_DAYS },
+      currency: { type: String, enum: SUPPORTED_CURRENCIES, default: null },
+      createdAt: { type: Date, default: null },
+    },
+    reservation: {
+      status: {
+        type: String,
+        enum: CREDIT_RESERVATION_STATUS_VALUES,
+        default: CREDIT_RESERVATION_STATUSES.NONE,
+      },
+      amount: { type: Number, default: 0, min: 0 },
+      sectionCode: { type: String, default: "", trim: true, uppercase: true },
+      reservedAt: { type: Date, default: null },
+      releasedAt: { type: Date, default: null },
+    },
+    // This is a per-approved-CREDIT-operation fence, not a second ledger.
+    // It serializes a cancellation settlement with a collection/reversal so
+    // the parent reservation and the account counter cannot drift apart.
+    cancellationSettlement: {
+      status: {
+        type: String,
+        enum: ["NONE", "PROCESSING", "SETTLED", "REFUND_PENDING"],
+        default: "NONE",
+      },
+      operationKey: { type: String, default: "", trim: true },
+      retainedAmount: { type: Number, min: 0, default: 0 },
+      refundDue: { type: Number, min: 0, default: 0 },
+      refundConfirmed: { type: Number, min: 0, default: 0 },
+      remainingDebt: { type: Number, min: 0, default: 0 },
+      claimedAt: { type: Date, default: null },
+      settledAt: { type: Date, default: null },
+    },
   },
-  receivedAt: { type: Date, required: true },
-  processedAt: { type: Date, default: null },
-}, { _id: false });
+  { _id: false },
+);
+
+const notificationDeliveryIntentSchema = new mongoose.Schema(
+  {
+    event: { type: String, enum: ["payment_received"], required: true },
+    eventId: { type: String, required: true, trim: true },
+    deduplicationBase: { type: String, required: true, trim: true },
+    recipientEmail: { type: String, default: "", trim: true, lowercase: true },
+    status: {
+      type: String,
+      enum: ["pending", "recording", "recorded"],
+      default: "pending",
+    },
+    claimId: { type: String, default: "", trim: true },
+    claimedAt: { type: Date, default: null },
+    recordedAt: { type: Date, default: null },
+    createdAt: { type: Date, required: true },
+  },
+  { _id: false },
+);
+
+const providerWebhookEventSchema = new mongoose.Schema(
+  {
+    eventId: { type: String, required: true, trim: true, maxlength: 255 },
+    eventType: { type: String, required: true, trim: true, maxlength: 128 },
+    status: {
+      type: String,
+      enum: ["PROCESSING", "PROCESSED", "FAILED"],
+      default: "PROCESSING",
+    },
+    receivedAt: { type: Date, required: true },
+    processedAt: { type: Date, default: null },
+  },
+  { _id: false },
+);
 
 const paymentTransactionSchema = new mongoose.Schema(
   {
+    purpose: {
+      type: String,
+      enum: PAYMENT_TRANSACTION_PURPOSE_VALUES,
+      default: PAYMENT_TRANSACTION_PURPOSES.BOOKING_PAYMENT,
+      required: true,
+      index: true,
+    },
     /*
     قبل إتمام الدفع قد ترتبط المعاملة بالمسودة فقط.
     بعد التحويل إلى Booking يتم تعبئة booking أيضًا.
@@ -237,6 +372,38 @@ const paymentTransactionSchema = new mongoose.Schema(
     booking: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Booking",
+      default: null,
+      index: true,
+    },
+
+    // Present only for a verified standalone prepaid top-up. It lets us
+    // retain the established bank-proof/review evidence on PaymentTransaction
+    // without manufacturing a DraftBooking or Booking.
+    advanceBalanceAccount: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "AdvanceBalanceAccount",
+      default: null,
+      index: true,
+    },
+
+    // A confirmed standalone top-up may be allocated once between a CREDIT
+    // debt and the prepaid balance. Keeping the immutable allocation marker
+    // on its source transaction fences duplicate admin requests.
+    advanceBalanceAllocation: {
+      operationKey: { type: String, default: "", trim: true, select: false },
+      creditTransaction: { type: mongoose.Schema.Types.ObjectId, ref: "PaymentTransaction", default: null, select: false },
+      creditAmount: { type: Number, default: 0, min: 0, select: false },
+      balanceAmount: { type: Number, default: 0, min: 0, select: false },
+      allocatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null, select: false },
+      allocatedAt: { type: Date, default: null, select: false },
+    },
+
+    // Actual collection rows remain separate from the CREDIT approval row.
+    // This preserves the immutable approval decision while providing a
+    // durable, auditable parent relation for every collected amount.
+    creditCollectionOf: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "PaymentTransaction",
       default: null,
       index: true,
     },
@@ -330,8 +497,14 @@ const paymentTransactionSchema = new mongoose.Schema(
       accountNameEn: { type: String, default: "" },
       beneficiaryName: { type: String, default: "" },
       iban: { type: String, default: "" },
+      accountNumber: { type: String, default: "" },
+      swiftCode: { type: String, default: "" },
+      notesAr: { type: String, default: "" },
+      notesEn: { type: String, default: "" },
       currency: { type: String, default: "" },
     },
+
+    credit: { type: creditRequestSchema, default: undefined },
 
     transferReference: {
       type: String,
@@ -347,6 +520,18 @@ const paymentTransactionSchema = new mongoose.Schema(
     proofAttachments: {
       type: [paymentProofSchema],
       default: [],
+    },
+
+    // Outgoing withdrawal evidence is deliberately distinct from the
+    // customer's incoming-transfer proof. It is never exposed to the owner.
+    payoutAttachments: {
+      type: [paymentProofSchema],
+      default: [],
+    },
+
+    payoutProofRequired: {
+      type: Boolean,
+      default: false,
     },
 
     verifiedBy: {
@@ -456,6 +641,12 @@ const paymentTransactionSchema = new mongoose.Schema(
       default: [],
       select: false,
     },
+
+    notificationDeliveryIntent: {
+      type: notificationDeliveryIntentSchema,
+      default: undefined,
+      select: false,
+    },
     /*
     هوية وحالة أحداث Webhook فقط. لا نحفظ payload المزود.
     تبقى المصفوفة محدودة داخل خدمة الحجز الذري للأحداث.
@@ -555,6 +746,13 @@ const paymentTransactionSchema = new mongoose.Schema(
 );
 
 paymentTransactionSchema.pre("validate", function validatePaymentTarget(next) {
+  const isStandaloneAdvanceOperation = [
+    PAYMENT_TRANSACTION_PURPOSES.ADVANCE_TOP_UP,
+    PAYMENT_TRANSACTION_PURPOSES.ADVANCE_WITHDRAWAL,
+  ].includes(this.purpose);
+  if (isStandaloneAdvanceOperation && this.advanceBalanceAccount && this.user) {
+    return next();
+  }
   if (!this.draftBooking && !this.booking) {
     return next(
       new Error(
@@ -567,9 +765,14 @@ paymentTransactionSchema.pre("validate", function validatePaymentTarget(next) {
 });
 
 paymentTransactionSchema.index({ booking: 1, createdAt: -1 });
+paymentTransactionSchema.index({ purpose: 1, advanceBalanceAccount: 1, createdAt: -1 });
+paymentTransactionSchema.index({ creditCollectionOf: 1, createdAt: -1 });
 paymentTransactionSchema.index({ draftBooking: 1, createdAt: -1 });
 const providerReferenceIndex = buildPaymentProviderReferenceIndexContract();
-paymentTransactionSchema.index(providerReferenceIndex.keys, providerReferenceIndex.options);
+paymentTransactionSchema.index(
+  providerReferenceIndex.keys,
+  providerReferenceIndex.options,
+);
 paymentTransactionSchema.index({ paymentConfigurationId: 1, createdAt: -1 });
 paymentTransactionSchema.index({ _id: 1, "financialEvents.operationKey": 1 });
 paymentTransactionSchema.index({
@@ -585,13 +788,22 @@ paymentTransactionSchema.index({
   _id: 1,
 });
 paymentTransactionSchema.index({
-  "externalFulfillment.providerOrderId": 1,
-  "externalFulfillment.provider": 1,
-}, {
-  partialFilterExpression: {
-    "externalFulfillment.providerOrderId": { $type: "string", $gt: "" },
-  },
+  status: 1,
+  isDeleted: 1,
+  "notificationDeliveryIntent.status": 1,
+  _id: 1,
 });
+paymentTransactionSchema.index(
+  {
+    "externalFulfillment.providerOrderId": 1,
+    "externalFulfillment.provider": 1,
+  },
+  {
+    partialFilterExpression: {
+      "externalFulfillment.providerOrderId": { $type: "string", $gt: "" },
+    },
+  },
+);
 paymentTransactionSchema.index({
   draftBooking: 1,
   status: 1,

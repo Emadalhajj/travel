@@ -19,10 +19,26 @@ jest.mock("react-router-dom", () => {
   return { ...actual, useNavigate: () => mockNavigate };
 });
 
+jest.mock(
+  "../../../Components/shared/booking/CustomerAccountDashboard",
+  () => () => <div data-testid="customer-account-dashboard" />,
+);
+
 jest.mock("react-i18next", () => ({
   initReactI18next: { type: "3rdParty", init: jest.fn() },
   useTranslation: () => ({
-    t: (key, fallback) => fallback,
+    t: (key, fallback) => {
+      const englishLabels = {
+        browsePrograms: "Browse programs",
+        createdAt: "Created",
+        currentStep: "Current step",
+        travelersCount: "Travelers",
+        viewDraft: "View draft",
+      };
+      return mockLanguage.current === "en"
+        ? englishLabels[key] || fallback
+        : fallback;
+    },
     i18n: { language: mockLanguage.current },
   }),
 }));
@@ -109,6 +125,8 @@ test("renders English page, empty-state, and draft-card copy without Arabic fall
   };
   renderPage("en", state);
 
+  expect(screen.getByTestId("customer-account-dashboard")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Bookings" })).toBeInTheDocument();
   expect(
     screen.getByRole("heading", { name: "Draft Bookings" }),
   ).toBeInTheDocument();

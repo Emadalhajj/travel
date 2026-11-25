@@ -46,6 +46,12 @@ const visaSchema = new Schema(
       type: Number,
       required: [true, "السعر مطلوب"],
     },
+    // Administrative estimate only. Booking cancellation deductions use confirmed booking evidence.
+    estimatedExternalFees: {
+      type: Number,
+      min: 0,
+      default: null,
+    },
     pricingPolicy: {
       type: productPricingPolicySchema,
       default: undefined,
@@ -58,12 +64,20 @@ const visaSchema = new Schema(
       ref: "VisaType",
       required: true,
     },
-    // الدولة المستهدفة (اختياري)
-  
-  country: {
-    ar: { type: String, required: true, default: "المملكة العربية السعودية" },
-    en: { type: String, required: true, default: "Saudi Arabia" },
-  },
+    // ISO code is the canonical administrative value; bilingual names are derived server-side.
+    countryCode: {
+      type: String,
+      required: true,
+      trim: true,
+      uppercase: true,
+      minlength: 2,
+      maxlength: 2,
+      default: "SA",
+    },
+    country: {
+      ar: { type: String, required: true, default: "المملكة العربية السعودية" },
+      en: { type: String, required: true, default: "Saudi Arabia" },
+    },
   // منتج من ضمن المنتجات الدائمة الوفرة 
   isAlwaysAvailable: {
   type: Boolean,

@@ -2,47 +2,65 @@ import { extractFieldErrors } from "./extractFieldErrors";
 
 describe("extractFieldErrors", () => {
   it("normalizes nested array paths from API error maps", () => {
-    expect(extractFieldErrors({
-      response: {
-        data: {
-          errors: {
-            "items[0].name": "Name is required",
-            "pricing.periods[2].price": { message: "Invalid price" },
+    expect(
+      extractFieldErrors({
+        response: {
+          data: {
+            errors: {
+              "items[0].name": "Name is required",
+              "pricing.periods[2].price": { message: "Invalid price" },
+            },
           },
         },
-      },
-    })).toEqual({
+      }),
+    ).toEqual({
       "items.0.name": "Name is required",
       "pricing.periods.2.price": "Invalid price",
     });
   });
 
   it("maps an explicit API field and message", () => {
-    expect(extractFieldErrors({
-      payload: { field: "segments[1].arrivalAt", message: "Invalid arrival" },
-    })).toEqual({ "segments.1.arrivalAt": "Invalid arrival" });
+    expect(
+      extractFieldErrors({
+        payload: { field: "segments[1].arrivalAt", message: "Invalid arrival" },
+      }),
+    ).toEqual({ "segments.1.arrivalAt": "Invalid arrival" });
   });
 
   it("collects array and indexed errors under the form error", () => {
-    expect(extractFieldErrors({ errors: [
-      { message: "First error" },
-      { messageEn: "Second error" },
-    ] })).toEqual({ _form: "First error\nSecond error" });
+    expect(
+      extractFieldErrors({
+        errors: [{ message: "First error" }, { messageEn: "Second error" }],
+      }),
+    ).toEqual({ _form: "First error\nSecond error" });
 
-    expect(extractFieldErrors({
-      0: { messageAr: "الخطأ الأول" },
-      1: "الخطأ الثاني",
-    })).toEqual({ _form: "الخطأ الأول\nالخطأ الثاني" });
+    expect(
+      extractFieldErrors({
+        0: { messageAr: "الخطأ الأول" },
+        1: "الخطأ الثاني",
+      }),
+    ).toEqual({ _form: "الخطأ الأول\nالخطأ الثاني" });
   });
 
   it("uses API messages and explicit fallback messages for _form", () => {
-    expect(extractFieldErrors({ data: { message: "Unable to save" } })).toEqual({
-      _form: "Unable to save",
-    });
+    expect(extractFieldErrors({ data: { message: "Unable to save" } })).toEqual(
+      {
+        _form: "Unable to save",
+      },
+    );
     expect(extractFieldErrors({}, { fallbackMessage: "Fallback" })).toEqual({
       _form: "Fallback",
     });
     expect(extractFieldErrors(null)).toEqual({});
+  });
+
+  it("preserves plain data-string errors from rejected thunks", () => {
+    expect(
+      extractFieldErrors(
+        { data: 'قيمة الحقل "data" غير صحيحة' },
+        { fallbackMessage: "حدث خطأ" },
+      ),
+    ).toEqual({ _form: 'قيمة الحقل "data" غير صحيحة' });
   });
 
   it("does not embed pricing-specific routing in the generic extractor", () => {

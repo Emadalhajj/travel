@@ -86,23 +86,25 @@ export default function PublicServicesPage() {
         subtitleAr="اختر الخدمة التي ترغب في البحث عنها وحجزها."
         subtitleEn="Choose the service you would like to search and book."
       />
-      <UniversalCardsContainer
-        items={services}
-        lang={isArabic ? "ar" : "en"}
-        getTitle={(item) => (isArabic ? item.titleAr : item.titleEn)}
-        getSubtitle={(item) =>
-          isArabic ? item.descriptionAr : item.descriptionEn
-        }
-        getImage={() => null}
-        getIcon={(item) => {
-          const Icon = item.icon;
-          return <Icon size={48} className="text-emerald-700" />;
-        }}
-        getBadges={() => []}
-        showStatus={false}
-        clickable
-        onNavigate={(item) => navigate(item.path)}
-      />
+      <div dir={isArabic ? "rtl" : "ltr"}>
+        <UniversalCardsContainer
+          items={services}
+          lang={isArabic ? "ar" : "en"}
+          getTitle={(item) => (isArabic ? item.titleAr : item.titleEn)}
+          getSubtitle={(item) =>
+            isArabic ? item.descriptionAr : item.descriptionEn
+          }
+          getImage={() => null}
+          getIcon={(item) => {
+            const Icon = item.icon;
+            return <Icon size={48} className="text-emerald-700" />;
+          }}
+          getBadges={() => []}
+          showStatus={false}
+          clickable
+          onNavigate={(item) => navigate(item.path)}
+        />
+      </div>
     </PublicPageLayout>
   );
 }

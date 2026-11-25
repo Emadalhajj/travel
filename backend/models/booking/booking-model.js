@@ -11,6 +11,7 @@
  */
 import mongoose from "mongoose";
 import { pricingQuoteSchema } from "../shared/pricing-quote-schema.js";
+import { salesAttributionSchema } from "../shared/sales-attribution-schema.js";
 import { componentPricingSnapshotSchema } from "../shared/component-pricing-snapshot-schema.js";
 import {
   componentFulfillmentStateSchema,
@@ -168,6 +169,48 @@ const bookingHostSchema = new mongoose.Schema(
     nationalAddress: { type: String, required: true, trim: true },
     idImage: { type: String, trim: true, default: "" },
     nationalAddressImage: { type: String, trim: true, default: "" },
+  },
+  { _id: false },
+);
+
+// Durable intent only; the actual in-app/email Notification remains in the
+// Notification collection. Keeping this private marker on the confirmed
+// Booking closes the crash window between confirmation and notification
+// creation without exposing recipient snapshots through booking APIs.
+const notificationDeliveryIntentSchema = new mongoose.Schema(
+  {
+    event: { type: String, enum: ["booking_confirmed"], required: true },
+    eventId: { type: String, required: true, trim: true },
+    deduplicationBase: { type: String, required: true, trim: true },
+    recipientEmail: { type: String, default: "", trim: true, lowercase: true },
+    status: { type: String, enum: ["pending", "recording", "recorded"], default: "pending" },
+    claimId: { type: String, default: "", trim: true },
+    claimedAt: { type: Date, default: null },
+    recordedAt: { type: Date, default: null },
+    createdAt: { type: Date, required: true },
+  },
+  { _id: false },
+);
+
+// This marker is written with a newly-confirmed Booking. It deliberately has
+// no schema default so historical confirmed bookings remain excluded from the
+// automatic PDF worker and continue through the explicit admin recovery flow.
+const confirmationDocumentGenerationIntentSchema = new mongoose.Schema(
+  {
+    event: { type: String, enum: ["booking_confirmation_document"], required: true },
+    eventId: { type: String, required: true, trim: true },
+    status: { type: String, enum: ["pending", "generating", "generated", "failed"], default: "pending" },
+    claimId: { type: String, default: "", trim: true },
+    claimedAt: { type: Date, default: null },
+    generatedAt: { type: Date, default: null },
+    nextAttemptAt: { type: Date, default: null },
+    attempts: { type: Number, min: 0, default: 0 },
+    lastError: { type: String, trim: true, maxlength: 500, default: "" },
+    // An immutable renderer DTO captured in the same Booking write that
+    // confirms the booking. No default preserves the safe handling of older
+    // intents that were created before branding snapshots existed.
+    brandingSnapshot: { type: mongoose.Schema.Types.Mixed, default: undefined },
+    createdAt: { type: Date, required: true },
   },
   { _id: false },
 );
@@ -522,15 +565,34 @@ const serviceDocumentSchema = new mongoose.Schema({
   uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   delivery: {
     email: {
-      status: { type: String, enum: ["not_requested", "sent", "failed"], default: "not_requested" },
+      status: { type: String, enum: ["not_requested", "sending", "sent", "failed"], default: "not_requested" },
       sentAt: { type: Date, default: null },
       error: { type: String, default: "" },
+      claimedAt: { type: Date, default: null },
+      claimId: { type: String, default: "" },
+      attempts: { type: Number, min: 0, default: 0 },
+      deliveryType: { type: String, enum: ["", "automatic", "manual"], default: "" },
     },
     whatsapp: {
       status: { type: String, enum: ["not_requested", "sent", "failed"], default: "not_requested" },
       sentAt: { type: Date, default: null },
       error: { type: String, default: "" },
     },
+  },
+  repair: {
+    status: {
+      type: String,
+      enum: ["", "repairing", "repaired", "failed"],
+      default: "",
+    },
+    claimId: { type: String, default: "" },
+    claimedAt: { type: Date, default: null },
+    lastReissuedAt: { type: Date, default: null },
+    lastReissuedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    reason: { type: String, trim: true, maxlength: 500, default: "" },
+    previousStorageName: { type: String, trim: true, default: "" },
+    usedCurrentBranding: { type: Boolean, default: false },
+    error: { type: String, trim: true, maxlength: 500, default: "" },
   },
 }, { timestamps: false });
 
@@ -551,6 +613,9 @@ const bookingSchema = new mongoose.Schema(
       ref: "User",
       required: true,
     },
+
+    // Immutable copy of DraftBooking.salesAttribution; legacy bookings remain absent.
+    salesAttribution: { type: salesAttributionSchema, default: undefined },
 
     customer: {
       type: bookingCustomerSchema,
@@ -808,6 +873,18 @@ Soft Delete Fields
     cancelledAt: Date,
 
     confirmedAt: Date,
+
+    notificationDeliveryIntent: {
+      type: notificationDeliveryIntentSchema,
+      default: undefined,
+      select: false,
+    },
+
+    confirmationDocumentGenerationIntent: {
+      type: confirmationDocumentGenerationIntentSchema,
+      default: undefined,
+      select: false,
+    },
   },
   {
     timestamps: true,
@@ -825,6 +902,7 @@ bookingSchema.virtual("isPaid").get(function () {
 });
 
 bookingSchema.index({ sourceDraft: 1 }, { unique: true, sparse: true });
+bookingSchema.index({ "salesAttribution.channel": 1, "salesAttribution.salesAgent.userId": 1, createdAt: -1 });
 
 bookingSchema.virtual("isConfirmed").get(function () {
   return this.bookingStatus === "confirmed";
@@ -860,7 +938,46 @@ bookingSchema.index({
 });
 
 bookingSchema.index({
+  bookingStatus: 1,
+  isDeleted: 1,
+  "notificationDeliveryIntent.status": 1,
+  _id: 1,
+});
+
+bookingSchema.index({
+  bookingStatus: 1,
+  isDeleted: 1,
+  "confirmationDocumentGenerationIntent.status": 1,
+  "confirmationDocumentGenerationIntent.nextAttemptAt": 1,
+  _id: 1,
+});
+
+// Bounded confirmation-document recovery scans confirmed bookings by keyset.
+bookingSchema.index({
+  bookingStatus: 1,
+  isDeleted: 1,
+  _id: 1,
+  confirmedAt: 1,
+});
+
+bookingSchema.index({
   paymentStatus: 1,
+});
+
+// Batch reconciliation of private service-document files uses this multikey
+// index instead of probing the Booking collection once for every filename.
+bookingSchema.index({
+  "serviceDocuments.storageName": 1,
+});
+
+// Bounded worker scans only confirmation documents awaiting their first email.
+bookingSchema.index({
+  bookingStatus: 1,
+  isDeleted: 1,
+  confirmedAt: 1,
+  "serviceDocuments.documentType": 1,
+  "serviceDocuments.delivery.email.status": 1,
+  _id: 1,
 });
 
 bookingSchema.index({

@@ -10,6 +10,7 @@ import {
   softDeleteDocument,
   restoreDeletedDocument,
 } from "../../utils/softDelete.js";
+import { assertTripTransportCompatible } from "../transports/transport-capacity-service.js";
 
 const TRIP_SORTS = Object.freeze({
   createdAt_asc: { createdAt: 1 },
@@ -471,6 +472,12 @@ export const createTripService = async ({
     isUpdate: false,
   });
 
+  await assertTripTransportCompatible({
+    tripType: prepared.type,
+    transportId: prepared.transportId,
+    session,
+  });
+
   const tripData = {
     ...prepared,
 
@@ -617,6 +624,13 @@ export const updateTripService = async ({
     data,
     isUpdate: true,
   });
+
+  if (prepared.type !== undefined || prepared.transportId !== undefined) {
+    await assertTripTransportCompatible({
+      tripType: prepared.type || trip.type,
+      transportId: prepared.transportId ?? trip.transportId,
+    });
+  }
 
   /*
     الصور يتم تجهيزها خارج هذه الدالة

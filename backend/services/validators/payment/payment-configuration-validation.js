@@ -11,6 +11,41 @@ import {
 import {
   PAYMENT_METHOD_CODE_VALUES,
 } from "../../../constants/payments/payment-method-codes.js";
+import { SUPPORTED_CURRENCIES } from "../../../constants/currencies.js";
+import {
+  CREDIT_MAX_LIMIT,
+  CREDIT_MAX_TERMS_DAYS,
+} from "../../../constants/payments/credit-constants.js";
+import { CREDIT_LIMIT_MODE_VALUES } from "../../../constants/payments/credit-eligibility-constants.js";
+
+const creditPolicySchema = Joi.object({
+  customer: Joi.object({
+    enabled: Joi.boolean(),
+    defaultGrantEnabled: Joi.boolean(),
+    defaultLimitMode: Joi.string().trim().uppercase().valid(...CREDIT_LIMIT_MODE_VALUES),
+    defaultCreditLimit: Joi.number().min(0).max(CREDIT_MAX_LIMIT).precision(2),
+    defaultTermsDays: Joi.number().integer().min(1).max(CREDIT_MAX_TERMS_DAYS),
+    currency: Joi.string().trim().uppercase().valid(...SUPPORTED_CURRENCIES).optional(),
+  }),
+  agent: Joi.object({
+    enabled: Joi.boolean(),
+    defaultLimitMode: Joi.string().trim().uppercase().valid(...CREDIT_LIMIT_MODE_VALUES),
+    defaultCreditLimit: Joi.number().min(0).max(CREDIT_MAX_LIMIT).precision(2),
+    defaultTermsDays: Joi.number().integer().min(1).max(CREDIT_MAX_TERMS_DAYS),
+    currency: Joi.string().trim().uppercase().valid(...SUPPORTED_CURRENCIES).optional(),
+  }),
+  overdue: Joi.object({
+    graceDays: Joi.number().integer().min(0).max(CREDIT_MAX_TERMS_DAYS),
+    reminderEnabled: Joi.boolean(),
+    reminderLeadDays: Joi.number().integer().min(0).max(CREDIT_MAX_TERMS_DAYS),
+    reminderIntervalDays: Joi.number().integer().min(1).max(CREDIT_MAX_TERMS_DAYS),
+  }),
+});
+
+const advanceBalancePolicySchema = Joi.object({
+  customer: Joi.object({ enabled: Joi.boolean() }),
+  agent: Joi.object({ enabled: Joi.boolean() }),
+});
 
 const objectIdSchema = Joi.string()
   .trim()
@@ -65,6 +100,8 @@ const configurationFields = {
   sortOrder:
     Joi.number().integer().min(0),
   isActive: Joi.boolean(),
+  creditPolicy: creditPolicySchema,
+  advanceBalancePolicy: advanceBalancePolicySchema,
 };
 
 const validateRelations =
@@ -78,6 +115,41 @@ const validateRelations =
       return helpers.error(
         "configuration.amountRange",
       );
+    }
+
+    if (
+      value.advanceBalancePolicy &&
+      value.paymentMethodCode !== undefined &&
+      value.paymentMethodCode !== "ADVANCE_BALANCE"
+    ) {
+      return helpers.error("configuration.advanceBalancePolicyOnlyForAdvanceBalance");
+    }
+
+    if (
+      value.creditPolicy &&
+      value.paymentMethodCode !== undefined &&
+      value.paymentMethodCode !== "CREDIT"
+    ) {
+      return helpers.error("configuration.creditPolicyOnlyForCredit");
+    }
+
+    const customer = value.creditPolicy?.customer;
+    if (
+      customer?.defaultGrantEnabled &&
+      (customer.enabled === false ||
+        (customer.defaultLimitMode !== "UNLIMITED" && customer.defaultCreditLimit !== undefined &&
+          Number(customer.defaultCreditLimit) <= 0))
+    ) {
+      return helpers.error("configuration.customerDefaultGrant");
+    }
+
+    const agent = value.creditPolicy?.agent;
+    if (
+      agent?.enabled &&
+      (agent.defaultLimitMode !== "UNLIMITED" && agent.defaultCreditLimit !== undefined &&
+        Number(agent.defaultCreditLimit) <= 0)
+    ) {
+      return helpers.error("configuration.agentDefaultGrant");
     }
 
     if (
@@ -99,6 +171,14 @@ const relationMessages = {
     "الحد الأدنى للمبلغ لا يمكن أن يتجاوز الحد الأعلى",
   "configuration.dateRange":
     "تاريخ بداية الإتاحة لا يمكن أن يأتي بعد تاريخ النهاية",
+  "configuration.creditPolicyOnlyForCredit":
+    "سياسة الائتمان مسموحة لطريقة CREDIT فقط",
+  "configuration.customerDefaultGrant":
+    "المنحة الافتراضية للعملاء تتطلب تفعيل العملاء وحدًا ائتمانيًا موجبًا",
+  "configuration.agentDefaultGrant":
+    "سياسة الوكلاء تتطلب حدًا افتراضيًا موجبًا أو حدًا غير محدود",
+  "configuration.advanceBalancePolicyOnlyForAdvanceBalance":
+    "سياسة الرصيد المقدم مسموحة لطريقة ADVANCE_BALANCE فقط",
 };
 
 export const createPaymentConfigurationSchema =
@@ -140,6 +220,8 @@ export const createPaymentConfigurationSchema =
       configurationFields.sortOrder.default(0),
     isActive:
       configurationFields.isActive.default(true),
+    creditPolicy: configurationFields.creditPolicy.optional(),
+    advanceBalancePolicy: configurationFields.advanceBalancePolicy.optional(),
   })
     .custom(validateRelations)
     .messages(relationMessages);

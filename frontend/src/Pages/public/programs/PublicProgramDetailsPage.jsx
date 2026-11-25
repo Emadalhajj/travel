@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -10,7 +10,6 @@ import {
 
 import LoadingOverlay from "../../../Components/common/feedback/LoadingOverlay";
 import ErrorOverlay from "../../../Components/common/feedback/ErrorOverlay";
-import TruncatedText from "../../../Components/common/TruncatedText";
 
 // import PublicPageLayout from "../../../Components/shared/layouts/PublicPageLayout";
 // import PublicSectionCard from "../../../Components/shared/layouts/PublicSectionCard";
@@ -32,21 +31,15 @@ export default function PublicProgramDetailsPage() {
   const isArabic = i18n.language === "ar";
 
   const { selectedProgram, detailsLoading, error } = useSelector(
-    (state) => state.publicPrograms,
+    (state) => state.publicPrograms
   );
-  const [settledProgramId, setSettledProgramId] = useState(null);
 
   useEffect(() => {
-    let active = true;
-
     if (id) {
-      dispatch(fetchPublicProgramById(id)).then(() => {
-        if (active) setSettledProgramId(id);
-      });
+      dispatch(fetchPublicProgramById(id));
     }
 
     return () => {
-      active = false;
       dispatch(clearSelectedProgram());
     };
   }, [dispatch, id]);
@@ -125,11 +118,7 @@ export default function PublicProgramDetailsPage() {
     navigate(`/booking/program/${selectedProgram._id}`);
   };
 
-  const requestHasSettledForCurrentId = settledProgramId === id;
-  const isWaitingForCurrentProgram =
-    Boolean(id) && (detailsLoading || !requestHasSettledForCurrentId);
-
-  if (isWaitingForCurrentProgram) {
+  if (detailsLoading) {
     return (
       <PublicPageLayout>
         <LoadingOverlay show overlay={false} />
@@ -137,11 +126,7 @@ export default function PublicProgramDetailsPage() {
     );
   }
 
-  if (
-    !detailsLoading &&
-    !selectedProgram &&
-    (!id || requestHasSettledForCurrentId)
-  ) {
+  if (!detailsLoading && !selectedProgram) {
     return (
       <PublicPageLayout>
         <PublicSectionCard title={t("programNotFound", "Program Not Found")}>
@@ -169,6 +154,12 @@ export default function PublicProgramDetailsPage() {
           <h1 className="mt-2 text-2xl md:text-3xl font-bold text-slate-900">
             {programName}
           </h1>
+
+          {programDescription && (
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-500">
+              {programDescription}
+            </p>
+          )}
         </div>
 
         <PublicButton variant="secondary" onClick={() => navigate("/programs")}>
@@ -183,19 +174,15 @@ export default function PublicProgramDetailsPage() {
           <PublicSectionCard title={t("programInfo", "Program Information")}>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
               {infoItems.map((item) => (
-                <InfoBox
-                  key={item.label}
-                  label={item.label}
-                  value={item.value}
-                />
+                <InfoBox key={item.label} label={item.label} value={item.value} />
               ))}
             </div>
           </PublicSectionCard>
 
           <PublicSectionCard title={t("description", "Description")}>
-            <div className="text-sm leading-7 text-slate-600">
-              <TruncatedText text={programDescription || "-"} maxLines={6} />
-            </div>
+            <p className="text-sm leading-7 text-slate-600">
+              {programDescription || "-"}
+            </p>
           </PublicSectionCard>
 
           <PublicSectionCard title={t("includedServices", "Included Services")}>
@@ -229,7 +216,7 @@ export default function PublicProgramDetailsPage() {
             }}
             note={t(
               "draftBookingNote",
-              "A draft booking will be created first, then reviewed before final confirmation.",
+              "A draft booking will be created first, then reviewed before final confirmation."
             )}
           />
         </aside>
@@ -263,9 +250,9 @@ function ServiceItemCard({ item, isArabic, t }) {
           </p>
 
           {description && description !== "-" && (
-            <div className="mt-3 text-sm leading-6 text-slate-600">
-              <TruncatedText text={description} maxLines={3} />
-            </div>
+            <p className="mt-3 text-sm leading-6 text-slate-600">
+              {description}
+            </p>
           )}
         </div>
 

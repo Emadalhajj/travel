@@ -25,10 +25,11 @@ export const createBookingLog = async ({
   oldValue = null,
   newValue = null,
   req = null,
+  session = null,
 }) => {
   if (!booking || !action) return null;
 
-  return await BookingLog.create({
+  const data = {
     booking,
     action,
     messageAr,
@@ -39,13 +40,18 @@ export const createBookingLog = async ({
     role: req?.user?.role || "",
     ipAddress: req?.ip || "",
     userAgent: req?.headers?.["user-agent"] || "",
-  });
+  };
+  const created = session
+    ? await BookingLog.create([data], { session })
+    : await BookingLog.create(data);
+  return Array.isArray(created) ? created[0] : created;
 };
 
 export const logBookingCreated = async ({
   BookingLog,
   booking,
   req,
+  session = null,
 }) => {
   return createBookingLog({
     BookingLog,
@@ -66,6 +72,7 @@ export const logBookingCreated = async ({
       totalPrice: booking.pricing?.total ?? booking.pricing?.totalPrice,
     },
     req,
+    session,
   });
 };
 
@@ -75,6 +82,7 @@ export const logBookingUpdated = async ({
   oldValue,
   newValue,
   req,
+  session = null,
 }) => {
   return createBookingLog({
     BookingLog,
@@ -85,6 +93,7 @@ export const logBookingUpdated = async ({
     oldValue,
     newValue,
     req,
+    session,
   });
 };
 
@@ -94,6 +103,7 @@ export const logBookingStatusChanged = async ({
   oldStatus,
   newStatus,
   req,
+  session = null,
 }) => {
   return createBookingLog({
     BookingLog,
@@ -108,6 +118,7 @@ export const logBookingStatusChanged = async ({
       bookingStatus: newStatus,
     },
     req,
+    session,
   });
 };
 
@@ -119,6 +130,7 @@ export const logPaymentStatusChanged = async ({
   oldPaidAmount,
   newPaidAmount,
   req,
+  session = null,
 }) => {
   return createBookingLog({
     BookingLog,
@@ -135,6 +147,7 @@ export const logPaymentStatusChanged = async ({
       paidAmount: newPaidAmount,
     },
     req,
+    session,
   });
 };
 
@@ -142,6 +155,7 @@ export const logBookingCancelled = async ({
   BookingLog,
   booking,
   req,
+  session = null,
 }) => {
   return createBookingLog({
     BookingLog,
@@ -154,6 +168,7 @@ export const logBookingCancelled = async ({
       cancelledAt: booking.cancelledAt,
     },
     req,
+    session,
   });
 };
 
@@ -162,6 +177,7 @@ export const logPaymentTransactionCreated = async ({
   booking,
   paymentTransaction,
   req,
+  session = null,
 }) => {
   if (!booking || !paymentTransaction) return null;
 
@@ -183,6 +199,7 @@ export const logPaymentTransactionCreated = async ({
         paymentTransaction.providerReference || "",
     },
     req,
+    session,
   });
 };
 //===== إضافة Log منفصل لحجز المخزون حتى يظهر في Timeline أن المخزون تم حجزه عند تحويل المسودة إلى حجز. ز =====
@@ -191,6 +208,7 @@ export const logInventoryReserved = async ({
   booking,
   inventoryReservations = [],
   req,
+  session = null,
 }) => {
   if (!booking || !inventoryReservations.length) return null;
 
@@ -213,6 +231,7 @@ export const logInventoryReserved = async ({
       })),
     },
     req,
+    session,
   });
 };
 //==================== إضافة Log عند إنشاء الفاوتشر ====================
@@ -221,6 +240,7 @@ export const logVoucherCreated = async ({
   booking,
   voucher,
   req,
+  session = null,
 }) => {
   if (!booking || !voucher) return null;
 
@@ -237,5 +257,6 @@ export const logVoucherCreated = async ({
       status: voucher.status,
     },
     req,
+    session,
   });
 };

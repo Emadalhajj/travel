@@ -16,20 +16,18 @@ import {
   KeyRound,
   Loader2,
   Plus,
-  Printer,
   Sheet,
   Star,
   Trash2,
   UserCheck,
   UserX,
   Download,
-  RotateCcw,
-  RefreshCcw,
+  ExternalLink,
   Settings2,
-  Save,
-  X,
+  RotateCcw,
 } from "lucide-react";
 
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
@@ -89,6 +87,20 @@ const ACTION_CONFIG = {
     labelAr: "إلغاء",
     labelEn: "Cancel",
     className: "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100",
+  },
+
+  close: {
+    icon: CircleX,
+    labelAr: "إغلاق",
+    labelEn: "Close",
+    className: "border-red-200 bg-red-50 text-red-700 hover:bg-red-100",
+  },
+
+  save: {
+    icon: CircleCheck,
+    labelAr: "حفظ",
+    labelEn: "Save",
+    className: "bg-primary text-white hover:bg-primary-hover",
   },
 
   complete: {
@@ -165,18 +177,18 @@ const ACTION_CONFIG = {
     className: "border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100",
   },
 
-  print: {
-    icon: Printer,
-    labelAr: "طباعة",
-    labelEn: "Print",
-    className: "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
-  },
-
   apply: {
     icon: Filter,
     labelAr: "تطبيق الفلاتر",
     labelEn: "Apply filters",
     className: "bg-primary text-white hover:bg-primary-hover",
+  },
+
+  reset: {
+    icon: RotateCcw,
+    labelAr: "إعادة تعيين",
+    labelEn: "Reset",
+    className: "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
   },
 
   toggle: {
@@ -201,29 +213,11 @@ const ACTION_CONFIG = {
     className:
       "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100",
   },
-  reset: {
-    icon: RotateCcw,
-    labelAr: "إعادة تعيين",
-    labelEn: "Reset",
-    className: "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
-  },
-  retry: {
-    icon: RefreshCcw,
-    labelAr: "إعادة المحاولة",
-    labelEn: "Retry",
-    className: "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100",
-  },
-  save: {
-    icon: Save,
-    labelAr: "حفظ",
-    labelEn: "Save",
-    className: "bg-primary text-white hover:bg-primary-hover",
-  },
-  close: {
-    icon: X,
-    labelAr: "إغلاق",
-    labelEn: "Close",
-    className: "border-red-600 bg-red-600 text-white hover:bg-red-700",
+  open: {
+    icon: ExternalLink,
+    labelAr: "فتح العملية",
+    labelEn: "Open transaction",
+    className: "border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100",
   },
 };
 
@@ -268,6 +262,8 @@ export default function ActionButton({
 }) {
   const { i18n } = useTranslation();
 
+  const [isActionPending, setIsActionPending] = useState(false);
+
   const navigate = useNavigate();
 
   const isArabic = i18n.language === "ar";
@@ -299,8 +295,19 @@ export default function ActionButton({
   }
 
   const handleClick = (event) => {
+    if (isDisabled) {
+      return;
+    }
+
     if (onClick) {
-      onClick(event);
+      const actionResult = onClick(event);
+
+      if (actionResult && typeof actionResult.then === "function") {
+        setIsActionPending(true);
+        Promise.resolve(actionResult)
+          .catch(() => undefined)
+          .finally(() => setIsActionPending(false));
+      }
 
       return;
     }
@@ -312,7 +319,7 @@ export default function ActionButton({
     }
   };
 
-  const isDisabled = disabled || loading;
+  const isDisabled = disabled || loading || isActionPending;
 
   const iconSize = ICON_SIZES[size] || ICON_SIZES.sm;
 
@@ -322,14 +329,14 @@ export default function ActionButton({
       onClick={handleClick}
       disabled={isDisabled}
       aria-label={accessibleLabel}
-      aria-busy={loading || undefined}
+      aria-busy={loading || isActionPending || undefined}
       aria-expanded={action === "toggle" ? expanded : undefined}
       data-action={action}
       title={accessibleLabel}
       className={[
         "inline-flex items-center justify-center gap-2",
 
-        "rounded-app  border border-transparent",
+        "!rounded-button border border-transparent",
 
         "font-medium",
 
@@ -357,7 +364,7 @@ export default function ActionButton({
         .join(" ")}
       {...props}
     >
-      {loading ? (
+      {loading || isActionPending ? (
         <Loader2
           size={iconSize}
           className="shrink-0 animate-spin"

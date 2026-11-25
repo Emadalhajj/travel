@@ -1,7 +1,31 @@
 // src/config/visaFormConfig.js
 import { createPricingPolicyFields } from "../shared/pricingPolicyFields";
 
-export const visaFormConfig = (visaTypes = []) => ({
+const normalizeCountryCode = (value) => String(value || "").trim().toUpperCase();
+
+const syncVisaCountry = (countryCode, next, countries = []) => {
+  const country = countries.find((item) => item.code === countryCode);
+  if (!country) return next;
+
+  return {
+    ...next,
+    country: { ar: country.nameAr, en: country.nameEn },
+  };
+};
+
+export const getVisaCountryCode = (visa = {}, countries = []) => {
+  const persistedCode = normalizeCountryCode(visa.countryCode);
+  const byCode = countries.find((country) => country.code === persistedCode);
+  if (byCode || (persistedCode && countries.length === 0)) return persistedCode;
+
+  const byName = countries.find(
+    (country) =>
+      country.nameAr === visa.country?.ar || country.nameEn === visa.country?.en,
+  );
+  return byName?.code || "";
+};
+
+export const visaFormConfig = (visaTypes = [], countries = []) => ({
   // conditionKey: undefined,   // لا يوجد حقل شرطي هنا (كل الحقول مشتركة)
 
   commonFields: [
@@ -70,25 +94,41 @@ export const visaFormConfig = (visaTypes = []) => ({
       required: true,
       order: 3,
     },
+    {
+      name: "estimatedExternalFees",
+      labelAr: "الرسوم الخارجية المقدرة للجهة المصدرة (اختياري)",
+      labelEn: "Estimated issuer external fees (optional)",
+      helpTextAr: "للاستخدام الإداري فقط؛ لا تدخل في سعر البيع أو الاسترداد. يُخصم فقط ما يُثبت فعليًا على الحجز.",
+      helpTextEn: "Administrative estimate only; it does not affect the selling price or refund. Only fees confirmed on the booking may be deducted.",
+      type: "number",
+      min: 0,
+      step: 0.01,
+      col: 4,
+      order: 3,
+    },
     ...createPricingPolicyFields({ order: 4 }),
 
     {
-      name: "country.ar",
-      labelAr: "الدولة (عربي)",
-      labelEn: "Country (Arabic)",
-      type: "text",
+      name: "countryCode",
+      labelAr: "الدولة",
+      labelEn: "Country",
+      type: "select",
       col: 6,
       required: true,
-      order: 4,
-    },
-    {
-      name: "country.en",
-      labelAr: "الدولة (إنجليزي)",
-      labelEn: "Country (English)",
-      type: "text",
-      col: 6,
-      required: true,
-      order: 4,
+      defaultValue: "SA",
+      order: 5,
+      options: countries.map((country) => ({
+        value: country.code,
+        labelAr: country.nameAr,
+        labelEn: country.nameEn,
+      })),
+      onInitialValue: ({ value, initialData, next }) => {
+        // Preserve historical names on edit; create forms need the default
+        // country's bilingual values even before the user changes the select.
+        if (initialData?.country?.ar && initialData?.country?.en) return next;
+        return syncVisaCountry(value, next, countries);
+      },
+      onValueChange: ({ value, next }) => syncVisaCountry(value, next, countries),
     },
 
     {
@@ -98,7 +138,7 @@ export const visaFormConfig = (visaTypes = []) => ({
       type: "select",
       col: 6,
       required: true,
-      order: 5,
+      order: 6,
       options: visaTypes.map((vt) => ({
         value: vt._id,
         labelAr: vt.name?.ar || vt.nameAr,
@@ -112,7 +152,7 @@ export const visaFormConfig = (visaTypes = []) => ({
   type: "checkbox",
   col: 6,
   defaultValue: true,
-  order: 5,
+  order: 6,
 },
 
     {
@@ -121,7 +161,7 @@ export const visaFormConfig = (visaTypes = []) => ({
       labelEn: "Active",
       type: "checkbox",
       col: 12,
-      order: 6,
+      order: 7,
     },
 
     {
@@ -131,7 +171,7 @@ export const visaFormConfig = (visaTypes = []) => ({
       type: "file",
       multiple: true,
       col: 12,
-      order: 7,
+      order: 8,
     },
   ],
 

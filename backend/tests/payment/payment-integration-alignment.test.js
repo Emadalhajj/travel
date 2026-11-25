@@ -84,6 +84,46 @@ test("customer booking payments retain ownership enforcement and projected reads
   assert.doesNotMatch(customerHandler, /populate\("createdBy"/);
 });
 
+test("advance top-up allocation filters settled debts before applying its limit", async () => {
+  const source = await readFile(
+    new URL("../../services/payment/payment-transaction-admin-service.js", import.meta.url),
+    "utf8",
+  );
+  const quoteStart = source.indexOf(
+    "export const getAdvanceTopUpAllocationQuoteAdminService",
+  );
+  const quoteEnd = source.indexOf("Capture Payment Transaction", quoteStart);
+  const quoteSource = source.slice(quoteStart, quoteEnd);
+
+  assert.ok(quoteStart >= 0);
+  assert.match(quoteSource, /"credit\.reservation\.amount":\s*\{\s*\$gt:\s*0\s*\}/);
+  assert.ok(
+    quoteSource.indexOf('"credit.reservation.amount"') <
+      quoteSource.indexOf(".limit(50)"),
+  );
+});
+
+test("admin payment details expose the authoritative payer with a safe projection", async () => {
+  const source = await readFile(
+    new URL("../../services/payment/payment-transaction-admin-service.js", import.meta.url),
+    "utf8",
+  );
+  const detailsStart = source.indexOf(
+    "export const getPaymentTransactionDetailsAdminService",
+  );
+  const detailsEnd = source.indexOf(
+    "Read-only allocation quote",
+    detailsStart,
+  );
+  const detailsSource = source.slice(detailsStart, detailsEnd);
+
+  assert.ok(detailsStart >= 0);
+  assert.match(detailsSource, /path: "user"/);
+  assert.match(detailsSource, /commercialProfile\.accountType/);
+  assert.match(detailsSource, /payer: transaction\.user \|\| null/);
+  assert.doesNotMatch(detailsSource, /password|resetPasswordToken|googleId/);
+});
+
 test("legacy bank repair uses the central audited transition idempotently", async () => {
   const source = await readFile(
     new URL("../../services/payment/paymentTransaction-service.js", import.meta.url),

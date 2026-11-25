@@ -1,11 +1,17 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import {
   getAllUsers,
+  getUserById,
   createUser,
   deleteUser,
   toggleUserStatus,
   changePasswordUser,
   updatedUser,
+  getUserCreditAccount,
+  updateUserCreditAccount as updateUserCreditAccountApi,
+  updateUserCommercialProfile as updateUserCommercialProfileApi,
+  updateUserCreditSectionGrant as updateUserCreditSectionGrantApi,
+  getUserCreditEligibility as getUserCreditEligibilityApi,
 } from "../../services/api/admin/users";
 import { handleApiError } from "../../Utils/handleApiError";
 
@@ -29,6 +35,78 @@ export const createNewUser = createAsyncThunk(
       return res.data.data || res.data; //// newUser تأكد من إرجاع البيانات بشكل صحيح
     } catch (err) {
       return handleApiError(err, rejectWithValue);
+    }
+  },
+);
+
+export const fetchUserById = createAsyncThunk(
+  "users/fetchUserById",
+  async (id, { rejectWithValue }) => {
+    try {
+      const res = await getUserById(id);
+      return res.data.data || res.data;
+    } catch (err) {
+      return handleApiError(err, rejectWithValue);
+    }
+  },
+);
+
+export const fetchUserCreditAccount = createAsyncThunk(
+  "users/fetchCreditAccount",
+  async (id, { rejectWithValue }) => {
+    try {
+      const res = await getUserCreditAccount(id);
+      return res.data.data || res.data;
+    } catch (err) {
+      return handleApiError(err, rejectWithValue);
+    }
+  },
+);
+
+export const updateUserCommercialProfile = createAsyncThunk(
+  "users/updateCommercialProfile",
+  async ({ id, payload }, { rejectWithValue }) => {
+    try {
+      const res = await updateUserCommercialProfileApi(id, payload);
+      return res.data.data || res.data;
+    } catch (err) {
+      return handleApiError(err, rejectWithValue);
+    }
+  },
+);
+
+export const updateUserCreditAccount = createAsyncThunk(
+  "users/updateCreditAccount",
+  async ({ id, payload }, { rejectWithValue }) => {
+    try {
+      const res = await updateUserCreditAccountApi(id, payload);
+      return res.data.data || res.data;
+    } catch (err) {
+      return handleApiError(err, rejectWithValue);
+    }
+  },
+);
+
+export const updateUserCreditSectionGrant = createAsyncThunk(
+  "users/updateCreditSectionGrant",
+  async ({ id, sectionCode, payload }, { rejectWithValue }) => {
+    try {
+      const res = await updateUserCreditSectionGrantApi(id, sectionCode, payload);
+      return res.data.data || res.data;
+    } catch (err) {
+      return handleApiError(err, rejectWithValue);
+    }
+  },
+);
+
+export const fetchUserCreditEligibility = createAsyncThunk(
+  "users/fetchCreditEligibility",
+  async ({ id, sectionCode, currency }, { rejectWithValue }) => {
+    try {
+      const res = await getUserCreditEligibilityApi(id, sectionCode, currency ? { currency } : {});
+      return { sectionCode, data: res.data.data || res.data };
+    } catch (err) {
+      return handleApiError(err, rejectWithValue, "ar", { structured: true });
     }
   },
 );
@@ -93,24 +171,99 @@ const usersSlice = createSlice({
       delete: false,
       toggle: false,
       changePassword: false,
+      credit: false,
+      commercialProfile: false,
+      creditGrant: false,
     },
+    activeFetchRequestId: null,
     error: null,
   },
   reducers: {},
   extraReducers: (builder) => {
     builder
       /* ================= FETCH ================= */
-      .addCase(fetchUsers.pending, (state) => {
+      .addCase(fetchUsers.pending, (state, action) => {
         state.loading.fetch = true;
+        state.activeFetchRequestId = action.meta.requestId;
         state.error = null;
       })
       .addCase(fetchUsers.fulfilled, (state, action) => {
+        if (state.activeFetchRequestId !== action.meta.requestId) return;
         state.loading.fetch = false;
+        state.activeFetchRequestId = null;
         state.usersList = action.payload?.users;
         state.total = action.payload?.total;
       })
       .addCase(fetchUsers.rejected, (state, action) => {
+        if (state.activeFetchRequestId !== action.meta.requestId) return;
         state.loading.fetch = false;
+        state.activeFetchRequestId = null;
+        state.error = action.payload;
+      })
+      .addCase(fetchUserById.pending, (state) => {
+        state.loading.credit = true;
+        state.error = null;
+      })
+      .addCase(fetchUserById.fulfilled, (state, action) => {
+        state.loading.credit = false;
+        const user = action.payload;
+        const existing = state.usersList.find((item) => item._id === user?._id);
+        if (existing) Object.assign(existing, user);
+      })
+      .addCase(fetchUserById.rejected, (state, action) => {
+        state.loading.credit = false;
+        state.error = action.payload;
+      })
+      .addCase(fetchUserCreditAccount.pending, (state) => {
+        state.loading.credit = true;
+      })
+      .addCase(fetchUserCreditAccount.fulfilled, (state) => {
+        state.loading.credit = false;
+      })
+      .addCase(fetchUserCreditAccount.rejected, (state, action) => {
+        state.loading.credit = false;
+        state.error = action.payload;
+      })
+      .addCase(fetchUserCreditEligibility.pending, (state) => {
+        state.loading.credit = true;
+      })
+      .addCase(fetchUserCreditEligibility.fulfilled, (state) => {
+        state.loading.credit = false;
+      })
+      .addCase(fetchUserCreditEligibility.rejected, (state) => {
+        state.loading.credit = false;
+      })
+      .addCase(updateUserCommercialProfile.pending, (state) => {
+        state.loading.commercialProfile = true;
+        state.error = null;
+      })
+      .addCase(updateUserCommercialProfile.fulfilled, (state) => {
+        state.loading.commercialProfile = false;
+      })
+      .addCase(updateUserCommercialProfile.rejected, (state, action) => {
+        state.loading.commercialProfile = false;
+        state.error = action.payload;
+      })
+      .addCase(updateUserCreditAccount.pending, (state) => {
+        state.loading.credit = true;
+        state.error = null;
+      })
+      .addCase(updateUserCreditAccount.fulfilled, (state) => {
+        state.loading.credit = false;
+      })
+      .addCase(updateUserCreditAccount.rejected, (state, action) => {
+        state.loading.credit = false;
+        state.error = action.payload;
+      })
+      .addCase(updateUserCreditSectionGrant.pending, (state) => {
+        state.loading.creditGrant = true;
+        state.error = null;
+      })
+      .addCase(updateUserCreditSectionGrant.fulfilled, (state) => {
+        state.loading.creditGrant = false;
+      })
+      .addCase(updateUserCreditSectionGrant.rejected, (state, action) => {
+        state.loading.creditGrant = false;
         state.error = action.payload;
       })
       /* ================= CREATE ================= */

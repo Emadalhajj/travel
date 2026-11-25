@@ -23,7 +23,7 @@ import { createHandleDelete } from "../../../Utils/formData/createHandleDelete";
 import PageHeader from "../../../Components/layout/PageHeader";
 import ExportTableButtons from "../../../Components/common/buttons/ExportTableButtons";
 import ActionButton from "../../../Components/common/buttons/ActionButton";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import LoadingOverlay from "../../../Components/common/feedback/LoadingOverlay";
 import ErrorOverlay from "../../../Components/common/feedback/ErrorOverlay";
 import EntityFilter from "../../../Components/common/EntityFilter";
@@ -65,6 +65,7 @@ const prepareRoomTypeClone = (roomType, normalized) => ({
 
 export default function AdminRoomTypeList() {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
   const roomTypesList = useSelector(selectRoomTypeItems);
   const pagination = useSelector(selectRoomTypePagination);
   const loading = useSelector(selectRoomTypeListLoading);
@@ -77,6 +78,7 @@ export default function AdminRoomTypeList() {
 
 
   const [filters, setFilters] = useState(INITIAL_FILTERS);
+  const [createdRoomForInventory, setCreatedRoomForInventory] = useState(null);
 
   const formConfig = useMemo(() => roomTypeFormConfig(hotels), [hotels]);
   const prepareRoomType = useCallback(
@@ -170,6 +172,17 @@ export default function AdminRoomTypeList() {
     await loadLookup("hotels");
     openCloneBase(item);
   };
+  const openInventoryForRoom = (room) => {
+    navigate("/admin/inventory", {
+      state: {
+        inventoryPrefill: {
+          roomTypeId: room._id,
+          hotelId: typeof room.hotel === "object" ? room.hotel?._id : room.hotel,
+          roomName: lang === "ar" ? room.nameAr : room.nameEn,
+        },
+      },
+    });
+  };
   const handleSave = createHandleSave({
     dispatch,
     createAction: createRoomType,
@@ -183,6 +196,9 @@ export default function AdminRoomTypeList() {
     resetItem: resetForm,
     setLoading: setLoadingSave,
     setFormErrors,
+    onSuccess: (room) => {
+      if (formMode !== "edit") setCreatedRoomForInventory(room);
+    },
   });
 
   const handleDelete = createHandleDelete({
@@ -238,6 +254,19 @@ export default function AdminRoomTypeList() {
     {
       header: lang === "ar" ? "نوع الغرفة" : "room Type",
       accessor: "bedType",
+      render: (row) =>
+        BED_TYPE_OPTIONS.find(
+          (option) =>
+            option.value.toLowerCase() ===
+            String(row.bedType || "").toLowerCase(),
+        )?.[lang === "ar" ? "labelAr" : "labelEn"] ||
+        row.bedType ||
+        "-",
+    },
+    {
+      header: lang === "ar" ? "عدد الغرف" : "Room Count",
+      accessor: "totalRooms",
+      align: "center",
     },
     {
       header: lang === "ar" ? "السعر" : "Price",
@@ -294,6 +323,11 @@ export default function AdminRoomTypeList() {
       align: "center",
       render: (row) => (
         <div className="d-flex justify-content-center gap-1">
+          <ActionButton
+            action="add"
+            tooltip={lang === "ar" ? "إضافة مخزون الغرفة" : "Add room inventory"}
+            onClick={() => openInventoryForRoom(row)}
+          />
           <ActionButton action="edit" onClick={() => openEditModal(row)} />
           <ActionButton action="clone" onClick={() => openCloneModal(row)} />
           <ActionButton
@@ -316,13 +350,76 @@ export default function AdminRoomTypeList() {
   const detailsFields = useMemo(() => {
     const unavailable = lang === "ar" ? "غير متوفر" : "Not available";
     const noAmenities = lang === "ar" ? "لا توجد مرافق" : "No amenities";
+    const amenityLabelsAr = {
+      wifi: "واي فاي",
+      tv: "تلفزيون",
+      minibar: "ميني بار",
+      safe: "خزنة",
+      balcony: "شرفة",
+      "sea-view": "إطلالة بحرية",
+      "city-view": "إطلالة مدينة",
+      "Haram-view": "إطلالة الحرم",
+      "Qabah-view": "إطلالة الكعبة",
+      bathtub: "بانيو",
+      jacuzzi: "جاكوزي",
+      kitchenette: "مطبخ صغير",
+      iron: "مكواة",
+      "hair-dryer": "مجفف شعر",
+      "air-conditioning": "تكييف",
+      heating: "تدفئة",
+      soundproof: "عازل للصوت",
+      crib: "سرير أطفال",
+    };
     const unknown = lang === "ar" ? "غير معروف" : "Unknown";
     const notCalculated = lang === "ar" ? "غير محسوب" : "Not calculated";
     const dateLocale = lang === "ar" ? "ar-SA" : "en-US";
+    const formatDate = (value) => {
+      if (!value) return unavailable;
+      const date = new Date(value);
+      return Number.isNaN(date.getTime())
+        ? String(value)
+        : date.toLocaleDateString(dateLocale);
+    };
+    const pricingPeriods = currentRoomType?.pricing?.pricingPeriods || [];
+    const availabilityPeriods =
+      currentRoomType?.availability?.availablePeriods || [];
+    const periodTypeLabels = {
+      weekend: lang === "ar" ? "نهاية الأسبوع" : "Weekend",
+      seasonal: lang === "ar" ? "موسمية" : "Seasonal",
+      holiday: lang === "ar" ? "عطلة" : "Holiday",
+      custom: lang === "ar" ? "مخصصة" : "Custom",
+    };
+    const dayLabels = {
+      monday: lang === "ar" ? "الاثنين" : "Monday",
+      tuesday: lang === "ar" ? "الثلاثاء" : "Tuesday",
+      wednesday: lang === "ar" ? "الأربعاء" : "Wednesday",
+      thursday: lang === "ar" ? "الخميس" : "Thursday",
+      friday: lang === "ar" ? "الجمعة" : "Friday",
+      saturday: lang === "ar" ? "السبت" : "Saturday",
+      sunday: lang === "ar" ? "الأحد" : "Sunday",
+    };
+    const activeLabel = (isActive) =>
+      lang === "ar"
+        ? isActive
+          ? "نشطة"
+          : "غير نشطة"
+        : isActive
+          ? "Active"
+          : "Inactive";
 
     if (!currentRoomType) return [];
 
     return [
+      {
+        label: lang === "ar" ? "الفندق" : "Hotel",
+        value:
+          (lang === "ar"
+            ? currentRoomType.hotel?.nameAr
+            : currentRoomType.hotel?.nameEn) ||
+          currentRoomType.hotel?.nameAr ||
+          currentRoomType.hotel?.nameEn ||
+          unavailable,
+      },
       {
         label: lang === "ar" ? "الاسم بالعربية" : "Arabic Name",
         value: currentRoomType.nameAr || unavailable,
@@ -357,7 +454,14 @@ export default function AdminRoomTypeList() {
       },
       {
         label: lang === "ar" ? "نوع السرير" : "Bed Type",
-        value: currentRoomType.bedType ?? unavailable,
+        value:
+          BED_TYPE_OPTIONS.find(
+            (option) =>
+              option.value.toLowerCase() ===
+              String(currentRoomType.bedType || "").toLowerCase(),
+          )?.[lang === "ar" ? "labelAr" : "labelEn"] ||
+          currentRoomType.bedType ||
+          unavailable,
       },
       {
         label: lang === "ar" ? "إجمالي الغرف" : "Total Rooms",
@@ -366,7 +470,15 @@ export default function AdminRoomTypeList() {
       {
         label: lang === "ar" ? "المرافق" : "Amenities",
         value: currentRoomType.amenities?.length
-          ? currentRoomType.amenities.join("، ")
+          ? currentRoomType.amenities
+              .map((amenity) =>
+                typeof amenity === "object"
+                  ? amenity?.[lang === "ar" ? "nameAr" : "nameEn"] ||
+                    amenity?.nameAr || amenity?.nameEn || ""
+                  : lang === "ar" ? amenityLabelsAr[amenity] || amenity : amenity,
+              )
+              .filter(Boolean)
+              .join(lang === "ar" ? "، " : " • ")
           : noAmenities,
       },
       {
@@ -374,6 +486,15 @@ export default function AdminRoomTypeList() {
         value:
           currentRoomType.pricing?.basePrice != null
             ? `${currentRoomType.pricing.basePrice} ${
+                currentRoomType.pricing.currency || "SAR"
+              }`
+            : unavailable,
+      },
+      {
+        label: lang === "ar" ? "سعر نهاية الأسبوع" : "Weekend Price",
+        value:
+          currentRoomType.pricing?.weekendPrice != null
+            ? `${currentRoomType.pricing.weekendPrice} ${
                 currentRoomType.pricing.currency || "SAR"
               }`
             : unavailable,
@@ -398,17 +519,150 @@ export default function AdminRoomTypeList() {
               }`
             : notCalculated,
       },
-      ...(currentRoomType.pricing?.pricingPeriods?.length
-        ? currentRoomType.pricing.pricingPeriods.map((period, index) => ({
-            label:
-              lang === "ar"
-                ? `فترة تسعير ${index + 1}: ${period.nameAr}`
-                : `Pricing Period ${index + 1}: ${period.nameEn}`,
-            value: `${period.price} ${
-              currentRoomType.pricing.currency || "SAR"
-            } (${period.periodType})`,
-          }))
-        : []),
+      {
+        label: lang === "ar" ? "سياسة الضريبة" : "Tax Policy",
+        value: currentRoomType.pricingPolicy?.tax?.enabled
+          ? `${currentRoomType.pricingPolicy.tax.inclusive
+              ? lang === "ar"
+                ? "شاملة"
+                : "Inclusive"
+              : lang === "ar"
+                ? "تضاف إلى السعر"
+                : "Added to price"} · ${
+              currentRoomType.pricingPolicy.tax.rate ?? 0
+            }%`
+          : lang === "ar"
+            ? "بدون ضريبة"
+            : "No tax",
+      },
+      {
+        label: lang === "ar" ? "سياسة الخصم" : "Discount Policy",
+        value: currentRoomType.pricingPolicy?.discount?.enabled
+          ? `${currentRoomType.pricingPolicy.discount.value ?? 0} ${
+              currentRoomType.pricingPolicy.discount.type === "PERCENTAGE"
+                ? "%"
+                : currentRoomType.pricing?.currency || "SAR"
+            }${
+              currentRoomType.pricingPolicy.discount.expiresAt
+                ? ` · ${
+                    lang === "ar" ? "ينتهي" : "Expires"
+                  }: ${formatDate(
+                    currentRoomType.pricingPolicy.discount.expiresAt,
+                  )}`
+                : ""
+            }`
+          : lang === "ar"
+            ? "غير مفعّل"
+            : "Disabled",
+      },
+      {
+        label: lang === "ar" ? "السماح باستخدام الكوبونات" : "Coupons Eligible",
+        value:
+          currentRoomType.pricingPolicy?.couponEligible === true
+            ? lang === "ar"
+              ? "نعم"
+              : "Yes"
+            : lang === "ar"
+              ? "لا"
+              : "No",
+      },
+      {
+        label: lang === "ar" ? "فترات التسعير الخاصة" : "Special Pricing Periods",
+        value: pricingPeriods.length ? (
+          <div className="space-y-3">
+            {pricingPeriods.map((period, index) => (
+              <div
+                key={period._id || `${period.nameEn || period.nameAr}-${index}`}
+                className="rounded-app border border-line bg-surface p-3"
+              >
+                <p className="mb-2 font-semibold">
+                  {period.nameAr || period.nameEn || `${index + 1}`}
+                  {period.nameAr && period.nameEn
+                    ? ` / ${period.nameEn}`
+                    : ""}
+                </p>
+                <p className="mb-1 text-sm">
+                  {lang === "ar" ? "النوع" : "Type"}:{" "}
+                  {periodTypeLabels[period.periodType] ||
+                    period.periodType ||
+                    unavailable}
+                </p>
+                <p className="mb-1 text-sm">
+                  {lang === "ar" ? "السعر" : "Price"}: {period.price ?? unavailable}{" "}
+                  {currentRoomType.pricing?.currency || "SAR"}
+                </p>
+                <p className="mb-1 text-sm">
+                  {lang === "ar" ? "الأيام" : "Days"}:{" "}
+                  {period.days?.length
+                    ? period.days
+                        .map((day) => dayLabels[day] || day)
+                        .join(lang === "ar" ? "، " : ", ")
+                    : unavailable}
+                </p>
+                <p className="mb-1 text-sm">
+                  {lang === "ar" ? "الفترة" : "Date range"}:{" "}
+                  {formatDate(period.startDate)} – {formatDate(period.endDate)}
+                </p>
+                <p className="mb-1 text-sm">
+                  {lang === "ar" ? "الأولوية" : "Priority"}:{" "}
+                  {period.priority ?? 0}
+                </p>
+                <p className="mb-0 text-sm">
+                  {lang === "ar" ? "الحالة" : "Status"}:{" "}
+                  {activeLabel(period.isActive !== false)}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : lang === "ar" ? (
+          "لا توجد فترات تسعير خاصة"
+        ) : (
+          "No special pricing periods"
+        ),
+      },
+      {
+        label: lang === "ar" ? "فترات توفر الغرفة" : "Room Availability Periods",
+        value: availabilityPeriods.length ? (
+          <div className="space-y-3">
+            {availabilityPeriods.map((period, index) => (
+              <div
+                key={period._id || `${period.startDate || "period"}-${index}`}
+                className="rounded-app border border-line bg-surface p-3"
+              >
+                {(period.nameAr || period.nameEn) && (
+                  <p className="mb-2 font-semibold">
+                    {period.nameAr || period.nameEn}
+                    {period.nameAr && period.nameEn
+                      ? ` / ${period.nameEn}`
+                      : ""}
+                  </p>
+                )}
+                <p className="mb-1 text-sm">
+                  {lang === "ar" ? "تاريخ البداية" : "Start date"}:{" "}
+                  {formatDate(period.startDate)}
+                </p>
+                <p className="mb-1 text-sm">
+                  {lang === "ar" ? "تاريخ النهاية" : "End date"}:{" "}
+                  {formatDate(period.endDate)}
+                </p>
+                <p className="mb-1 text-sm">
+                  {lang === "ar" ? "الحالة" : "Status"}:{" "}
+                  {activeLabel(period.isActive !== false)}
+                </p>
+                {period.notes && (
+                  <p className="mb-0 whitespace-pre-wrap text-sm">
+                    {lang === "ar" ? "ملاحظات" : "Notes"}: {period.notes}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : lang === "ar" ? (
+          "لا توجد فترات توفر محددة"
+        ) : (
+          "No availability periods specified"
+        ),
+      },
       {
         label: lang === "ar" ? "خطة الوجبات" : "Meal Plan",
         value:
@@ -496,6 +750,22 @@ export default function AdminRoomTypeList() {
       />
       <LoadingOverlay show={loading} />
       <ErrorOverlay show={Boolean(error)} message={error} />
+
+      {createdRoomForInventory && (
+        <div className="mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2 rounded border border-info bg-info-subtle p-3" role="status">
+          <span>
+            {lang === "ar"
+              ? "تم حفظ الغرفة. أضف مخزون الفترة لتظهر في التوفر العام."
+              : "Room saved. Add period inventory before it can appear in public availability."}
+          </span>
+          <ActionButton
+            action="add"
+            showLabel
+            label={lang === "ar" ? "إضافة مخزون الغرفة" : "Add room inventory"}
+            onClick={() => openInventoryForRoom(createdRoomForInventory)}
+          />
+        </div>
+      )}
 
       <EntityFilter
         filters={filters}

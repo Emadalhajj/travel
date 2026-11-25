@@ -28,14 +28,12 @@ import { getNationalityLabel } from "../../../Utils/nationality";
 import { formatDate } from "../../../Utils/dateUtils";
 import { formatPrice } from "../../../Utils/roundPrice";
 import {
+  buildTravelerFullName,
+  formatGenderLabel,
   getBookingTotal,
 } from "../../../Utils/bookingDisplay";
 import { apiSubmitBookingFulfillmentAction } from "../../../services/api/public/bookingApi";
-import { apiRequestBookingCancellation } from "../../../services/api/public/bookingApi";
-import UniversalFormModal from "../../../Components/forms/UniversalFormModal";
 import AttachmentPreviewCard from "../../../Components/shared/attachments/AttachmentPreviewCard";
-import TravelerReviewCard from "../../../Components/shared/booking/TravelerReviewCard";
-import { getBookingRequirements } from "../../../config/public-booking/bookingRequirements";
 
 export default function PublicBookingDetailsPage() {
   const { bookingId } = useParams();
@@ -53,9 +51,6 @@ export default function PublicBookingDetailsPage() {
   const [actionFiles, setActionFiles] = useState([]);
   const [actionSubmitting, setActionSubmitting] = useState(false);
   const [actionError, setActionError] = useState("");
-  const [showCancellation, setShowCancellation] = useState(false);
-  const [cancellationSubmitting, setCancellationSubmitting] = useState(false);
-  const [cancellationResult, setCancellationResult] = useState(null);
 
   const submitRequiredAction = async () => {
     if (!actionNote.trim() && !actionFiles.length) return;
@@ -71,7 +66,11 @@ export default function PublicBookingDetailsPage() {
       setActionFiles([]);
       await dispatch(fetchPublicBookingById(bookingId));
     } catch (requestError) {
-      setActionError(requestError.response?.data?.message || requestError.message || t("actionSubmitFailed", "تعذر إرسال المطلوب"));
+      setActionError(
+        requestError.response?.data?.message ||
+          requestError.message ||
+          t("actionSubmitFailed", "تعذر إرسال المطلوب"),
+      );
     } finally {
       setActionSubmitting(false);
     }
@@ -94,27 +93,22 @@ export default function PublicBookingDetailsPage() {
   if (!loading && !finalBooking) {
     return (
       <PublicPageLayout containerClassName="max-w-6xl">
-          <PageHeader
-            eyebrowAr="تفاصيل الحجز"
-            eyebrowEn="Booking Details"
-            titleAr="الحجز غير موجود"
-            titleEn="Booking Not Found"
-            subtitleAr="لم يتم العثور على بيانات هذا الحجز."
-            subtitleEn="No booking data was found."
-          />
-<BookingProgressTimeline
-  currentStep="success"
-  isArabic={isArabic}
-/>
-          
-          <ErrorOverlay show={Boolean(error)} message={error} />
+        <PageHeader
+          eyebrowAr="تفاصيل الحجز"
+          eyebrowEn="Booking Details"
+          titleAr="الحجز غير موجود"
+          titleEn="Booking Not Found"
+          subtitleAr="لم يتم العثور على بيانات هذا الحجز."
+          subtitleEn="No booking data was found."
+        />
+        <BookingProgressTimeline currentStep="success" isArabic={isArabic} />
+
+        <ErrorOverlay show={Boolean(error)} message={error} />
       </PublicPageLayout>
     );
   }
 
   const travelers = finalBooking?.pilgrims || finalBooking?.travelers || [];
-  const bookingRequirements = getBookingRequirements(finalBooking);
-  const isExternalFlight = Boolean(finalBooking?.trip?.external);
 
   const customerItems = [
     {
@@ -131,10 +125,7 @@ export default function PublicBookingDetailsPage() {
     },
     {
       label: t("nationality", "الجنسية"),
-      value: getNationalityLabel(
-        finalBooking?.customer?.nationality,
-        isArabic,
-      ),
+      value: getNationalityLabel(finalBooking?.customer?.nationality, isArabic),
     },
   ];
 
@@ -154,14 +145,15 @@ export default function PublicBookingDetailsPage() {
   ];
 
   const currency = finalBooking?.pricing?.currency || "SAR";
-  const cancellationDecision = cancellationResult || finalBooking?.cancellationDecision;
-  const cancellationActive = ["PENDING_REVIEW", "APPROVED"].includes(cancellationDecision?.reviewStatus) || ["REFUND_PENDING", "REFUND_FAILED"].includes(cancellationDecision?.settlementStatus);
   const subtotal = Number(finalBooking?.pricing?.subtotal || 0);
   const taxRate = Number(finalBooking?.pricing?.taxRate || 15);
   const taxAmount = Number(
-    finalBooking?.pricing?.taxAmount ||
-      finalBooking?.pricing?.tax ||
-      0,
+    finalBooking?.pricing?.taxAmount || finalBooking?.pricing?.tax || 0,
+  );
+  const totalAmount = getBookingTotal(finalBooking);
+  const paidAmount = Number(finalBooking?.paidAmount ?? 0);
+  const remainingAmount = Number(
+    finalBooking?.remainingAmount ?? Math.max(totalAmount - paidAmount, 0),
   );
 
   const summaryRows = [
@@ -191,7 +183,15 @@ export default function PublicBookingDetailsPage() {
     },
     {
       label: t("totalWithVat", "الإجمالي شامل الضريبة"),
-      value: formatPrice(getBookingTotal(finalBooking), currency),
+      value: formatPrice(totalAmount, currency),
+    },
+    {
+      label: isArabic ? "المبلغ المدفوع" : "Amount paid",
+      value: formatPrice(paidAmount, currency),
+    },
+    {
+      label: isArabic ? "المبلغ المتبقي" : "Remaining amount",
+      value: formatPrice(remainingAmount, currency),
     },
   ];
   const selectedProductsList =
@@ -200,115 +200,214 @@ export default function PublicBookingDetailsPage() {
     [];
   return (
     <PublicPageLayout containerClassName="max-w-6xl">
-        <PageHeader
-          eyebrowAr="تفاصيل الحجز"
-          eyebrowEn="Booking Details"
-          titleAr={finalBooking?.bookingNumber || "تفاصيل الحجز"}
-          titleEn={finalBooking?.bookingNumber || "Booking Details"}
-          subtitleAr="هذه الصفحة تعرض بيانات الحجز الحالية كما هي محفوظة في النظام."
-          subtitleEn="This page shows the current booking data saved in the system."
-          actions={
-            <PublicButton
-              variant="secondary"
-              onClick={() => navigate("/my-bookings")}
-            >
-              {t("backToMyBookings", "العودة لحجوزاتي")}
-            </PublicButton>
-          }
-        >
-          <div className="mt-3 flex flex-wrap gap-2">
-            <StatusBadge
-              value={
-                finalBooking?.bookingStatus || finalBooking?.status || "draft"
+      <PageHeader
+        eyebrowAr="تفاصيل الحجز"
+        eyebrowEn="Booking Details"
+        titleAr={finalBooking?.bookingNumber || "تفاصيل الحجز"}
+        titleEn={finalBooking?.bookingNumber || "Booking Details"}
+        subtitleAr="هذه الصفحة تعرض بيانات الحجز الحالية كما هي محفوظة في النظام."
+        subtitleEn="This page shows the current booking data saved in the system."
+        actions={
+          <PublicButton
+            variant="secondary"
+            onClick={() => navigate("/my-bookings")}
+          >
+            {t("backToMyBookings", "العودة لحجوزاتي")}
+          </PublicButton>
+        }
+      >
+        <div className="mt-3 flex flex-wrap gap-2">
+          <StatusBadge
+            value={
+              finalBooking?.bookingStatus || finalBooking?.status || "draft"
+            }
+          />
+
+          <StatusBadge
+            value={finalBooking?.paymentStatus || "pending"}
+            type="payment"
+          />
+        </div>
+      </PageHeader>
+
+      {loading && <LoadingOverlay show overlay={false} size="sm" />}
+
+      <ErrorOverlay show={!loading && Boolean(error)} message={error} />
+
+      {!loading && !error && finalBooking && (
+        <div className="space-y-6">
+          <PublicSectionCard
+            title={t("bookingAndPaymentStatus", "حالة الحجز والدفع")}
+          >
+            <CustomerBookingTimeline
+              bookingStatus={finalBooking.bookingStatus}
+              paymentStatus={finalBooking.paymentStatus}
+              isArabic={isArabic}
+            />
+          </PublicSectionCard>
+          {finalBooking.creditDebt && (
+            <PublicSectionCard
+              title={
+                isArabic ? "تفاصيل سداد المديونية" : "Debt payment details"
               }
-            />
-
-            <StatusBadge
-              value={finalBooking?.paymentStatus || "pending"}
-              type="payment"
-            />
-          </div>
-        </PageHeader>
-
-        {loading && <LoadingOverlay show overlay={false} size="sm" />}
-
-        <ErrorOverlay show={!loading && Boolean(error)} message={error} />
-
-        {!loading && !error && finalBooking && (
-          <div className="space-y-6">
-            <PublicSectionCard title={t("bookingAndPaymentStatus", "حالة الحجز والدفع")}>
-              <CustomerBookingTimeline
-                bookingStatus={finalBooking.bookingStatus}
-                paymentStatus={finalBooking.paymentStatus}
-                isArabic={isArabic}
-              />
-              <div className="mt-4 rounded-xl border border-slate-200 p-4">
-                {cancellationDecision ? <div className="space-y-2 text-sm">
-                  <p className="font-bold">{isArabic ? "طلب الإلغاء" : "Cancellation request"}: {cancellationDecision.reviewStatus}</p>
-                  <p>{isArabic ? "الاسترداد المحسوب" : "Calculated refund"}: {formatPrice(cancellationDecision.calculatedRefundAmount ?? cancellationDecision.refundNow ?? 0, cancellationDecision.currency || currency)}</p>
-                  <p>{isArabic ? "خصم الإلغاء" : "Cancellation deduction"}: {formatPrice(cancellationDecision.cancellationDeduction ?? Math.max(0, Number(cancellationDecision.grossPaid || 0) - Number(cancellationDecision.calculatedRefundAmount ?? cancellationDecision.refundNow ?? 0)), cancellationDecision.currency || currency)}</p>
-                  {cancellationDecision.reviewStatus === "PENDING_REVIEW" && <p className="font-semibold text-amber-700">{isArabic ? "تم إرسال طلب الإلغاء للمراجعة" : "Cancellation request submitted for review"}</p>}
-                </div> : null}
-                {finalBooking.bookingStatus === "confirmed" && !cancellationActive && <button type="button" className="mt-3 rounded-lg bg-rose-600 px-4 py-2 font-bold text-white" onClick={() => setShowCancellation(true)}>{isArabic ? "طلب إلغاء الحجز" : "Request booking cancellation"}</button>}
+            >
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <PaymentInfoItem
+                  label={isArabic ? "أصل المديونية" : "Original debt"}
+                  value={formatPrice(
+                    finalBooking.creditDebt.amount,
+                    finalBooking.creditDebt.currency || currency,
+                  )}
+                />
+                <PaymentInfoItem
+                  label={isArabic ? "المتبقي من المديونية" : "Debt remaining"}
+                  value={formatPrice(
+                    finalBooking.creditDebt.remainingAmount,
+                    finalBooking.creditDebt.currency || currency,
+                  )}
+                />
+                <PaymentInfoItem
+                  label={isArabic ? "تاريخ الاستحقاق" : "Due date"}
+                  value={
+                    finalBooking.creditDebt.dueDate
+                      ? formatDate(finalBooking.creditDebt.dueDate, {
+                          isArabic,
+                        })
+                      : isArabic
+                        ? "غير محدد"
+                        : "Not set"
+                  }
+                />
               </div>
-            </PublicSectionCard>
-            <PublicSectionCard title={t("serviceFulfillment", "تنفيذ الخدمة")}>
-              <BookingFulfillmentTimeline
-                fulfillment={finalBooking.fulfillment}
-                serviceType={finalBooking.serviceType}
-                isArabic={isArabic}
-              />
-              {finalBooking.fulfillment?.status === "action_required" && (
-                <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-4">
-                  <h3 className="font-bold text-amber-950">
-                    {t("customerActionRequired", "مطلوب منك إجراء")}
+              {finalBooking.creditDebt.collections?.length > 0 && (
+                <div className="mt-5">
+                  <h3 className="mb-3 text-sm font-bold text-slate-800">
+                    {isArabic ? "سجل الدفعات" : "Payment history"}
                   </h3>
-                  <p className="mt-1 text-sm text-amber-900">
-                    {finalBooking.fulfillment.actionRequiredReason}
+                  <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+                    {finalBooking.creditDebt.collections.map((collection) => (
+                      <div
+                        key={collection.transactionId}
+                        className="grid gap-2 p-3 text-sm sm:grid-cols-4 sm:items-center"
+                      >
+                        <span className="font-semibold text-slate-900">
+                          {formatPrice(
+                            collection.amount,
+                            collection.currency || currency,
+                          )}
+                        </span>
+                        <span className="text-slate-600">
+                          {getCollectionMethodLabel(
+                            collection.paymentMethodCode,
+                            isArabic,
+                          )}
+                        </span>
+                        <span className="text-slate-600">
+                          {getCollectionStatusLabel(
+                            collection.status,
+                            isArabic,
+                          )}
+                        </span>
+                        <span className="text-slate-500">
+                          {collection.createdAt
+                            ? formatDate(collection.createdAt, { isArabic })
+                            : "-"}
+                        </span>
+                        {collection.transferReference && (
+                          <span className="text-xs text-slate-500 sm:col-span-4">
+                            {isArabic ? "مرجع التحويل:" : "Transfer reference:"}{" "}
+                            {collection.transferReference}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </PublicSectionCard>
+          )}
+          <PublicSectionCard title={t("serviceFulfillment", "تنفيذ الخدمة")}>
+            <BookingFulfillmentTimeline
+              fulfillment={finalBooking.fulfillment}
+              serviceType={finalBooking.serviceType}
+              isArabic={isArabic}
+            />
+            {finalBooking.fulfillment?.status === "action_required" && (
+              <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+                <h3 className="font-bold text-amber-950">
+                  {t("customerActionRequired", "مطلوب منك إجراء")}
+                </h3>
+                <p className="mt-1 text-sm text-amber-900">
+                  {finalBooking.fulfillment.actionRequiredReason}
+                </p>
+                <textarea
+                  value={actionNote}
+                  onChange={(event) => setActionNote(event.target.value)}
+                  placeholder={t("actionResponseNote", "أضف ملاحظة للإدارة")}
+                  className="mt-4 min-h-24 w-full rounded-xl border border-amber-200 bg-white p-3"
+                />
+                <input
+                  type="file"
+                  multiple
+                  accept=".jpg,.jpeg,.png,.webp,.pdf"
+                  onChange={(event) =>
+                    setActionFiles(Array.from(event.target.files || []))
+                  }
+                  className="mt-3 block w-full rounded-lg border border-amber-200 bg-white p-2"
+                />
+                {actionError && (
+                  <p className="mt-2 text-sm font-semibold text-rose-600">
+                    {actionError}
                   </p>
-                  <textarea
-                    value={actionNote}
-                    onChange={(event) => setActionNote(event.target.value)}
-                    placeholder={t("actionResponseNote", "أضف ملاحظة للإدارة")}
-                    className="mt-4 min-h-24 w-full rounded-xl border border-amber-200 bg-white p-3"
-                  />
-                  <input
-                    type="file"
-                    multiple
-                    accept=".jpg,.jpeg,.png,.webp,.pdf"
-                    onChange={(event) => setActionFiles(Array.from(event.target.files || []))}
-                    className="mt-3 block w-full rounded-lg border border-amber-200 bg-white p-2"
-                  />
-                  {actionError && <p className="mt-2 text-sm font-semibold text-rose-600">{actionError}</p>}
-                  <button
-                    type="button"
-                    disabled={actionSubmitting || (!actionNote.trim() && !actionFiles.length)}
-                    onClick={submitRequiredAction}
-                    className="mt-3 rounded-lg bg-amber-600 px-5 py-2 font-bold text-white disabled:opacity-50"
+                )}
+                <button
+                  type="button"
+                  disabled={
+                    actionSubmitting ||
+                    (!actionNote.trim() && !actionFiles.length)
+                  }
+                  onClick={submitRequiredAction}
+                  className="mt-3 rounded-lg bg-amber-600 px-5 py-2 font-bold text-white disabled:opacity-50"
+                >
+                  {actionSubmitting
+                    ? t("sending", "جارٍ الإرسال...")
+                    : t("submitRequiredAction", "إرسال المطلوب")}
+                </button>
+              </div>
+            )}
+          </PublicSectionCard>
+          <PublicSectionCard
+            title={t("deliveredDocuments", "المستندات والتذاكر المستلمة")}
+          >
+            {finalBooking.serviceDocuments?.length ? (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {finalBooking.serviceDocuments.map((document) => (
+                  <div
+                    key={document.id}
+                    className="rounded-xl border border-slate-200 p-3"
                   >
-                    {actionSubmitting ? t("sending", "جارٍ الإرسال...") : t("submitRequiredAction", "إرسال المطلوب")}
-                  </button>
-                </div>
-              )}
-            </PublicSectionCard>
-            <PublicSectionCard title={t("deliveredDocuments", "المستندات والتذاكر المستلمة")}>
-              {finalBooking.serviceDocuments?.length ? (
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {finalBooking.serviceDocuments.map((document) => (
-                    <div key={document.id} className="rounded-xl border border-slate-200 p-3">
-                      <AttachmentPreviewCard
-                        label={(isArabic ? document.titleAr : document.titleEn) || document.originalName}
-                        value={document.url}
-                        isArabic={isArabic}
-                      />
-                      {document.note && <p className="mt-2 text-sm text-slate-600">{document.note}</p>}
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm text-slate-500">{t("noDeliveredDocuments", "لم يتم تسليم مستندات نهائية بعد.")}</p>
-              )}
-            </PublicSectionCard>
+                    <AttachmentPreviewCard
+                      label={
+                        (isArabic ? document.titleAr : document.titleEn) ||
+                        document.originalName
+                      }
+                      value={document.url}
+                      isArabic={isArabic}
+                    />
+                    {document.note && (
+                      <p className="mt-2 text-sm text-slate-600">
+                        {document.note}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-slate-500">
+                {t("noDeliveredDocuments", "لم يتم تسليم مستندات نهائية بعد.")}
+              </p>
+            )}
+          </PublicSectionCard>
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <main className="lg:col-span-2 space-y-6">
               <DraftBookingInfoCard
@@ -329,18 +428,10 @@ export default function PublicBookingDetailsPage() {
                 ) : (
                   <div className="space-y-4">
                     {travelers.map((traveler, index) => (
-                      <TravelerReviewCard
-                        key={traveler.travelerId || traveler._id || index}
-                        traveler={traveler}
-                        index={index}
-                        t={t}
-                        isArabic={isArabic}
-                        documentRequirements={bookingRequirements.documents}
-                        isExternalFlight={isExternalFlight}
-                        allTravelers={travelers}
-                        supportedIdentityDocumentTypes={
-                          finalBooking?.trip?.external?.supportedIdentityDocumentTypes || []
-                        }
+                      <DraftBookingInfoCard
+                        key={traveler._id || index}
+                        title={`${t("traveler", "معتمر")} ${index + 1}`}
+                        items={buildTravelerItems({ traveler, t, isArabic })}
                       />
                     ))}
                   </div>
@@ -362,11 +453,74 @@ export default function PublicBookingDetailsPage() {
               isArabic={isArabic}
             />
           </div>
-          </div>
-        )}
-        <UniversalFormModal show={showCancellation} onHide={() => setShowCancellation(false)}
-          onSave={async ({ reason }) => { setCancellationSubmitting(true); try { const response = await apiRequestBookingCancellation({ bookingId, reason }); setCancellationResult(response.data?.cancellationDecision); setShowCancellation(false); await dispatch(fetchPublicBookingById(bookingId)); } catch (requestError) { setActionError(requestError.response?.data?.message || requestError.message); } finally { setCancellationSubmitting(false); } }}
-          loading={cancellationSubmitting} config={{ commonFields: [{ name: "reason", type: "textarea", required: true, labelAr: "سبب طلب الإلغاء", labelEn: "Cancellation reason", col: 12 }], conditionalFields: {} }} initialData={{ reason: "" }} titleAr="طلب إلغاء الحجز" titleEn="Request booking cancellation" />
+        </div>
+      )}
     </PublicPageLayout>
+  );
+}
+
+function buildTravelerItems({ traveler, t, isArabic }) {
+  return [
+    {
+      label: t("fullName", "الاسم الكامل"),
+      value: traveler.fullName || buildTravelerFullName(traveler),
+    },
+    {
+      label: t("passportNumber", "رقم الجواز"),
+      value: traveler.passportNumber,
+    },
+    {
+      label: t("nationality", "الجنسية"),
+      value: getNationalityLabel(traveler.nationality, isArabic),
+    },
+    {
+      label: t("birthDate", "تاريخ الميلاد"),
+      value: formatDate(traveler.birthDate, { isArabic }),
+    },
+    {
+      label: t("gender", "الجنس"),
+      value: formatGenderLabel(traveler.gender, t),
+    },
+  ];
+}
+
+function PaymentInfoItem({ label, value }) {
+  return (
+    <div className="rounded-lg bg-slate-50 p-3">
+      <p className="text-xs text-slate-500">{label}</p>
+      <p className="mt-1 font-semibold text-slate-900">{value}</p>
+    </div>
+  );
+}
+
+function getCollectionMethodLabel(method, isArabic) {
+  const normalizedMethod = String(method || "").toUpperCase();
+  const labels = {
+    CASH: isArabic ? "نقدًا" : "Cash",
+    BANK_TRANSFER: isArabic ? "تحويل بنكي" : "Bank transfer",
+    ADVANCE_BALANCE: isArabic ? "الرصيد المقدم" : "Advance balance",
+  };
+  return (
+    labels[normalizedMethod] ||
+    method ||
+    (isArabic ? "غير محدد" : "Unspecified")
+  );
+}
+
+function getCollectionStatusLabel(status, isArabic) {
+  const normalizedStatus = String(status || "").toUpperCase();
+  const labels = {
+    PENDING_PROOF: isArabic ? "بانتظار إثبات التحويل" : "Proof required",
+    PENDING_VERIFICATION: isArabic
+      ? "بانتظار مراجعة التحويل"
+      : "Transfer under review",
+    CAPTURED: isArabic ? "تم السداد" : "Paid",
+    REFUNDED: isArabic ? "مستردة" : "Refunded",
+    CANCELLED: isArabic ? "ملغاة" : "Cancelled",
+  };
+  return (
+    labels[normalizedStatus] ||
+    status ||
+    (isArabic ? "غير محدد" : "Unspecified")
   );
 }

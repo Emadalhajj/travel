@@ -8,6 +8,7 @@ export const getAdminLookup = async (req, res, next) => {
     const data = await getAdminLookupService({
       type: req.params.type,
       search: req.query.search,
+      tripType: req.query.tripType,
       limit: req.query.limit,
     });
     res.json({ data });

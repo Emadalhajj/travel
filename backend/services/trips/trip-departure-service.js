@@ -187,6 +187,10 @@ const normalizeSegments = (segments = []) => {
   return segments.map((segment, index) => ({
     ...segment,
 
+    // Joi permits an unassigned vehicle for a manual segment. Mongoose uses
+    // ObjectId here, so persist null rather than the UI's empty-string value.
+    transportId: segment.transportId ? segment.transportId : null,
+
     sequence: index + 1,
   }));
 };
@@ -452,9 +456,20 @@ export const createTripDepartureService = async ({ data, userId, req, session = 
 
   const trip = await validateTrip(data.tripId, session);
 
+  // A Trip defines defaults for future departures only.  An explicit policy
+  // on the request always wins, and existing departures are never rewritten.
+  const inheritedPricingPolicy =
+    !Object.prototype.hasOwnProperty.call(data, "pricingPolicy") &&
+    trip.pricingPolicy
+      ? trip.pricingPolicy.toObject?.() || trip.pricingPolicy
+      : undefined;
+
   const preparedData = prepareDepartureData({
     data: {
       ...data,
+      ...(inheritedPricingPolicy
+        ? { pricingPolicy: inheritedPricingPolicy }
+        : {}),
       segments: alignSegmentsWithTripRoute(trip, data.segments),
     },
   });

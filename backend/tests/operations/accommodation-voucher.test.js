@@ -5,6 +5,8 @@ import test from "node:test";
 
 import { buildVoucherViewModel, generateVoucherPdf } from
   "../../services/voucher-pdf-service.js";
+import { getServiceDocumentStorageDirectory } from
+  "../../services/operations/service-document-storage-service.js";
 
 const bookingSnapshot = {
   _id: "507f1f77bcf86cd799439011",
@@ -85,7 +87,7 @@ test("the shared PDF renderer produces private Arabic and English vouchers", asy
         locale,
         privateDocument: true,
       });
-      generated.push(path.resolve("private-uploads", "service-documents", result.storageName));
+      generated.push(path.join(getServiceDocumentStorageDirectory(), result.storageName));
       assert.equal(result.mimeType, "application/pdf");
       assert.ok(result.size > 0);
       assert.match(result.storageName, /\.pdf$/);
@@ -120,7 +122,7 @@ test("modern vouchers use private service documents and atomic registration", as
     "../../services/operations/booking-service-document-service.js",
     import.meta.url,
   ), "utf8");
-  assert.match(pdf, /path\.resolve\("private-uploads", folderName\)/);
+  assert.match(pdf, /getServiceDocumentStorageDirectory\(\)/);
   assert.match(documents, /documentType === documentType/);
   assert.match(documents, /Booking\.findOneAndUpdate/);
   assert.match(documents, /private-files\/service-documents/);

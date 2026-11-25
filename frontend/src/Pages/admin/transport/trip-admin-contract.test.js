@@ -38,6 +38,22 @@ describe("unified admin trips contract", () => {
     expect(config.conditionalFields.SEA.find(({ name }) => name === "ports").type).toBe("array");
   });
 
+  it("shows only vehicles compatible with the trip type while defining a trip", () => {
+    const config = tripFormConfig([
+      { _id: "plane-1", vehicleType: "plane", nameAr: "طائرة", nameEn: "Aircraft", capacity: 350 },
+      { _id: "bus-1", vehicleType: "bus", nameAr: "باص", nameEn: "Bus", capacity: 50 },
+      { _id: "ship-1", vehicleType: "ship", nameAr: "سفينة", nameEn: "Ship", capacity: 500 },
+    ]);
+    const optionsFor = (type) => config.conditionalFields[type]
+      .find(({ name }) => name === "transportId")
+      .options
+      .map(({ value }) => value);
+
+    expect(optionsFor("AIR")).toEqual(["plane-1"]);
+    expect(optionsFor("LAND")).toEqual(["bus-1"]);
+    expect(optionsFor("SEA")).toEqual(["ship-1"]);
+  });
+
   it("builds immutable departure segment routes from the parent trip", () => {
     expect(buildTripSegments({
       type: "LAND",
@@ -51,6 +67,13 @@ describe("unified admin trips contract", () => {
     const segmentsField = tripDepartureFormConfig([]).commonFields.find(({ name }) => name === "segments");
     expect(segmentsField.structureLocked).toBe(true);
     expect(segmentsField.fields.filter(({ name }) => ["from", "to"].includes(name)).every(({ readOnly }) => readOnly)).toBe(true);
+
+    expect(buildTripSegments({
+      type: "AIR",
+      transportId: { _id: "plane-1" },
+      originAirport: "ADE",
+      destinationAirport: "JED",
+    })).toMatchObject([{ transportId: "plane-1" }]);
   });
 
   it("preserves existing land route stops while normalizing edit data", () => {
@@ -93,6 +116,57 @@ describe("unified admin trips contract", () => {
     expect(config.commonFields.map(({ name }) => name)).not.toEqual(
       expect.arrayContaining(["adults", "children", "infants", "returnDate"]),
     );
+  });
+
+  it("uses shared pricing policy fields instead of a second trip discount input", () => {
+    const config = tripFormConfig([]);
+    const names = config.commonFields.map(({ name }) => name);
+    expect(names).toContain("pricingPolicy.tax.calculationMethod");
+    expect(names).toContain("pricingPolicy.discount.enabled");
+    expect(names).toContain("pricingPolicy.couponEligible");
+    expect(names).not.toContain("pricing.discountPrice");
+    expect(
+      config.commonFields
+        .filter(({ name }) => name?.startsWith("pricingPolicy."))
+        .every((field) => field.visibleWhen({ type: "AIR", source: "API" }) === false),
+    ).toBe(true);
+  });
+
+  it("shows only compatible vehicles while scheduling an air trip", () => {
+    const config = tripDepartureFormConfig([
+      { _id: "plane-1", vehicleType: "plane", nameAr: "طائرة", nameEn: "Aircraft", capacity: 350 },
+      { _id: "bus-1", vehicleType: "bus", nameAr: "باص", nameEn: "Bus", capacity: 50 },
+    ], "AIR");
+    const transportField = config.commonFields
+      .find(({ name }) => name === "segments")
+      .fields.find(({ name }) => name === "transportId");
+
+    expect(transportField.options.map(({ value }) => value)).toEqual(["plane-1"]);
+  });
+
+  it("excludes planes and ships while scheduling a land trip", () => {
+    const config = tripDepartureFormConfig([
+      { _id: "bus-1", vehicleType: "bus", nameAr: "باص", nameEn: "Bus", capacity: 50 },
+      { _id: "plane-1", vehicleType: "plane", nameAr: "طائرة", nameEn: "Aircraft", capacity: 350 },
+      { _id: "ship-1", vehicleType: "ship", nameAr: "سفينة", nameEn: "Ship", capacity: 500 },
+    ], "LAND");
+    const transportField = config.commonFields
+      .find(({ name }) => name === "segments")
+      .fields.find(({ name }) => name === "transportId");
+
+    expect(transportField.options.map(({ value }) => value)).toEqual(["bus-1"]);
+  });
+
+  it("allows connected-flight segments only for air departures", () => {
+    const airSegments = tripDepartureFormConfig([], "AIR").commonFields
+      .find(({ name }) => name === "segments");
+    const landSegments = tripDepartureFormConfig([], "LAND").commonFields
+      .find(({ name }) => name === "segments");
+
+    expect(airSegments.structureLocked).toBe(false);
+    expect(airSegments.fields.find(({ name }) => name === "from").readOnly).toBe(false);
+    expect(airSegments.fields.find(({ name }) => name === "to").readOnly).toBe(false);
+    expect(landSegments.structureLocked).toBe(true);
   });
 
   it("uses dedicated lifecycle endpoints and unwraps mutations", () => {

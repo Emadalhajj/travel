@@ -7,3 +7,8 @@ export const USER_ROLES = Object.freeze({
 });
 
 export const USER_ROLE_VALUES = Object.freeze(Object.values(USER_ROLES));
+
+export const ADMIN_ROLES = Object.freeze([
+  USER_ROLES.ADMIN,
+  USER_ROLES.SUPER_ADMIN,
+]);

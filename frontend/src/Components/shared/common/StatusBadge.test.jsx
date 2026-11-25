@@ -4,7 +4,6 @@ import StatusBadge from "./StatusBadge";
 const cases = [
   ["active", "user", "نشط", "Active"],
   ["inactive", "user", "معطل", "Inactive"],
-  ["failed", "booking", "فشل التنفيذ", "Failed"],
   ["draft", "booking", "مسودة", "Draft"],
   ["initiated", "payment", "بدأت العملية", "Initiated"],
   ["pending", "booking", "قيد الانتظار", "Pending"],
@@ -21,16 +20,12 @@ const cases = [
   ["success", "payment", "ناجحة", "Success"],
   ["captured", "payment", "تم التحصيل", "Captured"],
   ["paid_pending_booking", "payment", "مدفوع بانتظار الحجز", "Paid, pending booking"],
-  ["refund_pending", "payment", "الاسترداد قيد المعالجة", "Refund pending"],
   ["failed", "payment", "فشل الدفع", "Failed"],
   ["rejected", "payment", "مرفوضة", "Rejected"],
   ["refunded", "payment", "مسترد", "Refunded"],
   ["partially_refunded", "payment", "مسترد جزئيًا", "Partially Refunded"],
   ["cancelled", "payment", "ملغاة", "Cancelled"],
   ["expired", "payment", "منتهية", "Expired"],
-  ["pending", "notification", "قيد الإرسال", "Pending"],
-  ["sent", "notification", "تم الإرسال", "Sent"],
-  ["failed", "notification", "فشل الإرسال", "Failed"],
 ];
 
 describe("StatusBadge", () => {

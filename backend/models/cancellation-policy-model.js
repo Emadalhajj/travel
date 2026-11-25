@@ -11,6 +11,7 @@ const ruleSchema = new mongoose.Schema({
   minimumHoursBefore: { type: Number, min: 0 },
   refundType: { type: String, enum: CANCELLATION_POLICY_REFUND_TYPES, required: true },
   refundValue: { type: Number, min: 0, max: 100 },
+  deductVerifiedExternalFees: { type: Boolean, default: false },
   step: { type: String, trim: true, default: "" },
 }, { _id: false, strict: true });
 

@@ -25,7 +25,7 @@ export default function UniversalCardsContainer({
   getKey = (item) => item?._id || item?.id,
 
   getImage = (item) =>
-    item?.thumbnailUrl || 
+    item?.thumbnailUrl ||
     item?.images?.[0]?.thumbnailUrl ||
     item?.images?.[0] ||
     null,
@@ -46,6 +46,10 @@ export default function UniversalCardsContainer({
 
   getIsActive = (item) => item?.isActive ?? true,
 
+  getFooter,
+
+  getCardClassName,
+
   onView,
   onEdit,
   onDelete,
@@ -53,8 +57,12 @@ export default function UniversalCardsContainer({
   onNavigate,
 
   showStatus = true,
+  compact = false,
+  variant = "default",
 
   clickable = false,
+
+  gridClassName,
 
   className = "",
 }) {
@@ -80,13 +88,8 @@ export default function UniversalCardsContainer({
   return (
     <div
       className={[
-        "grid grid-cols-1 gap-4",
-
-        "sm:grid-cols-2",
-
-        "lg:grid-cols-3",
-
-        "2xl:grid-cols-4", // تعني أن كل بطاقة ستأخذ 1/4 من عرض الحاوية على الشاشات الكبيرة جدًا
+        gridClassName ||
+          "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4",
 
         className,
       ]
@@ -102,11 +105,15 @@ export default function UniversalCardsContainer({
           icon={getIcon(item)}
           isActive={getIsActive(item)}
           showStatus={showStatus}
+          compact={compact}
+          variant={variant}
           clickable={clickable}
           badges={getBadges(item) || []}
           meta={getMeta(item) || []}
           price={getPrice ? getPrice(item) : undefined}
           currency={getCurrency ? getCurrency(item) : undefined}
+          footer={getFooter ? getFooter(item, index) : undefined}
+          className={getCardClassName ? getCardClassName(item, index) : undefined}
           onView={onView ? () => onView(item) : undefined}
           onEdit={onEdit ? () => onEdit(item) : undefined}
           onDelete={onDelete ? () => onDelete(item) : undefined}
@@ -117,4 +124,3 @@ export default function UniversalCardsContainer({
     </div>
   );
 }
-

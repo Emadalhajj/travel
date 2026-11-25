@@ -55,6 +55,10 @@ const HotelSchema = new mongoose.Schema(
       },
       googleMapsLink: String,
     },
+    distanceFromHaram: {
+      value: { type: Number, min: 0 },
+      unit: { type: String, enum: ["m", "km"], default: "m" },
+    },
 
     // === بيانات التواصل ===
     contact: {
@@ -76,7 +80,8 @@ const HotelSchema = new mongoose.Schema(
     ], // ملفات أخرى (عقود، صور إضافية...)
 
     // === المرافق (Facilities) ===
-    facilities: [{ type: String }],
+    // Legacy strings and localized custom facilities coexist during migration.
+    facilities: [{ type: mongoose.Schema.Types.Mixed }],
 
     // === أنواع الغرف (الأهم على الإطلاق في الحجز) ===
     roomTypes: [

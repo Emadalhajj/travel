@@ -9,6 +9,25 @@ export const getProductSelectionId = (product = {}) =>
   product.productId ||
   null;
 
+export const getProductPrice = (product = {}) => {
+  const candidates = [
+    product.priceAtTime,
+    product.price,
+    product.discountPrice,
+    product.finalPrice,
+    product.pricing?.finalPrice,
+    product.pricing?.discountPrice,
+    product.basePrice,
+    product.pricing?.basePrice,
+    product.pricing?.totalPrice,
+    product.pricing?.price,
+  ];
+  const price = candidates.find(
+    (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value)),
+  );
+  return price === undefined ? 0 : Number(price);
+};
+
 export const isTravelCategory = (category) => TRAVEL_CATEGORIES.has(category);
 
 export const getTravelAvailableSeats = (product = {}) => {

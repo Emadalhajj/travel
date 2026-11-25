@@ -1,6 +1,6 @@
 import StatusBadge from "../common/StatusBadge";
 import ActionButton from "../../common/buttons/ActionButton";
-import { formatDate } from "../../../Utils/dateUtils";
+import { formatDateTime } from "../../../Utils/dateUtils";
 import { DRAFT_STEP_LABELS } from "../../../Utils/draftResumePath";
 
 export default function DraftBookingCard({
@@ -11,7 +11,7 @@ export default function DraftBookingCard({
   onResume,
 }) {
   const stepLabel = DRAFT_STEP_LABELS[draft.currentStep];
-  const programName = getProgramName(draft, isArabic);
+  const bookingName = getBookingName(draft, isArabic);
 
   return (
     <div className="rounded-2xl bg-white p-5 shadow-sm border border-slate-100">
@@ -26,13 +26,13 @@ export default function DraftBookingCard({
           </div>
 
           <p className="mt-2 text-sm text-slate-500">
-            {programName || t("draftBooking", "مسودة حجز")}
+            {bookingName || t("draftBooking", "مسودة حجز")}
           </p>
 
           <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
             <MiniInfo
               label={t("createdAt", "تاريخ الإنشاء")}
-              value={formatDate(draft.createdAt, { isArabic })}
+              value={formatDateTime(draft.createdAt, { isArabic })}
             />
 
             <MiniInfo
@@ -86,7 +86,23 @@ function MiniInfo({ label, value }) {
   );
 }
 
-function getProgramName(draft, isArabic) {
+const SERVICE_LABELS = {
+  FLIGHT: { ar: "الرحلة", en: "Flight" },
+  HOTEL: { ar: "السكن", en: "Accommodation" },
+  ACCOMMODATION: { ar: "السكن", en: "Accommodation" },
+  TRANSPORT: { ar: "النقل", en: "Transport" },
+  VISA: { ar: "التأشيرة", en: "Visa" },
+  ZIYARAT: { ar: "الزيارة", en: "Ziyarat" },
+  EXTRA_SERVICE: { ar: "الخدمة الإضافية", en: "Extra service" },
+};
+
+function getBookingName(draft, isArabic) {
+  if (String(draft.bookingContext || "").toUpperCase() === "SERVICE") {
+    const service =
+      SERVICE_LABELS[String(draft.serviceType || "").toUpperCase()];
+    return service?.[isArabic ? "ar" : "en"] || (isArabic ? "خدمة" : "Service");
+  }
+
   return isArabic
     ? draft.program?.nameAr || draft.program?.nameEn
     : draft.program?.nameEn || draft.program?.nameAr;

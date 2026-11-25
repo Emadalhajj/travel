@@ -78,10 +78,13 @@ export default function TransportTrips() {
   const [loadedTransport, setLoadedTransport] = useState(false);
   const [tripFormState, setTripFormState] = useState({});
 
-  const handleFiltersChange = useCallback((nextFilters) => {
-    dispatch(setPage(1));
-    setFilters(nextFilters);
-  }, [dispatch]);
+  const handleFiltersChange = useCallback(
+    (nextFilters) => {
+      dispatch(setPage(1));
+      setFilters(nextFilters);
+    },
+    [dispatch],
+  );
 
   const filterConfig = useMemo(
     () => ({
@@ -92,7 +95,7 @@ export default function TransportTrips() {
       },
       scope: {
         type: "select",
-         col: 1,
+        col: 1,
         options: TRIP_SCOPE_OPTIONS,
       },
       subtype: {
@@ -195,11 +198,13 @@ export default function TransportTrips() {
     crud.openCreate();
   };
   const openEdit = async (trip) => {
-    if (trip.type === "LAND") await ensureTransportLookup();
+    if (["AIR", "LAND", "SEA"].includes(trip.type))
+      await ensureTransportLookup();
     crud.openEdit(trip);
   };
   const openClone = async (trip) => {
-    if (trip.type === "LAND") await ensureTransportLookup();
+    if (["AIR", "LAND", "SEA"].includes(trip.type))
+      await ensureTransportLookup();
     crud.openClone(trip);
   };
 
@@ -232,7 +237,7 @@ export default function TransportTrips() {
   const handleTripFormStateChange = useCallback(
     (state) => {
       setTripFormState(state);
-      if (state.type === "LAND") ensureTransportLookup();
+      if (["AIR", "LAND", "SEA"].includes(state.type)) ensureTransportLookup();
     },
     [ensureTransportLookup],
   );
@@ -365,7 +370,6 @@ export default function TransportTrips() {
         filters={filters}
         setFilters={handleFiltersChange}
         config={filterConfig}
-  
       />
       <LoadingOverlay show={loading} />
       <ErrorOverlay show={Boolean(error)} message={error} />

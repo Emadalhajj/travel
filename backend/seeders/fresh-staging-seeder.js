@@ -109,7 +109,7 @@ export const seedFreshStagingLegalAndPayment = async ({
       continue;
     }
     if (!execute) { summary.cancellationPolicies.pending += 1; continue; }
-    await services.createCancellationPolicy({ data: policy, userId });
+    await services.createCancellationPolicy({ data: policy, userId, preserveCode: true });
     summary.cancellationPolicies.created += 1;
   }
 

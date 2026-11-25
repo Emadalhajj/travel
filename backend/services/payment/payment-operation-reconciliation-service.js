@@ -227,7 +227,10 @@ export const createPaymentOperationReconciliationServiceLayer = ({
             ? `Provider ${operation.type.toLowerCase()} reconciled successfully`
             : `Provider ${operation.type.toLowerCase()} failed; prior state restored`,
           providerResult: result,
-          providerReference: result?.providerReference || undefined,
+          providerReference:
+            operation.type === "REFUND"
+              ? undefined
+              : result?.providerReference || undefined,
           req,
         });
       }

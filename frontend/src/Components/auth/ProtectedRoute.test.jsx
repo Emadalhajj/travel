@@ -19,15 +19,19 @@ import { ADMIN_ROLES, USER_ROLES } from "../../constants/auth/roles";
 import authReducer, { logoutUser } from "../../redux/auth/authSlice";
 import { getCurrentUser } from "../../services/api/admin/auth";
 
-const createStore = (currentUser) => ({
-  getState: () => ({ auth: { currentUser } }),
+const createStore = (currentUser, bootstrapStatus = "resolved") => ({
+  getState: () => ({ auth: { currentUser, bootstrapStatus } }),
   subscribe: () => () => {},
   dispatch: () => {},
 });
 
-const renderGuard = ({ user, allowedRoles = ADMIN_ROLES }) =>
+const renderGuard = ({
+  user,
+  allowedRoles = ADMIN_ROLES,
+  bootstrapStatus = "resolved",
+}) =>
   render(
-    <Provider store={createStore(user)}>
+    <Provider store={createStore(user, bootstrapStatus)}>
       <MemoryRouter initialEntries={["/admin"]}>
         <Routes>
           <Route path="/" element={<div>home</div>} />
@@ -48,6 +52,12 @@ const renderGuard = ({ user, allowedRoles = ADMIN_ROLES }) =>
 test("anonymous admin route redirects to auth", () => {
   renderGuard({ user: null });
   expect(screen.getByText("auth")).toBeTruthy();
+});
+
+test("a temporary session restore failure keeps the protected route pending", () => {
+  renderGuard({ user: null, bootstrapStatus: "retryable" });
+  expect(screen.getByTestId("loader")).toBeTruthy();
+  expect(screen.queryByText("auth")).toBeNull();
 });
 
 test("user admin route redirects home", () => {

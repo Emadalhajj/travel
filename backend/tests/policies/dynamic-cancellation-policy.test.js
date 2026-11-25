@@ -134,6 +134,22 @@ test("calculation validation rejects invalid dates, windows and percentages", ()
   );
 });
 
+test("Visa policy versions require independent 0-100 percentage rules", () => {
+  const visa = policy({
+    sectionCode: "VISA_BOOKING", serviceType: "VISA", anchor: "VISA_ISSUED", windows: [],
+    beforeFulfillmentStep: { step: "VISA_ISSUED", refundType: "PERCENTAGE", refundValue: 50, deductVerifiedExternalFees: true },
+    atOrAfterFulfillmentStep: { step: "VISA_ISSUED", refundType: "PERCENTAGE", refundValue: 10, deductVerifiedExternalFees: false },
+  });
+  assert.doesNotThrow(() => assertCancellationPolicyCalculation(visa));
+  assert.throws(
+    () => assertCancellationPolicyCalculation({
+      ...visa,
+      atOrAfterFulfillmentStep: { ...visa.atOrAfterFulfillmentStep, refundValue: 101 },
+    }),
+    (error) => error.message === "CANCELLATION_POLICY_REFUND_TYPE_INVALID",
+  );
+});
+
 test("draft receives a full admin policy snapshot and old snapshot remains immutable", async () => {
   const current = policy();
   const draft = {

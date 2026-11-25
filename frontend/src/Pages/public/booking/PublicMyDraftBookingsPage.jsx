@@ -20,26 +20,14 @@ import LoadingOverlay from "../../../Components/common/feedback/LoadingOverlay";
 import PublicPageLayout from "../../../Components/layout/PublicPageLayout";
 import PublicButton from "../../../Components/shared/buttons/PublicButton";
 import MyBookingsTabs from "../../../Components/shared/booking/MyBookingsTabs";
-import { getDraftResumePath } from "../../../Utils/draftResumePath";
+import CustomerAccountDashboard from "../../../Components/shared/booking/CustomerAccountDashboard";
 
 export default function PublicMyDraftBookingsPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
 
   const { t, i18n } = useTranslation();
-  const isArabic = i18n.language?.startsWith("ar");
-  const englishCopy = {
-    browsePrograms: "Browse programs",
-    noDraftBookingsFound: "No draft bookings found",
-    noDraftBookingsFoundDesc: "You do not have any saved drafts yet.",
-    draftBooking: "Draft booking",
-    createdAt: "Created",
-    currentStep: "Current step",
-    travelersCount: "Travelers",
-    viewDraft: "View draft",
-  };
-  const pageT = (key, fallback) =>
-    isArabic ? t(key, fallback) : englishCopy[key] || t(key, fallback);
+  const isArabic = i18n.language === "ar";
 
   const myDraftBookings = useSelector(selectPublicMyDraftBookings);
   const draftPagination = useSelector(selectPublicDraftsPagination);
@@ -78,10 +66,12 @@ export default function PublicMyDraftBookingsPage() {
         subtitleEn="View draft bookings that have not been converted to final bookings."
         actions={
           <PublicButton onClick={() => navigate("/programs")}>
-            {pageT("browsePrograms", "تصفح البرامج")}
+            {t("browsePrograms", "تصفح البرامج")}
           </PublicButton>
         }
       />
+
+      <CustomerAccountDashboard view="drafts" onNavigate={navigate} />
 
       {loading && <LoadingOverlay show overlay={false} size="sm" />}
 
@@ -90,12 +80,12 @@ export default function PublicMyDraftBookingsPage() {
       {!loading && !error && myDraftBookings.length === 0 && (
         <EmptyState
           icon="📝"
-          title={pageT("noDraftBookingsFound", "لا توجد مسودات حجز")}
-          description={pageT(
+          title={t("noDraftBookingsFound", "لا توجد مسودات حجز")}
+          description={t(
             "noDraftBookingsFoundDesc",
             "لا توجد لديك مسودات حجز محفوظة حاليًا.",
           )}
-          actionLabel={pageT("browsePrograms", "تصفح البرامج")}
+          actionLabel={t("browsePrograms", "تصفح البرامج")}
           onAction={() => navigate("/programs")}
         />
       )}
@@ -108,9 +98,8 @@ export default function PublicMyDraftBookingsPage() {
                 key={draft._id}
                 draft={draft}
                 isArabic={isArabic}
-                t={pageT}
+                t={t}
                 onView={() => navigate(`/draft-booking/${draft._id}`)}
-                onResume={() => navigate(getDraftResumePath(draft))}
               />
             ))}
           </div>

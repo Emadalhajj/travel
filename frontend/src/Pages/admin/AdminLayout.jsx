@@ -106,6 +106,9 @@ export default function AdminLayout() {
     payments:
       location.pathname.startsWith("/admin/payments") ||
       location.pathname.startsWith("/admin/payments/payment-transactions"),
+    general:
+      location.pathname.startsWith("/admin/settings") ||
+      location.pathname.startsWith("/admin/official-letters"),
   });
 
   /*
@@ -144,14 +147,32 @@ export default function AdminLayout() {
         icon: BellRing,
       },
       {
-        path: "/admin/official-letters",
-        label: isArabic ? "الخطابات الرسمية" : "Official Correspondence",
-        icon: FileText,
-      },
-      {
-        path: "/admin/settings/document-branding",
-        label: isArabic ? "هوية ملفات PDF" : "PDF Branding",
+        key: "general",
+        defaultPath: "/admin/settings/legal-documents",
+        label: isArabic ? "العامة" : "General",
         icon: Settings2,
+        children: [
+          {
+            path: "/admin/settings/legal-documents",
+            label: isArabic ? "المستندات القانونية" : "Legal Documents",
+            icon: FileText,
+          },
+          {
+            path: "/admin/settings/cancellation-policies",
+            label: isArabic ? "سياسات الإلغاء" : "Cancellation Policies",
+            icon: Settings2,
+          },
+          {
+            path: "/admin/official-letters",
+            label: isArabic ? "الخطابات الرسمية" : "Official Correspondence",
+            icon: FileText,
+          },
+          {
+            path: "/admin/settings/document-branding",
+            label: isArabic ? "هوية ملفات PDF" : "PDF Branding",
+            icon: FileText,
+          },
+        ],
       },
 
       /*
@@ -216,6 +237,11 @@ export default function AdminLayout() {
             label: isArabic ? "عمليات الدفع" : "Payment Transactions",
 
             icon: ReceiptText,
+          },
+          {
+            path: "/admin/payments/advance-balances",
+            label: isArabic ? "الأرصدة المقدمة" : "Advance Balances",
+            icon: CreditCard,
           },
           {
             path: "/admin/pricing/coupons",
@@ -355,14 +381,18 @@ export default function AdminLayout() {
     const isPaymentPage =
       location.pathname.startsWith("/admin/payments") ||
       location.pathname.startsWith("/admin/payments/payment-transactions");
+    const isGeneralPage =
+      location.pathname.startsWith("/admin/settings") ||
+      location.pathname.startsWith("/admin/official-letters");
 
-    if (!isPaymentPage) {
+    if (!isPaymentPage && !isGeneralPage) {
       return;
     }
 
     setOpenMenus((previous) => ({
       ...previous,
-      payments: true,
+      ...(isPaymentPage ? { payments: true } : {}),
+      ...(isGeneralPage ? { general: true } : {}),
     }));
   }, [location.pathname]);
 
@@ -465,8 +495,8 @@ export default function AdminLayout() {
                     onClick={() => {
                       toggleMenu(item.key);
 
-                      if (item.key === "payments") {
-                        navigate("/admin/payments");
+                      if (item.defaultPath) {
+                        navigate(item.defaultPath);
                       }
                     }}
                     title={!isSidebarOpen ? item.label : undefined}

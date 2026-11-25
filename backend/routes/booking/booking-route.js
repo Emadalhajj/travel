@@ -40,6 +40,7 @@ import {
   changeBookingStatus,
   submitFulfillmentAction,
 } from "../../controllers/booking/booking-controller.js";
+import { getCustomerDashboard } from "../../controllers/booking/customer-dashboard-controller.js";
 import { uploadBookingActionDocuments } from "../../middleware/upload/index.js";
 import { uploadRateLimiter } from "../../middleware/security/rate-limiters.js";
 
@@ -61,25 +62,15 @@ Public / User Routes
 */
 
 // حجوزات المستخدم الحالي
-BookingRoute.get(
-  "/bookings/my-bookings",
-  protect,
-  getMyBookings,
-);
+BookingRoute.get("/bookings/my-bookings", protect, getMyBookings);
+
+BookingRoute.get("/bookings/my-dashboard", protect, getCustomerDashboard);
 
 // عرض حجز واحد
-BookingRoute.get(
-  "/bookings/:id",
-  protect,
-  getBookingById,
-);
+BookingRoute.get("/bookings/:id", protect, getBookingById);
 
 // إلغاء حجز
-BookingRoute.patch(
-  "/bookings/:id/cancel",
-  protect,
-  cancelBooking,
-);
+BookingRoute.patch("/bookings/:id/cancel", protect, cancelBooking);
 
 BookingRoute.post(
   "/bookings/:id/fulfillment/action-response",

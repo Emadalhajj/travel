@@ -45,7 +45,7 @@ Wrapper خاص بعرض الفورم داخل Modal
 
 =========================================================
 */
-import React, { useRef } from "react";
+import React, { useId, useRef } from "react";
 import { Modal } from "react-bootstrap";
 import ActionButton from "../common/buttons/ActionButton";
 import { useTranslation } from "react-i18next";
@@ -69,6 +69,7 @@ export default function UniversalFormModal({
   titleEn = "Create",
 }) {
   const formRef = useRef();
+  const titleId = useId();
   const { i18n } = useTranslation();
 
   const isArabic = i18n.language === "ar";
@@ -77,24 +78,35 @@ export default function UniversalFormModal({
     formRef.current?.submit();
   };
 
+  const handleHide = () => {
+    if (!loading) {
+      onHide?.();
+    }
+  };
+
   return (
     <Modal
       show={show}
-      onHide={onHide}
+      onHide={handleHide}
       size="xl"
       centered
       scrollable
       fullscreen="sm-down"
       backdrop="static"
       dir={isArabic ? "rtl" : "ltr"}
+      keyboard={!loading}
+      restoreFocus
+      autoFocus
+      aria-labelledby={titleId}
+      contentClassName="overflow-hidden !rounded-app-lg border-0 bg-surface shadow-app-lg"
     >
-      <Modal.Header closeButton className="bg-light border-bottom py-3">
-        <Modal.Title className="fw-bold fs-5">
+      <Modal.Header closeButton className="items-center border-b border-line bg-surface px-app-4 py-app-3 md:px-app-6">
+        <Modal.Title as="h2" id={titleId} className="text-lg font-bold leading-heading text-content">
           {isArabic ? titleAr : titleEn}
         </Modal.Title>
       </Modal.Header>
 
-      <Modal.Body>
+      <Modal.Body className="bg-surface p-app-4 md:p-app-6">
         <UniversalForm
           ref={formRef}
           show={show}
@@ -109,11 +121,11 @@ export default function UniversalFormModal({
         {afterFormContent}
       </Modal.Body>
 
-      <Modal.Footer className="bg-light border-top py-3 px-4">
-        <div className="d-flex gap-3">
+      <Modal.Footer className="flex flex-wrap justify-end gap-app-2 border-t border-line bg-surface-muted px-app-4 py-app-3 md:px-app-6">
+        <div className="flex flex-wrap items-center justify-end gap-app-2">
           <ActionButton
             action="close"
-            onClick={onHide}
+            onClick={handleHide}
             disabled={loading}
             showLabel
             //  label={isArabic ? "إلغاء" : "Cancel"}
@@ -122,7 +134,7 @@ export default function UniversalFormModal({
             <ActionButton
               action="save"
               onClick={handleSubmit}
-              disabled={loading}
+              loading={loading}
               showLabel
               label={
                 loading ? (isArabic ? "جاري الحفظ..." : "Saving...") : undefined

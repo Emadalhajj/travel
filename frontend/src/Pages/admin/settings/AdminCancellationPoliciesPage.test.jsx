@@ -69,3 +69,27 @@ test("list exposes create, independent copy and one clear edit-as-new-version ac
   expect(source).not.toContain('onClick={() => navigate(`${row._id}/versions/new`)}');
   expect(source).not.toContain("UniversalFormModal");
 });
+
+test("list reuses the shared responsive state layout without changing row actions", () => {
+  const source = fs.readFileSync(path.join(__dirname, "AdminCancellationPoliciesPage.jsx"), "utf8");
+
+  expect(source).toContain('className="container-fluid py-app-4"');
+  expect(source).toContain('className="relative space-y-app-4"');
+  expect(source).toContain('className="flex flex-wrap gap-app-2"');
+  expect(source).toContain('action="retry"');
+  expect(source).toContain('emptyMessage={ar ? "لا توجد سياسات إلغاء" : "No cancellation policies"}');
+  expect(source).toContain('aria-busy={loading}');
+});
+
+test("read-only details modal uses full list rows and renders Visa rules separately", () => {
+  const source = fs.readFileSync(path.join(__dirname, "AdminCancellationPoliciesPage.jsx"), "utf8");
+
+  expect(source).toContain('show={Boolean(viewing)}');
+  expect(source).toContain('contentClassName="overflow-hidden !rounded-app-lg border-0 bg-surface shadow-app-lg"');
+  expect(source).toContain('value={viewing.isActive ? "active" : "inactive"}');
+  expect(source).toContain('viewing.serviceType === "VISA"');
+  expect(source).toContain("Before visa issuance");
+  expect(source).toContain("Verified external fees are deducted");
+  expect(source).toContain('action="close"');
+  expect(source).not.toContain("getCancellationPolicy(");
+});

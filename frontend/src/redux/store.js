@@ -22,9 +22,11 @@ import paymentProvidersReducer from "./payments/paymentProviderSlice";
 import paymentConfigurationReducer from "./payments/paymentConfigurationSlice";
 import publicPaymentConfigurationReducer from "./public/publicPaymentConfigurationSlice";
 import paymentTransactionReducer from "./payments/paymentTransactionSlice";
+import advanceBalanceReducer from "./payments/advanceBalanceSlice";
 import couponReducer from "./pricing/couponSlice";
 import notificationReducer from "./notifications/notificationSlice";
 import officialLetterReducer from "./officialLetters/officialLetterSlice";
+import legalDocumentReducer from "./legalDocuments/legalDocumentSlice";
 
 const appReducer = combineReducers({
   auth: authReducer,
@@ -49,9 +51,11 @@ const appReducer = combineReducers({
   paymentConfigurations: paymentConfigurationReducer,
   publicPaymentConfigurations: publicPaymentConfigurationReducer,
   paymentTransactions: paymentTransactionReducer,
+  advanceBalance: advanceBalanceReducer,
   coupons: couponReducer,
   notifications: notificationReducer,
   officialLetters: officialLetterReducer,
+  legalDocuments: legalDocumentReducer,
 });
 
 export const rootReducer = (state, action) =>

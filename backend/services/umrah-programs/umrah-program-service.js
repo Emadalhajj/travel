@@ -95,6 +95,22 @@ export const PUBLIC_PROGRAM_DETAIL_PROJECTION = {
   "items.priceAtTime": 1,
   "items.quantity": 1,
   "items.currency": 1,
+  "items.productSnapshot.nameAr": 1,
+  "items.productSnapshot.nameEn": 1,
+  "items.productSnapshot.titleAr": 1,
+  "items.productSnapshot.titleEn": 1,
+  "items.productSnapshot.price": 1,
+  "items.productSnapshot.basePrice": 1,
+  "items.productSnapshot.discountPrice": 1,
+  "items.productSnapshot.finalPrice": 1,
+  "items.productSnapshot.priceAtTime": 1,
+  "items.productSnapshot.currency": 1,
+  "items.productSnapshot.pricing.basePrice": 1,
+  "items.productSnapshot.pricing.finalPrice": 1,
+  "items.productSnapshot.pricing.discountPrice": 1,
+  "items.productSnapshot.pricing.totalPrice": 1,
+  "items.productSnapshot.pricing.price": 1,
+  "items.productSnapshot.pricing.currency": 1,
   includes: 1,
   excludes: 1,
   termsAr: 1,
@@ -573,16 +589,19 @@ export const reserveProgramSeats = async ({
   programId,
   seats = 1,
   req,
+  session = null,
 }) => {
   assertValidProgramId(programId);
   const requestedSeats = normalizeRequestedSeats(seats);
 
   for (let attempt = 0; attempt < PROGRAM_CAPACITY_UPDATE_RETRIES; attempt += 1) {
-    const before = await UmrahProgram.findOne({
+    let beforeQuery = UmrahProgram.findOne({
       _id: programId,
       isDeleted: false,
       isActive: true,
-    }).lean();
+    });
+    if (session) beforeQuery = beforeQuery.session(session);
+    const before = await beforeQuery.lean();
 
     if (!before) {
       throw new AppError("PROGRAM_NOT_FOUND", 404, "program");
@@ -629,7 +648,7 @@ export const reserveProgramSeats = async ({
         "capacity.bookedSeats": bookedSeats,
       },
       update,
-      { new: true, runValidators: true },
+      { new: true, runValidators: true, ...(session ? { session } : {}) },
     );
 
     if (!program) continue;
@@ -642,6 +661,7 @@ export const reserveProgramSeats = async ({
       before: sanitizeUmrahProgramAudit(before),
       after: sanitizeUmrahProgramAudit(program),
       metadata: { operation: "reserve_seats", seats: requestedSeats },
+      session,
     });
 
     return program;
@@ -680,12 +700,15 @@ export const releaseProgramSeats = async ({
   programId,
   seats = 1,
   req,
+  session = null,
 }) => {
   assertValidProgramId(programId);
   const requestedSeats = normalizeRequestedSeats(seats);
 
   for (let attempt = 0; attempt < PROGRAM_CAPACITY_UPDATE_RETRIES; attempt += 1) {
-    const before = await UmrahProgram.findOne({ _id: programId }).lean();
+    let beforeQuery = UmrahProgram.findOne({ _id: programId });
+    if (session) beforeQuery = beforeQuery.session(session);
+    const before = await beforeQuery.lean();
 
     if (!before) {
       throw new AppError("PROGRAM_NOT_FOUND", 404, "program");
@@ -696,7 +719,11 @@ export const releaseProgramSeats = async ({
     const availableSeats = Number(before.capacity?.availableSeats || 0);
     const actualReleasedSeats = Math.min(requestedSeats, bookedSeats);
 
-    if (actualReleasedSeats <= 0) return UmrahProgram.findById(programId);
+    if (actualReleasedSeats <= 0) {
+      const query = UmrahProgram.findById(programId);
+      if (session) query.session(session);
+      return query;
+    }
 
     const nextAvailableSeats = Math.min(
       availableSeats + actualReleasedSeats,
@@ -724,7 +751,7 @@ export const releaseProgramSeats = async ({
         "capacity.availableSeats": availableSeats,
       },
       update,
-      { new: true, runValidators: true },
+      { new: true, runValidators: true, ...(session ? { session } : {}) },
     );
 
     if (!program) continue;
@@ -741,6 +768,7 @@ export const releaseProgramSeats = async ({
         requestedSeats,
         releasedSeats: actualReleasedSeats,
       },
+      session,
     });
 
     return program;
