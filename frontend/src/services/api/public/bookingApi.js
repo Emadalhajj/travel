@@ -29,6 +29,11 @@ export const apiUpdateDraftBooking = async (draftId, data) => {
   return response.data;
 };
 
+export const apiUpdateDraftCart = async (draftId, data) => {
+  const response = await api.put(`${DRAFT_BOOKING_BASE_URL}/${draftId}/cart`, data);
+  return response.data;
+};
+
 // جلب Draft Booking بالمعرف
 export const apiGetDraftBookingById = async (draftId) => {
   const response = await api.get(`${DRAFT_BOOKING_BASE_URL}/${draftId}`);
@@ -59,6 +64,37 @@ export const apiAcceptDraftTerms = async ({ draftId, ...acceptance }) => {
     acceptance,
   );
   return response.data;
+};
+
+export const apiAcceptDraftPriceChange = async ({ draftId, pricingFingerprint }) => {
+  const response = await api.post(`${DRAFT_BOOKING_BASE_URL}/${draftId}/price-change-acceptance`, { accepted: true, pricingFingerprint });
+  return response.data;
+};
+
+export const apiGetAvailablePaymentCurrencies = async (draftId) => {
+  const response = await api.get("/public/payments/currencies", { params: { draftId } });
+  return response.data;
+};
+
+export const apiCreatePaymentCurrencyQuote = async ({ draftId, expectedVersion, paymentCurrency }) => {
+  const response = await api.post(`${DRAFT_BOOKING_BASE_URL}/${draftId}/payment-currency-quote`, { expectedVersion, paymentCurrency });
+  return response.data;
+};
+
+export const apiAcceptPaymentCurrencyQuote = async ({ draftId, expectedVersion, fingerprint }) => {
+  const response = await api.post(`${DRAFT_BOOKING_BASE_URL}/${draftId}/payment-currency-quote/acceptance`, { expectedVersion, fingerprint, accepted: true });
+  return response.data;
+};
+
+const resumeRequests = new Map();
+export const apiResumeDraftBooking = (draftId) => {
+  if (!resumeRequests.has(draftId)) {
+    const request = api.post(`${DRAFT_BOOKING_BASE_URL}/${draftId}/resume`)
+      .then((response) => response.data)
+      .finally(() => resumeRequests.delete(draftId));
+    resumeRequests.set(draftId, request);
+  }
+  return resumeRequests.get(draftId);
 };
 
 export const apiUploadDraftDocument = async ({ draftId, file, documentType }) => {

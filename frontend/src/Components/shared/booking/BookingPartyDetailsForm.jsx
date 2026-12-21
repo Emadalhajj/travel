@@ -136,10 +136,9 @@ export default function BookingPartyDetailsForm({
                 error={errors["customer.email"]}
                 onChange={(value) => onCustomerChange("email", value)}
               />
-              <Labeled label={isArabic ? "الجنسية" : "Nationality"} required>
+              <Labeled label={isArabic ? "الجنسية" : "Nationality"}>
                 <NationalitySelect
                   value={customer.nationality}
-                  required
                   isArabic={isArabic}
                   isExternalFlight={isExternalFlight}
                   adultTravelers={adultTravelers}

@@ -76,6 +76,7 @@ test("standalone accommodation reserves rooms for the full stay as one period", 
         checkOut: "2026-10-06",
         roomsCount: 2,
       },
+      pricing: { lines: [{ sourceType: "ROOM_TYPE", sourceId: "room-type-id", unitPrice: 100, subtotal: 1000 }] },
       data: { packageType: "CUSTOM_PACKAGE", selectedProducts: [] },
     },
   });
@@ -105,6 +106,7 @@ test("legacy HOTEL draft uses the same accommodation inventory contract", () => 
       checkOut: "2026-10-03",
       roomsCount: 1,
     },
+    pricing: { lines: [{ sourceType: "ROOM_TYPE", sourceId: "room-type-id", unitPrice: 100, subtotal: 200 }] },
     data: { selectedProducts: [] },
   };
 
@@ -115,6 +117,14 @@ test("legacy HOTEL draft uses the same accommodation inventory contract", () => 
   assert.equal(room.quantity, 1);
   assert.equal(room.startDate, "2026-10-01");
   assert.equal(room.endDate, "2026-10-03");
+});
+
+test("legacy accommodation must be repriced before deriving inventory requirements", () => {
+  assert.throws(() => buildInventoryRequirementsFromDraft({ draft: {
+    bookingContext: "SERVICE", serviceType: "HOTEL",
+    hotel: { roomTypeId: "room-type-id", checkIn: "2026-10-01", checkOut: "2026-10-03", roomsCount: 1 },
+    data: { selectedProducts: [] },
+  } }), ({ code }) => code === "PRICING_LINES_REQUIRED");
 });
 
 test("TripDeparture produces one SINGLE inventory reservation", () => {

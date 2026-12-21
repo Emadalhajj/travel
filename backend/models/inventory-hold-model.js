@@ -87,6 +87,9 @@ const inventoryHoldSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    // New grouped payments share one hold; legacy transaction-linked holds
+    // continue to use paymentTransaction.
+    paymentGroupKey: { type: String, trim: true, default: null, index: true },
     user: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

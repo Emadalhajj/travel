@@ -214,6 +214,17 @@ test("Booking stores all authoritative Extra Service snapshots", () => {
   assert.equal(booking.bookingItems.extraServices[0].price, 225);
 });
 
+test("distinct extra services retain separate inventory and booking snapshots", async () => {
+  const secondId = new mongoose.Types.ObjectId();
+  const draft = draftWithSelection({ pricing: { lines: [extraLine(), extraLine({ sourceId: secondId, unitPrice: 50, subtotal: 150 })] } });
+  const requirements = buildInventoryRequirementsFromDraft({ draft });
+  assert.deepEqual(requirements.inventoryReservations.map((item) => String(item.itemId)), [String(serviceId), String(secondId)]);
+  const snapshots = await resolveAuthoritativeBookingExtraServiceSnapshots({ draft, dependencies: { findExtraService: async ({ _id }) => authoritativeService({ _id }) } });
+  const booking = new Booking({ bookingItems: buildBookingItemsFromDraft(draft, null, null, snapshots) });
+  assert.deepEqual(booking.bookingItems.extraServices.map((item) => String(item.extraServiceId)), [String(serviceId), String(secondId)]);
+  assert.deepEqual(booking.bookingItems.extraServices.map((item) => item.price), [225, 150]);
+});
+
 test("historical Extra Service snapshot is independent of later product mutation", async () => {
   const product = authoritativeService();
   const snapshots = await resolveAuthoritativeBookingExtraServiceSnapshots({

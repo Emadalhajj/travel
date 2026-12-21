@@ -24,6 +24,7 @@ PaymentConfiguration
 */
 
 import mongoose from "mongoose";
+import { SUPPORTED_CURRENCIES } from "../../constants/currencies.js";
 
 import {
   PAYMENT_PROVIDER_CODE_VALUES,
@@ -333,6 +334,7 @@ const paymentProviderSchema =
       ]
       */
 
+      supportedCurrencies: [{ type: String, uppercase: true, trim: true, enum: SUPPORTED_CURRENCIES }],
       supportedPaymentMethods: [
         {
           type: String,

@@ -1,11 +1,11 @@
-const toErrorMessage = (value) => {
+const toErrorMessage = (value, lang = "ar") => {
   if (!value) return "";
   if (typeof value === "string") return value;
   if (Array.isArray(value)) {
-    return value.map(toErrorMessage).filter(Boolean).join("\n");
+    return value.map((item) => toErrorMessage(item, lang)).filter(Boolean).join("\n");
   }
   if (typeof value === "object") {
-    return value.message || value.messageAr || value.messageEn || "";
+    return (lang === "ar" ? value.messageAr : value.messageEn) || value.message || value.messageAr || value.messageEn || "";
   }
   return String(value);
 };
@@ -13,7 +13,7 @@ const toErrorMessage = (value) => {
 const normalizeErrorPath = (path) =>
   String(path || "").replace(/\[(\d+)\]/g, ".$1");
 
-export const extractFieldErrors = (error, { fallbackMessage = "" } = {}) => {
+export const extractFieldErrors = (error, { fallbackMessage = "", lang = (typeof localStorage !== "undefined" && localStorage.getItem("lang")) || "ar" } = {}) => {
   if (
     error &&
     typeof error === "object" &&
@@ -44,12 +44,12 @@ export const extractFieldErrors = (error, { fallbackMessage = "" } = {}) => {
     error?.data?.field ||
     error?.response?.data?.field;
 
-  if (rawField && rawMessage) {
+  if (rawField && rawMessage && !rawErrors) {
     return { [normalizeErrorPath(rawField)]: rawMessage };
   }
 
   if (Array.isArray(rawErrors)) {
-    const message = rawErrors.map(toErrorMessage).filter(Boolean).join("\n");
+    const message = rawErrors.map((value) => toErrorMessage(value, lang)).filter(Boolean).join("\n");
     return message || rawMessage ? { _form: message || rawMessage } : {};
   }
 
@@ -57,7 +57,7 @@ export const extractFieldErrors = (error, { fallbackMessage = "" } = {}) => {
     return Object.fromEntries(
       Object.entries(rawErrors).map(([key, value]) => [
         normalizeErrorPath(key),
-        toErrorMessage(value),
+        toErrorMessage(value, lang),
       ]),
     );
   }
@@ -81,7 +81,7 @@ export const extractFieldErrors = (error, { fallbackMessage = "" } = {}) => {
 
     if (isIndexedErrorObject) {
       const message = entries
-        .map(([, value]) => toErrorMessage(value))
+        .map(([, value]) => toErrorMessage(value, lang))
         .join("\n");
       return message || rawMessage ? { _form: message || rawMessage } : {};
     }
@@ -90,7 +90,7 @@ export const extractFieldErrors = (error, { fallbackMessage = "" } = {}) => {
       return Object.fromEntries(
         entries.map(([key, value]) => [
           normalizeErrorPath(key),
-          toErrorMessage(value),
+          toErrorMessage(value, lang),
         ]),
       );
     }

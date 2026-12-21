@@ -27,6 +27,7 @@ import BookingProgressTimeline, {
   customPackageSteps,
 } from "../../../Components/shared/booking/BookingProgressTimeline";
 import { getProductSelectionId } from "../../../Utils/products/productSelection";
+import { getRiyadhDate, isValidCalendarDate, nextCalendarDate } from "../../../Utils/dateUtils";
 
 export default function PublicCustomPackageBuilderPage() {
   const dispatch = useDispatch();
@@ -57,7 +58,13 @@ export default function PublicCustomPackageBuilderPage() {
     fetchProductsByDate,
   } = useAvailableProducts();
 
-  const config = useMemo(() => customPackageFormConfig(), []);
+  const today = getRiyadhDate();
+  const config = useMemo(() => {
+    const fields = customPackageFormConfig();
+    return { ...fields, commonFields: fields.commonFields.map((field) => field.name === "startDate" ? { ...field, min: today } : field.name === "endDate" ? { ...field, min: nextCalendarDate(formData.startDate >= today ? formData.startDate : today) } : field) };
+  }, [today, formData.startDate]);
+
+  const hasValidDates = Boolean(isValidCalendarDate(formData.startDate) && isValidCalendarDate(formData.endDate) && formData.startDate >= today && formData.endDate > formData.startDate);
 
   useEffect(() => {
     dispatch(resetPublicBooking());
@@ -65,7 +72,7 @@ export default function PublicCustomPackageBuilderPage() {
   }, [dispatch, resetBuilder]);
 
   useEffect(() => {
-    if (!formData.startDate || !formData.endDate) return;
+    if (!hasValidDates) return;
 
     fetchProductsByDate({
       startDate: formData.startDate,
@@ -77,6 +84,7 @@ export default function PublicCustomPackageBuilderPage() {
     formData.endDate,
     formData.travelersCount,
     fetchProductsByDate,
+    hasValidDates,
   ]);
 
   const handleFieldChange = (name, value) => {
@@ -102,11 +110,6 @@ export default function PublicCustomPackageBuilderPage() {
     currency: pricing?.currency || "SAR",
   };
 
-  const hasValidDates = Boolean(
-    formData.startDate &&
-    formData.endDate &&
-    new Date(formData.endDate) > new Date(formData.startDate),
-  );
   const travelersCount = Number(formData.travelersCount || 0);
   const hasValidTravelersCount = travelersCount > 0;
   const hasSelectedProducts = selectedProductsList.length > 0;
@@ -127,12 +130,7 @@ export default function PublicCustomPackageBuilderPage() {
       return false;
     }
     if (!hasValidDates) {
-      setValidationError(
-        t(
-          "invalidProgramDates",
-          "يجب أن يكون تاريخ نهاية البرنامج بعد تاريخ البداية.",
-        ),
-      );
+      setValidationError(isArabic ? "يجب أن يكون تاريخ البداية اليوم أو لاحقًا، وتاريخ النهاية بعده." : "The start date must be today or later, and the end date must be after it.");
       return false;
     }
     if (!hasValidTravelersCount) {

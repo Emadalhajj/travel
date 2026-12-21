@@ -157,6 +157,7 @@ describe("auth login state", () => {
   });
 
   test("confirmed invalid startup session clears the cached session", () => {
+    sessionStorage.setItem("travel.authenticated", "1");
     localStorage.setItem(
       "currentUser",
       JSON.stringify(existingSession.currentUser),
@@ -173,8 +174,16 @@ describe("auth login state", () => {
 
     expect(state.currentUser).toBeNull();
     expect(state.token).toBeNull();
+    expect(state.sessionExpired).toBe(true);
+    expect(sessionStorage.getItem("travel.authenticated")).toBeNull();
     expect(localStorage.getItem("currentUser")).toBeNull();
     expect(localStorage.getItem("token")).toBeNull();
+  });
+
+  test("an unauthenticated visitor is not treated as an expired session", () => {
+    sessionStorage.removeItem("travel.authenticated");
+    const state = authReducer(undefined, fetchCurrentUser.rejected(null, "guest", undefined, { status: 401, authInvalid: true }));
+    expect(state.sessionExpired).toBe(false);
   });
 
   test("ignores an identity response that completed after logout", () => {

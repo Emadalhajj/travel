@@ -46,6 +46,7 @@ const EMPTY_LOOKUP = [];
 
 const INITIAL_FILTERS = {
   search: "",
+  hotel: "",
   bedType: "",
   isActive: "",
   sort: "",
@@ -123,6 +124,12 @@ export default function AdminRoomTypeList() {
         placeholder:
           lang === "ar" ? "ابحث باسم نوع الغرفة" : "Search room types",
       },
+      hotel: {
+        type: "select",
+        col: 3,
+        placeholder: lang === "ar" ? "اسم الفندق" : "Hotel name",
+        options: hotels.map((hotel) => ({ value: hotel._id, labelAr: hotel.nameAr, labelEn: hotel.nameEn })),
+      },
       bedType: {
         type: "select",
         col: 3,
@@ -147,7 +154,7 @@ export default function AdminRoomTypeList() {
         options: ACTIVE_STATUS_OPTIONS,
       },
     }),
-    [lang],
+    [lang, hotels],
   );
   const listQuery = useMemo(
     () =>
@@ -160,6 +167,9 @@ export default function AdminRoomTypeList() {
   useEffect(() => {
     dispatch(fetchRoomTypes(listQuery));
   }, [dispatch, listQuery]);
+  useEffect(() => {
+    loadLookup("hotels").catch(() => toast.error(lang === "ar" ? "تعذر تحميل الفنادق" : "Unable to load hotels"));
+  }, [loadLookup, lang]);
   const openCreateModal = async () => {
     await loadLookup("hotels");
     openCreateBase();
@@ -378,7 +388,7 @@ export default function AdminRoomTypeList() {
       const date = new Date(value);
       return Number.isNaN(date.getTime())
         ? String(value)
-        : date.toLocaleDateString(dateLocale);
+        : date.toLocaleDateString("en-GB");
     };
     const pricingPeriods = currentRoomType?.pricing?.pricingPeriods || [];
     const availabilityPeriods =
@@ -769,7 +779,7 @@ export default function AdminRoomTypeList() {
 
       <EntityFilter
         filters={filters}
-        setFilters={setFilters}
+        setFilters={(next) => { setFilters(next); dispatch(setPage(1)); }}
         config={filterConfig}
       />
       <UniversalFormModal

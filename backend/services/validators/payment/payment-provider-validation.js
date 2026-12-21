@@ -9,6 +9,7 @@ Payment Provider Validation
 */
 
 import Joi from "joi";
+import { SUPPORTED_CURRENCIES } from "../../../constants/currencies.js";
 
 import {
   PAYMENT_PROVIDER_CODE_VALUES,
@@ -161,6 +162,8 @@ const commonPaymentProviderFields =
 
     credentials:
       credentialsSchema,
+
+    supportedCurrencies: Joi.array().items(Joi.string().trim().uppercase().valid(...SUPPORTED_CURRENCIES)).unique(),
 
     supportedPaymentMethods:
       Joi.array()

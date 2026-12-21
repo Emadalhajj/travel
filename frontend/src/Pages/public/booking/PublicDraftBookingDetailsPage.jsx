@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import {
+  resumePublicDraftBooking,
   fetchPublicDraftBookingById,
   cancelPublicDraftBooking,
   selectPublicBookingSubmitLoading,
@@ -32,8 +33,8 @@ import TravelerReviewCard from "../../../Components/shared/booking/TravelerRevie
 import HostReviewCard from "../../../Components/shared/booking/HostReviewCard";
 
 import DraftBookingInfoCard from "../../../Components/shared/draft-bookings/DraftBookingInfoCard";
-import DraftBookingSummaryCard from "../../../Components/shared/draft-bookings/DraftBookingSummaryCard";
-import DraftSelectedProductsCard from "../../../Components/shared/draft-bookings/DraftSelectedProductsCard";
+import DraftBookingSummaryCard, { DraftPriceChangeNotice } from "../../../Components/shared/draft-bookings/DraftBookingSummaryCard";
+import { apiAcceptDraftPriceChange, apiGetAvailablePaymentCurrencies, apiCreatePaymentCurrencyQuote, apiAcceptPaymentCurrencyQuote } from "../../../services/api/public/bookingApi";
 
 import StatusBadge from "../../../Components/shared/common/StatusBadge";
 import { getNationalityLabel } from "../../../Utils/nationality";
@@ -70,6 +71,7 @@ export default function PublicDraftBookingDetailsPage() {
   };
 
   const draftBooking = useSelector(selectPublicDraftBooking);
+  const userId = useSelector((state) => state.auth?.currentUser?._id || state.auth?.currentUser?.id);
   const loading = useSelector(selectPublicDraftLoading);
   const submitLoading = useSelector(selectPublicBookingSubmitLoading);
   const error = useSelector(selectPublicDraftError);
@@ -77,6 +79,55 @@ export default function PublicDraftBookingDetailsPage() {
   const [localError, setLocalError] = useState("");
   const [isCancelling, setIsCancelling] = useState(false);
   const [showCancelConfirmation, setShowCancelConfirmation] = useState(false);
+  const [priceChecking, setPriceChecking] = useState(true);
+  const [priceCheckError, setPriceCheckError] = useState("");
+  const [acceptingPrice, setAcceptingPrice] = useState(false);
+  const [paymentCurrencies, setPaymentCurrencies] = useState([]);
+  const [fxCheckoutEnabled, setFxCheckoutEnabled] = useState(false);
+  const [selectedPaymentCurrency, setSelectedPaymentCurrency] = useState("");
+  const [currencyBusy, setCurrencyBusy] = useState(false);
+  const [currencyError, setCurrencyError] = useState("");
+  const [currencyNow, setCurrencyNow] = useState(Date.now());
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!draftId || !userId || priceChecking) return undefined;
+    apiGetAvailablePaymentCurrencies(draftId).then((response) => {
+      if (cancelled) return;
+      const data = response?.data || {};
+      setFxCheckoutEnabled(data.fxCheckoutEnabled === true);
+      const currencies = Array.isArray(data.currencies) ? data.currencies : [];
+      setPaymentCurrencies(currencies);
+      setSelectedPaymentCurrency((previous) => currencies.includes(previous) ? previous : (currencies.includes(data.defaultCurrency) ? data.defaultCurrency : (currencies[0] || "")));
+    }).catch(() => { if (!cancelled) setCurrencyError(isArabic ? "تعذر تحميل عملات الدفع." : "Unable to load payment currencies."); });
+    return () => { cancelled = true; };
+  }, [draftId, userId, priceChecking, isArabic]);
+
+  const paymentQuote = draftBooking?.paymentCurrencyQuote;
+  useEffect(() => {
+    if (!paymentQuote?.validUntil) return undefined;
+    const delay = Math.max(0, new Date(paymentQuote.validUntil).getTime() - Date.now());
+    const timer = setTimeout(() => setCurrencyNow(Date.now()), Math.min(delay + 1, 2147483647));
+    return () => clearTimeout(timer);
+  }, [paymentQuote?.validUntil]);
+  const paymentQuoteValid = Boolean(paymentQuote?.validUntil && new Date(paymentQuote.validUntil).getTime() > currencyNow && paymentQuote.draftVersion === draftBooking?.__v);
+  const paymentQuoteNeedsAcceptance = Boolean(paymentQuote && (!paymentQuoteValid || !paymentQuote.acceptedAt || paymentQuote.paymentCurrency !== selectedPaymentCurrency));
+  const paymentQuoteNotChargeable = Boolean(!fxCheckoutEnabled && paymentQuote && ((draftBooking?.pricing?.currencyTotals?.length || 0) > 1 || paymentQuote.paymentCurrency !== draftBooking?.pricing?.currency));
+  const paymentQuoteRequired = fxCheckoutEnabled && (draftBooking?.pricing?.currencyTotals?.length || 0) > 1 && !paymentQuote;
+
+  const refreshCurrencyDraft = async () => dispatch(fetchPublicDraftBookingById(draftId)).unwrap();
+  const changePaymentQuote = async (accept = false) => {
+    try {
+      setCurrencyBusy(true); setCurrencyError("");
+      if (accept) await apiAcceptPaymentCurrencyQuote({ draftId, expectedVersion: draftBooking.__v, fingerprint: paymentQuote.fingerprint });
+      else await apiCreatePaymentCurrencyQuote({ draftId, expectedVersion: draftBooking.__v, paymentCurrency: selectedPaymentCurrency });
+      setCurrencyNow(Date.now());
+      await refreshCurrencyDraft();
+    } catch (error) {
+      setCurrencyError(error?.response?.data?.message || (isArabic ? "تغيرت المسودة أو انتهى العرض؛ أعد تحميل السعر وحاول مجددًا." : "The draft changed or the quote expired; refresh and try again."));
+      try { await refreshCurrencyDraft(); } catch (_) { /* Keep the original error visible. */ }
+    } finally { setCurrencyBusy(false); }
+  };
 
   /*
   =====================================================
@@ -85,10 +136,22 @@ export default function PublicDraftBookingDetailsPage() {
   */
 
   useEffect(() => {
-    if (draftId) {
-      dispatch(fetchPublicDraftBookingById(draftId));
+    let cancelled = false;
+    if (draftId && userId) {
+      setPriceChecking(true);
+      setPriceCheckError("");
+      (async () => {
+        try { await dispatch(resumePublicDraftBooking(draftId)).unwrap(); }
+        catch (error) {
+          if (!cancelled) setPriceCheckError(error?.message || (isArabic ? "تعذر التحقق من السعر والتوافر." : "Unable to verify price and availability."));
+        } finally {
+          if (cancelled) return;
+          setPriceChecking(false);
+        }
+      })();
     }
-  }, [dispatch, draftId]);
+    return () => { cancelled = true; };
+  }, [dispatch, draftId, isArabic, userId]);
 
   /*
   =====================================================
@@ -275,7 +338,7 @@ export default function PublicDraftBookingDetailsPage() {
     TRANSPORT: "/services/transports",
     VISA: "/services/visas",
     ZIYARAT: "/services/ziyarats",
-    EXTRA_SERVICE: "/services/extras",
+    EXTRA_SERVICE: "/cart",
   };
 
   /*
@@ -335,40 +398,6 @@ export default function PublicDraftBookingDetailsPage() {
     {
       label: t("selectedServicesCount", "عدد الخدمات المختارة"),
       value: selectedProductsList.length,
-    },
-    {
-      label: t("subtotal", "الإجمالي قبل الضريبة"),
-      value: formatPrice(
-        pricingSummary.subtotal,
-        pricingSummary.currency,
-      ),
-    },
-    {
-      label: pricingSummary.version === 2
-        ? (isArabic ? "الضريبة" : "Tax")
-        : t("vat", `ضريبة القيمة المضافة ${pricingSummary.taxRate}%`),
-      value: formatPrice(
-        pricingSummary.taxAmount,
-        pricingSummary.currency,
-      ),
-    },
-    {
-      label: t("discount", "الخصم"),
-      value: formatPrice(
-        pricingSummary.discount,
-        pricingSummary.currency,
-      ),
-    },
-    ...(pricingSummary.couponDiscount > 0 ? [{
-      label: isArabic ? "خصم الكوبون" : "Coupon discount",
-      value: formatPrice(pricingSummary.couponDiscount, pricingSummary.currency),
-    }] : []),
-    {
-      label: t("totalWithVat", "الإجمالي شامل الضريبة"),
-      value: formatPrice(
-        pricingSummary.total,
-        pricingSummary.currency,
-      ),
     },
   ];
 
@@ -452,6 +481,7 @@ export default function PublicDraftBookingDetailsPage() {
 
   const handleContinue = () => {
     setLocalError("");
+    if (priceChecking || priceCheckError || currencyBusy || paymentQuoteNeedsAcceptance || paymentQuoteNotChargeable || paymentQuoteRequired || (paymentQuote && new Date(paymentQuote.validUntil).getTime() <= Date.now()) || (draftBooking?.priceChangeConsent && !draftBooking.priceChangeConsent.acceptedAt)) return;
 
     const currentStep = normalizeBookingStep(
       draftBooking?.currentStep,
@@ -644,7 +674,7 @@ export default function PublicDraftBookingDetailsPage() {
             {isDraft && (
               <PublicButton
                 onClick={handleContinue}
-                disabled={submitLoading || isCancelling}
+                disabled={submitLoading || isCancelling || priceChecking || currencyBusy || paymentQuoteNeedsAcceptance || paymentQuoteNotChargeable || paymentQuoteRequired || Boolean(priceCheckError) || Boolean(draftBooking?.priceChangeConsent && !draftBooking.priceChangeConsent.acceptedAt)}
               >
                 {t("continueBooking", "متابعة الحجز")}
               </PublicButton>
@@ -683,6 +713,34 @@ export default function PublicDraftBookingDetailsPage() {
         isArabic={isArabic}
         steps={timelineSteps}
       />
+
+      {priceCheckError && <div role="alert">{priceCheckError}</div>}
+      <DraftPriceChangeNotice consent={draftBooking?.priceChangeConsent} pricing={draftBooking?.pricing} isArabic={isArabic} busy={acceptingPrice} onEdit={() => navigate((isAccommodation || serviceType === "EXTRA_SERVICE") ? `${serviceEditRoutes[serviceType]}?draftId=${encodeURIComponent(draftId)}` : (serviceEditRoutes[serviceType] || "/custom-package-builder"))} onAccept={async () => {
+        try {
+          setAcceptingPrice(true);
+          await apiAcceptDraftPriceChange({ draftId, pricingFingerprint: draftBooking.priceChangeConsent.pricingFingerprint });
+          await dispatch(resumePublicDraftBooking(draftId)).unwrap();
+        } catch (error) {
+          setPriceCheckError(error?.response?.data?.message || (isArabic ? "تعذر اعتماد السعر، أعد تحميل المسودة." : "Unable to accept the price. Reload the draft."));
+        } finally { setAcceptingPrice(false); }
+      }} />
+
+      {isDraft && <PublicSectionCard title={isArabic ? "عملة الدفع" : "Payment currency"}>
+        <p className="mb-3 text-sm text-amber-800" role="note">{fxCheckoutEnabled ? (isArabic ? "سيُحصّل المبلغ بعملة الدفع بعد موافقتك على العرض." : "The accepted quote sets the amount and currency to be charged.") : (isArabic ? "عرض العملة للتقدير فقط حاليًا؛ لا يغيّر مبلغ التحصيل. الدفع بغير العملة الحالية غير مفعّل." : "The currency quote is informational for now and does not change the charged amount. Payment in another currency is not enabled.")}</p>
+        <label htmlFor="payment-currency" className="block text-sm font-semibold">{isArabic ? "العملة المتاحة" : "Available currency"}</label>
+        <select id="payment-currency" className="mt-2 rounded border p-2" value={selectedPaymentCurrency} disabled={currencyBusy || !paymentCurrencies.length} onChange={(event) => setSelectedPaymentCurrency(event.target.value)}>
+          {!paymentCurrencies.length && <option value="">{isArabic ? "لا توجد عملات متاحة" : "No currencies available"}</option>}
+          {paymentCurrencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
+        </select>{" "}
+        <PublicButton variant="secondary" disabled={!selectedPaymentCurrency || currencyBusy || priceChecking || Boolean(draftBooking?.priceChangeConsent && !draftBooking.priceChangeConsent.acceptedAt)} loading={currencyBusy} onClick={() => changePaymentQuote(false)}>{isArabic ? "عرض السعر" : "Get quote"}</PublicButton>
+        {currencyError && <p role="alert" className="mt-2 text-sm text-red-700">{currencyError}</p>}
+        {paymentQuote && <div className="mt-4 space-y-2 text-sm">
+          <p>{isArabic ? "إجمالي التحصيل" : "Payment total"}: {String(paymentQuote.totalMinorUnits).padStart(3, "0").replace(/(\d{2})$/, ".$1")} {paymentQuote.paymentCurrency}</p>
+          <p>{isArabic ? "صالح حتى" : "Valid until"}: {new Date(paymentQuote.validUntil).toLocaleString(isArabic ? "ar" : "en")}</p>
+          {(paymentQuote.conversions || []).map((entry, index) => <p key={`${entry.fromCurrency}-${entry.toCurrency}-${index}`}>{entry.fromCurrency} → {entry.toCurrency}: {entry.rate}{entry.sourceReference ? ` (${entry.sourceReference})` : ""}</p>)}
+          {(!paymentQuoteValid || selectedPaymentCurrency !== paymentQuote.paymentCurrency) ? <p role="alert">{isArabic ? "انتهى العرض أو تغيرت المسودة أو العملة؛ اطلب عرضًا جديدًا." : "The quote expired or the draft or currency changed; request a new quote."}</p> : paymentQuote.acceptedAt ? <p>{isArabic ? "تمت الموافقة على العرض." : "Quote accepted."}</p> : <PublicButton disabled={currencyBusy} loading={currencyBusy} onClick={() => changePaymentQuote(true)}>{isArabic ? "أوافق على العرض" : "Accept quote"}</PublicButton>}
+        </div>}
+      </PublicSectionCard>}
 
       <ErrorOverlay
         show={Boolean(error)}
@@ -788,7 +846,7 @@ export default function PublicDraftBookingDetailsPage() {
                 { label: t("departureDate", "المغادرة"), value: formatDate(draftBooking?.trip?.departureAt, { isArabic }) },
                 { label: t("arrivalDate", "الوصول"), value: formatDate(draftBooking?.trip?.arrivalAt, { isArabic }) },
                 { label: t("travelersCount", "عدد المسافرين"), value: travelers.length },
-                { label: t("latestPrice", "السعر الحالي"), value: formatPrice(pricingSummary.total, pricingSummary.currency) },
+                { label: t("latestPrice", "السعر الحالي"), value: draftBooking?.pricing?.total == null ? "—" : formatPrice(draftBooking.pricing.total, draftBooking.pricing.currency) },
               ]}
             />
           ) : isAccommodation ? (
@@ -889,6 +947,9 @@ export default function PublicDraftBookingDetailsPage() {
               "ملخص المسودة",
             )}
             rows={summaryRows}
+            pricing={draftBooking?.pricing || null}
+            draftBooking={draftBooking}
+            isArabic={isArabic}
             primaryAction={
               isDraft
                 ? {
@@ -929,17 +990,6 @@ export default function PublicDraftBookingDetailsPage() {
               "تأكد من صحة جميع البيانات قبل الانتقال إلى الدفع.",
             )}
           />
-
-          {!isAccommodation && (
-            <DraftSelectedProductsCard
-              title={t(
-                "selectedServices",
-                "الخدمات المختارة",
-              )}
-              items={selectedProductsList}
-              isArabic={isArabic}
-            />
-          )}
 
           {selectedProductsList.length === 0 && (
             <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5">

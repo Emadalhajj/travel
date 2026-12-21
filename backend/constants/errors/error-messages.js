@@ -25,6 +25,10 @@ export const ERROR_MESSAGES = Object.freeze({
     "تغير خط الأساس المالي لطلب الإلغاء؛ أوقفت العملية للمراجعة",
     "The cancellation financial baseline changed; processing was stopped for review",
   ),
+  CANCELLATION_MULTIPLE_CAPTURE_REVIEW_REQUIRED: createMessages(
+    "توجد تحصيلات مؤكدة متعددة؛ يلزم الربط والمراجعة اليدوية قبل الاسترجاع",
+    "Multiple confirmed captures require documented allocation and manual review before refund",
+  ),
   CANCELLATION_POLICY_NOT_FOUND: createMessages(
     "سياسة الإلغاء المالية غير موجودة",
     "Financial cancellation policy not found",
@@ -1013,6 +1017,10 @@ export const ERROR_MESSAGES = Object.freeze({
     "صورة جواز المعتمر رقم {{index}} مطلوبة",
     "Passport image for traveler #{{index}} is required",
   ),
+  TRAVELER_PERSONAL_PHOTO_REQUIRED: createMessages(
+    "الصورة الشخصية للمسافر رقم {{index}} مطلوبة للتأشيرة",
+    "A personal photo for traveler #{{index}} is required for the visa",
+  ),
   BOOKING_TRAVELER_REQUIRED: createMessages(
     "يجب إضافة مسافر واحد على الأقل لهذا النوع من الحجوزات",
     "At least one traveler is required for this booking type",
@@ -1812,9 +1820,25 @@ export const ERROR_MESSAGES = Object.freeze({
     "تغير السعر؛ يرجى مراجعة السعر الجديد قبل متابعة الدفع",
     "The price changed; review the new quote before continuing payment",
   ),
+  DRAFT_CONCURRENT_UPDATE: createMessages(
+    "تغيرت المسودة أثناء معالجة الطلب؛ يرجى تحديث الصفحة والتحقق من حالة الدفع قبل المحاولة مجددًا.",
+    "The draft changed while the request was processing. Refresh and check the payment status before trying again.",
+  ),
+  DRAFT_PAYMENT_IN_PROGRESS: createMessages(
+    "يوجد طلب دفع قيد المعالجة أو المراجعة لهذه المسودة. لتغيير الكوبون أو تفاصيل الحجز، تواصل مع الإدارة لمعالجة الطلب الحالي أولاً.",
+    "A payment request for this draft is being processed or reviewed. Contact an administrator to resolve it before changing the coupon or booking details.",
+  ),
   PRICING_PRODUCT_TYPE_UNSUPPORTED: createMessages(
     "نوع المنتج غير مدعوم في التسعير",
     "The product type is not supported for pricing",
+  ),
+  DRAFT_DUPLICATE_EXTRA_SERVICE: createMessages(
+    "لا يمكن إضافة الخدمة الإضافية نفسها أكثر من مرة",
+    "The same extra service cannot be added more than once",
+  ),
+  DRAFT_UNSUPPORTED_COMBINATION: createMessages(
+    "لا يمكن جمع هذه الخدمات في حجز واحد حاليًا",
+    "These services cannot currently be combined in one booking",
   ),
   PRICING_PRODUCT_UNAVAILABLE: createMessages(
     "المنتج غير متاح أو غير نشط",

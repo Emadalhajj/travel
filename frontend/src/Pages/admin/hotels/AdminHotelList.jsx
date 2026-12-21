@@ -29,6 +29,7 @@ import UniversalFormModal from "../../../Components/forms/UniversalFormModal";
 import { hotelFormConfig } from "../../../Components/common/ModalForms/hotel/hotelFormConfig";
 
 import UniversalCardsContainer from "../../../Components/common/cards/UniversalCardsContainer";
+import { getGoogleMapsUrl } from "../../../Components/shared/accommodation/HotelMap";
 import { normalizeForForm } from "../../../Utils/formData/normalize";
 import { createHandleSave } from "../../../Utils/formData/createHandleSave";
 import { createHandleDelete } from "../../../Utils/formData/createHandleDelete";
@@ -256,11 +257,14 @@ export default function AdminHotelList() {
         label: isArabic ? "المرافق" : "Facilities",
         value: Array.isArray(currentHotel.facilities)
           ? currentHotel.facilities
-              .map((facility) => (
+              .map((facility) =>
                 typeof facility === "object"
-                  ? facility?.[isArabic ? "nameAr" : "nameEn"] || facility?.nameAr || facility?.nameEn || ""
-                  : facility
-              ))
+                  ? facility?.[isArabic ? "nameAr" : "nameEn"] ||
+                    facility?.nameAr ||
+                    facility?.nameEn ||
+                    ""
+                  : facility,
+              )
               .filter(Boolean)
               .join(isArabic ? "، " : " • ")
           : currentHotel.facilities || "",
@@ -333,7 +337,7 @@ export default function AdminHotelList() {
             <ActionButton
               size="md"
               action="add"
-              label={lang === "ar" ? "إضافة فندق جديد" : "Add New Hotel"}
+              label={lang === "ar" ? "إضافة سكن جديد" : "Add New Accommodation"}
               onClick={openCreateModal}
             />
             <Link to="/admin/room-types">
@@ -429,7 +433,10 @@ export default function AdminHotelList() {
           ].filter((item) => item.label)
         }
         getIsActive={(hotel) => hotel.isActive ?? true}
+        showViewLabel={false}
         onView={openDetails}
+        onMap={(hotel) => getGoogleMapsUrl(hotel.location?.coordinates)}
+        mapLabel={lang === "ar" ? "الموقع " : "location"}
         onEdit={openEditModal}
         onDelete={(hotel) =>
           openDelete(hotel, lang === "ar" ? hotel.nameAr : hotel.nameEn)

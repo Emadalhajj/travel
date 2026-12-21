@@ -52,10 +52,10 @@ const validateApplicability = ({ coupon, draft, baseQuote }) => {
   }));
 };
 
-export const resolveCouponForDraft = async ({ code, draft, userId, now = new Date() }) => {
-  const coupon = await Coupon.findOne({ code: normalizeCode(code), isDeleted: false })
-    .select("+usageRecords")
-    .lean();
+export const resolveCouponForDraft = async ({ code, draft, userId, now = new Date(), session = null }) => {
+  const couponQuery = Coupon.findOne({ code: normalizeCode(code), isDeleted: false }).select("+usageRecords");
+  if (session) couponQuery.session(session);
+  const coupon = await couponQuery.lean();
   validateCouponWindow(coupon, now);
   const customerUses = (coupon.usageRecords || []).filter(
     (record) => String(record.user) === String(userId),
@@ -63,7 +63,7 @@ export const resolveCouponForDraft = async ({ code, draft, userId, now = new Dat
   if (customerUses >= Number(coupon.perCustomerLimit || 1)) {
     throw new AppError("COUPON_CUSTOMER_LIMIT_REACHED", 400, "couponCode");
   }
-  const baseQuote = await buildAuthoritativeDraftQuote({ draft, now });
+  const baseQuote = await buildAuthoritativeDraftQuote({ draft, now, session, ignoreDraftAdminDiscount: true });
   if (coupon.discountType === "FIXED") {
     if (!coupon.currency) {
       throw new AppError("COUPON_CURRENCY_REQUIRED", 409, "couponCode");
@@ -85,7 +85,7 @@ export const applyCouponToDraft = async ({ draft, code, userId, now = new Date()
 };
 
 export const removeCouponFromDraft = async ({ draft }) => {
-  const quote = await buildAuthoritativeDraftQuote({ draft });
+  const quote = await buildAuthoritativeDraftQuote({ draft, couponCandidate: null });
   draft.pricing = quote;
   await draft.save();
   return quote;
@@ -168,7 +168,7 @@ export const consumeDraftCoupon = ({
   bookingId,
   session = null,
 }) =>
-  commitCouponClaim({
+  !draft.pricing?.coupon?.couponId || draft.pricing.coupon.applied === false || Number(draft.pricing.couponDiscountAmount ?? 1) <= 0 ? null : commitCouponClaim({
     couponId: draft.pricing?.coupon?.couponId,
     draftId: draft._id,
     userId,
@@ -210,7 +210,7 @@ export const claimDraftCoupon = async ({
   session = null,
 }) => {
   const couponId = draft.pricing?.coupon?.couponId;
-  if (!couponId) return null;
+  if (!couponId || draft.pricing.coupon.applied === false || Number(draft.pricing.couponDiscountAmount ?? 1) <= 0) return null;
 
   let existingQuery = Coupon.findOne({
     _id: couponId,

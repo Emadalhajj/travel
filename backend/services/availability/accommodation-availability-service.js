@@ -5,6 +5,8 @@ import AppError from "../../utils/AppError.js";
 import { buildPagination } from "../../utils/Builders/buildPagination.js";
 import { calculateStayNights } from "../../utils/dates/calculateStayNights.js";
 import { getPriceForDate } from "../pricing/priceEngine.js";
+import { buildAccommodationPricingInput } from "../pricing/draft-pricing-service.js";
+import { calculatePricingQuote } from "../pricing/pricing-calculator.js";
 import { getInventoryAvailabilityByProduct } from "./inventory-availability-service.js";
 import { isRoomSellableInPeriod } from "./room-sellability-policy.js";
 
@@ -21,13 +23,60 @@ const nonNegativeInteger = (value, fallback = 0) => {
   return Number.isInteger(number) && number >= 0 ? number : fallback;
 };
 
-export const normalizeAccommodationSearchInput = (query = {}) => {
+const parseFilterValues = (value) => {
+  if (Array.isArray(value)) {
+    return value.flatMap((item) =>
+      typeof item === "string" || typeof item === "number"
+        ? [String(item).trim()].filter(Boolean)
+        : [],
+    );
+  }
+  if (value == null) return [];
+
+  const text = String(value).trim();
+  if (!text) return [];
+  if (text.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(text);
+      if (Array.isArray(parsed)) return parseFilterValues(parsed);
+    } catch {
+      // Keep legacy comma-separated filter values below.
+    }
+  }
+  return text.split(",").map((part) => part.trim()).filter(Boolean);
+};
+
+const parseDistanceOptions = (value) =>
+  parseFilterValues(value)
+    .map((option) => {
+      const separator = option.lastIndexOf("|");
+      if (separator < 1) return null;
+      const distance = Number(option.slice(0, separator));
+      const unit = option.slice(separator + 1);
+      return Number.isFinite(distance) && ["m", "km"].includes(unit)
+        ? { value: distance, unit }
+        : null;
+    })
+    .filter(Boolean);
+
+export const normalizeAccommodationSearchInput = (query = {}, now = new Date()) => {
   const checkIn = query.checkIn || query.startDate || null;
   const checkOut = query.checkOut || query.endDate || null;
   const hasOneDate = Boolean(checkIn) !== Boolean(checkOut);
   const nights = checkIn && checkOut ? calculateStayNights(checkIn, checkOut) : 0;
-  if (hasOneDate || (checkIn && nights < 1)) {
+  const validDate = (value) => {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return !Number.isNaN(new Date(value).getTime());
+    const date = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  };
+  if (hasOneDate || (checkIn && (!validDate(checkIn) || !validDate(checkOut) || nights < 1))) {
     throw new AppError("ACCOMMODATION_INVALID_DATES", 400, "checkOut");
+  }
+  if (checkIn) {
+    const todayParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+    const today = Object.fromEntries(todayParts.map(({ type, value }) => [type, value]));
+    const arrival = typeof checkIn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(checkIn) ? checkIn : new Date(checkIn).toISOString().slice(0, 10);
+    if (arrival < `${today.year}-${today.month}-${today.day}`) throw new AppError("ACCOMMODATION_INVALID_DATES", 400, "checkIn");
   }
 
   const roomsCount = positiveInteger(query.roomsCount, 1);
@@ -54,7 +103,13 @@ export const normalizeAccommodationSearchInput = (query = {}) => {
     search: String(query.search || "").trim(),
     city: String(query.city || "").trim(),
     country: String(query.country || "").trim(),
-    facilities: String(query.facilities || "").split(",").map((v) => v.trim()).filter(Boolean),
+    stars: parseFilterValues(query.stars).map(Number).filter(Number.isFinite),
+    hotelType: parseFilterValues(query.hotelType),
+    bedType: parseFilterValues(query.bedType),
+    mealPlan: parseFilterValues(query.mealPlan),
+    facilities: parseFilterValues(query.facilities),
+    area: parseFilterValues(query.area),
+    distanceFromHaram: parseDistanceOptions(query.distanceFromHaram),
   };
 };
 
@@ -72,7 +127,7 @@ export const evaluateRoomCapacity = ({ capacity = {}, roomsCount, adults, childr
   };
 };
 
-const buildHotelFilter = (input) => {
+export const buildHotelFilter = (input) => {
   const filter = { isActive: true, isDeleted: { $ne: true } };
   if (input.city) filter.$or = [
     { "location.city.ar": regex(input.city) },
@@ -85,22 +140,53 @@ const buildHotelFilter = (input) => {
       { "location.country.code": String(input.country).toUpperCase() },
     ] }];
   }
-  if (input.stars) filter.stars = { $in: String(input.stars).split(",").map(Number).filter(Number.isFinite) };
-  if (input.hotelType) filter.hotelType = input.hotelType;
-  if (input.facilities.length) filter.facilities = { $all: input.facilities };
+  if (input.stars.length) filter.stars = { $in: input.stars };
+  if (input.hotelType.length) filter.hotelType = { $in: input.hotelType };
+  if (input.area.length) {
+    const areaPattern = { $in: input.area.map(regex) };
+    filter.$and = [...(filter.$and || []), {
+      $or: [
+        { "location.area": areaPattern },
+        { "location.areaEn": areaPattern },
+      ],
+    }];
+  }
+  if (input.distanceFromHaram.length) {
+    filter.$and = [...(filter.$and || []), {
+      $or: input.distanceFromHaram.flatMap(({ value, unit }) => [
+        {
+          "distanceFromHaram.value": value,
+          "distanceFromHaram.unit": unit,
+        },
+        ...(unit === "m"
+          ? [{ "distanceFromHaram.value": value, "distanceFromHaram.unit": { $exists: false } }]
+          : []),
+      ]),
+    }];
+  }
+  if (input.facilities.length) {
+    filter.$and = [...(filter.$and || []), {
+      $or: input.facilities.flatMap((facility) => [
+        { facilities: regex(facility) },
+        { "facilities.nameAr": regex(facility) },
+        { "facilities.nameEn": regex(facility) },
+      ]),
+    }];
+  }
   return filter;
 };
 
 const publicHotelSelect = [
   "nameAr", "nameEn", "slug", "stars", "hotelType", "location.country",
-  "location.city", "location.address", "images", "facilities",
+  "location.city", "location.area", "location.areaEn", "location.address",
+  "location.coordinates", "images", "facilities",
   "policies.checkIn", "policies.checkOut",
 ].join(" ");
 
 const publicRoomSelect = [
   "hotel", "nameAr", "nameEn", "descriptionAr", "descriptionEn", "images",
   "capacity", "totalOccupancy", "bedType", "mealPlan", "amenities",
-  "pricing.basePrice", "pricing.currency", "pricing.pricingPeriods",
+  "pricing.basePrice", "pricing.currency", "pricing.pricingPeriods", "pricingPolicy",
   "availability.availablePeriods", "isActive",
 ].join(" ");
 
@@ -114,8 +200,8 @@ const appendAnd = (filter, clause) => ({
 
 export const buildAccommodationRoomFilter = ({ input, hotelIds, matchingHotelIds = [] }) => {
   let filter = { hotel: { $in: hotelIds }, isActive: true, isDeleted: { $ne: true } };
-  if (input.bedType) filter.bedType = input.bedType;
-  if (input.mealPlan) filter.mealPlan = input.mealPlan;
+  if (input.bedType.length) filter.bedType = { $in: input.bedType };
+  if (input.mealPlan.length) filter.mealPlan = { $in: input.mealPlan };
 
   const adultsPerRoom = Math.ceil(input.adults / input.roomsCount);
   if (adultsPerRoom > 0) filter["capacity.maxAdults"] = { $gte: adultsPerRoom };
@@ -152,6 +238,109 @@ const publicHotel = (hotel = {}) => ({
   policies: hotel.policies || {},
 });
 
+const uniqueOptions = (values) =>
+  [...new Set(values.filter((value) => value !== undefined && value !== null && value !== ""))]
+    .sort((left, right) => String(left).localeCompare(String(right)));
+
+export const buildAccommodationFilterOptions = ({
+  hotels = [],
+  bedTypes = [],
+  mealPlans = [],
+}) => {
+  const facilityOptions = new Map();
+  const areas = [];
+  const distances = new Map();
+  const stars = [];
+  const hotelTypes = [];
+
+  hotels.forEach((hotel) => {
+    if (hotel.stars != null) stars.push(String(hotel.stars));
+    if (hotel.hotelType) hotelTypes.push(String(hotel.hotelType));
+    if (hotel.location?.area) areas.push(String(hotel.location.area).trim());
+    if (hotel.location?.areaEn) areas.push(String(hotel.location.areaEn).trim());
+    if (hotel.distanceFromHaram?.value != null) {
+      const value = Number(hotel.distanceFromHaram.value);
+      const unit = hotel.distanceFromHaram.unit || "m";
+      if (Number.isFinite(value) && ["m", "km"].includes(unit)) {
+        const optionValue = `${value}|${unit}`;
+        distances.set(optionValue, {
+          value: optionValue,
+          labelAr: `${value} ${unit === "km" ? "كم" : "متر"}`,
+          labelEn: `${value} ${unit}`,
+        });
+      }
+    }
+
+    (Array.isArray(hotel.facilities) ? hotel.facilities : []).forEach((facility) => {
+      const nameAr =
+        typeof facility === "string"
+          ? facility.trim()
+          : String(facility?.nameAr || facility?.label?.ar || "").trim();
+      const nameEn =
+        typeof facility === "string"
+          ? facility.trim()
+          : String(facility?.nameEn || facility?.label?.en || "").trim();
+      const value = nameAr || nameEn;
+      if (value && !facilityOptions.has(value)) {
+        facilityOptions.set(value, {
+          value,
+          labelAr: nameAr || nameEn,
+          labelEn: nameEn || nameAr,
+        });
+      }
+    });
+  });
+
+  return {
+    stars: uniqueOptions(stars).map((value) => ({
+      value,
+      labelAr: `${value} نجوم`,
+      labelEn: `${value} stars`,
+    })),
+    hotelType: uniqueOptions(hotelTypes).map((value) => ({ value })),
+    bedType: uniqueOptions(bedTypes).map((value) => ({ value })),
+    mealPlan: uniqueOptions(mealPlans).map((value) => ({ value })),
+    facilities: [...facilityOptions.values()].sort((a, b) =>
+      a.labelAr.localeCompare(b.labelAr),
+    ),
+    distanceFromHaram: [...distances.values()].sort(
+      (a, b) => Number(a.value.split("|")[0]) - Number(b.value.split("|")[0]),
+    ),
+    area: uniqueOptions(areas).map((value) => ({
+      value,
+      labelAr: value,
+      labelEn: value,
+    })),
+  };
+};
+
+const getAccommodationFilterOptions = async (HotelModel, RoomTypeModel) => {
+  const activeHotelFilter = {
+    isActive: true,
+    isDeleted: { $ne: true },
+  };
+  const hotels = await HotelModel.find(activeHotelFilter)
+    .select("stars hotelType location.area location.areaEn distanceFromHaram facilities")
+    .lean();
+  const hotelIds = hotels.map(({ _id }) => _id);
+  const [bedTypes, mealPlans] = hotelIds.length
+    ? await Promise.all([
+        RoomTypeModel.distinct("bedType", {
+          hotel: { $in: hotelIds },
+          isActive: true,
+          isDeleted: { $ne: true },
+        }),
+        RoomTypeModel.distinct("mealPlan", {
+          hotel: { $in: hotelIds },
+          isActive: true,
+          isDeleted: { $ne: true },
+        }),
+      ])
+    : [[], []];
+
+  return buildAccommodationFilterOptions({ hotels, bedTypes, mealPlans });
+};
+
 export const mapPublicAccommodationResult = ({ roomType, availability, input }) => {
   const price = Number(getPriceForDate(input.checkIn || new Date(), roomType.pricing).price || 0);
   return {
@@ -168,6 +357,7 @@ export const mapPublicAccommodationResult = ({ roomType, availability, input }) 
     images: roomType.images || [],
     capacity: roomType.capacity || {},
     totalOccupancy: roomType.totalOccupancy || 0,
+    size: roomType.size ?? null,
     bedType: roomType.bedType || "",
     mealPlan: roomType.mealPlan || "",
     amenities: roomType.amenities || [],
@@ -192,12 +382,20 @@ export const searchPublicAccommodations = async (query = {}, dependencies = {}) 
   const RoomTypeModel = dependencies.RoomTypeModel || RoomType;
   const InventoryModel = dependencies.InventoryModel || Inventory;
   const input = normalizeAccommodationSearchInput(query);
+  const filterOptions = await getAccommodationFilterOptions(
+    HotelModel,
+    RoomTypeModel,
+  );
   const hotelFilter = buildHotelFilter(input);
   const hotels = await HotelModel.find(hotelFilter).select(publicHotelSelect).lean();
   const hotelIds = hotels.map(({ _id }) => _id);
   if (!hotelIds.length) {
     const { page, limit } = buildPagination(input);
-    return { data: [], pagination: { page, limit, total: 0, totalPages: 0, pages: 0 } };
+    return {
+      data: [],
+      pagination: { page, limit, total: 0, totalPages: 0, pages: 0 },
+      filterOptions,
+    };
   }
 
   let matchingHotelIds = [];
@@ -219,6 +417,7 @@ export const searchPublicAccommodations = async (query = {}, dependencies = {}) 
   );
   const candidateSort = buildAccommodationCandidateSort(input.sort);
   const results = [];
+  const roomsForQuote = new Map();
   let scanned = 0;
 
   // Availability and seasonal pricing are post-query policies. Scan in bounded
@@ -245,6 +444,7 @@ export const searchPublicAccommodations = async (query = {}, dependencies = {}) 
         endDate: input.checkOut,
       }),
     );
+    eligible.forEach((roomType) => roomsForQuote.set(String(roomType._id), roomType));
 
     const availabilityById = input.checkIn
       ? await getInventoryAvailabilityByProduct({
@@ -282,24 +482,35 @@ export const searchPublicAccommodations = async (query = {}, dependencies = {}) 
 
   const total = results.length;
   const totalPages = Math.ceil(total / limit);
+  const pageItems = results.slice(skip, skip + limit);
+  if (input.checkIn) {
+    await Promise.all(pageItems.map(async (item) => {
+      const roomType = roomsForQuote.get(String(item._id));
+      const line = await buildAccommodationPricingInput({ bookingContext: "SERVICE", serviceType: "ACCOMMODATION", hotel: { roomTypeId: item._id, checkIn: input.checkIn, checkOut: input.checkOut, roomsCount: input.roomsCount } }, { RoomTypeModel: { findOne: () => ({ lean: async () => roomType }) } });
+      item.stayPricing = calculatePricingQuote([line]);
+    }));
+  }
   return {
-    data: results.slice(skip, skip + limit),
+    data: pageItems,
     pagination: { page, limit, total, totalPages, pages: totalPages },
+    filterOptions,
   };
 };
 
 export const assertAccommodationSelectionAvailable = async ({
   roomTypeId, checkIn, checkOut, roomsCount, adults, children,
   dependencies = {},
+  session = null,
 }) => {
   const RoomTypeModel = dependencies.RoomTypeModel || RoomType;
   const InventoryModel = dependencies.InventoryModel || Inventory;
   const input = normalizeAccommodationSearchInput({ checkIn, checkOut, roomsCount, adults, children });
   if (!input.checkIn) throw new AppError("ACCOMMODATION_INVALID_DATES", 400, "checkIn");
-  const roomType = await RoomTypeModel.findOne({ _id: roomTypeId, isActive: true, isDeleted: { $ne: true } })
+  const query = RoomTypeModel.findOne({ _id: roomTypeId, isActive: true, isDeleted: { $ne: true } })
     .populate({ path: "hotel", match: { isActive: true, isDeleted: { $ne: true } }, select: "_id" })
-    .select("hotel capacity availability.availablePeriods")
-    .lean();
+    .select("hotel capacity availability.availablePeriods");
+  if (session) query.session(session);
+  const roomType = await query.lean();
   if (!roomType?.hotel) throw new AppError("ACCOMMODATION_ROOM_TYPE_NOT_FOUND", 404, "hotel.roomTypeId");
   const capacity = evaluateRoomCapacity({ ...input, capacity: roomType.capacity });
   if (!capacity.fits) {
@@ -315,6 +526,7 @@ export const assertAccommodationSelectionAvailable = async ({
   const availability = (await getInventoryAvailabilityByProduct({
     products: [roomType], Inventory: InventoryModel, inventoryType: "roomType",
     startDate: input.checkIn, endDate: input.checkOut, requestedQuantity: input.roomsCount,
+    ...(session ? { session } : {}),
   })).get(String(roomType._id));
   if (!availability?.isAvailable) {
     throw new AppError("ACCOMMODATION_NOT_AVAILABLE", 409, "hotel.roomsCount", {
@@ -326,9 +538,17 @@ export const assertAccommodationSelectionAvailable = async ({
 };
 
 export const assertDraftAccommodationAvailable = async (draft) => {
+  const externalFlightWithHotel =
+    String(draft?.serviceType || "").toUpperCase() === "FLIGHT" &&
+    Boolean(
+      draft?.trip?.external?.provider &&
+        draft?.trip?.external?.offerId &&
+        draft?.hotel?.roomTypeId,
+    );
   if (
     draft?.bookingContext !== "SERVICE" ||
-    !["ACCOMMODATION", "HOTEL"].includes(String(draft?.serviceType || "").toUpperCase())
+    (!["ACCOMMODATION", "HOTEL"].includes(String(draft?.serviceType || "").toUpperCase()) &&
+      !externalFlightWithHotel)
   ) {
     return null;
   }

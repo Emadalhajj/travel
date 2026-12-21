@@ -109,6 +109,13 @@ export default function AdminLayout() {
     general:
       location.pathname.startsWith("/admin/settings") ||
       location.pathname.startsWith("/admin/official-letters"),
+    hotels:
+      location.pathname.startsWith("/admin/hotels") ||
+      location.pathname.startsWith("/admin/room-types"),
+    transports:
+      location.pathname.startsWith("/admin/transports") ||
+      location.pathname.startsWith("/admin/trips") ||
+      location.pathname.startsWith("/admin/vehicle-rentals"),
   });
 
   /*
@@ -260,11 +267,22 @@ export default function AdminLayout() {
       },
 
       {
-        path: "/admin/hotels",
-
-        label: isArabic ? "إدارة الفنادق" : "Hotels Management",
-
+        key: "hotels",
+        defaultPath: "/admin/hotels",
+        label: isArabic ? "إدارة السكن" : " Accommodation Management",
         icon: Hotel,
+        children: [
+          // {
+          //   path: "/admin/hotels",
+          //   label: isArabic ? "إدارة السكن" : " Accommodation Management",
+          //   icon: Hotel,
+          // },
+          {
+            path: "/admin/room-types",
+            label: isArabic ? "إدارة الغرف" : "Rooms Management",
+            icon: Boxes,
+          },
+        ],
       },
 
       {
@@ -276,19 +294,22 @@ export default function AdminLayout() {
       },
 
       {
-        path: "/admin/transports",
-
+        key: "transports",
+        defaultPath: "/admin/transports",
         label: isArabic ? "إدارة النقل" : "Transports Management",
-
         icon: Bus,
-      },
-
-      {
-        path: "/admin/trips",
-
-        label: isArabic ? "إدارة الرحلات" : "Trips Management",
-
-        icon: Plane,
+        children: [
+          {
+            path: "/admin/trips",
+            label: isArabic ? "إدارة الرحلات" : "Trips Management",
+            icon: Plane,
+          },
+          {
+            path: "/admin/vehicle-rentals",
+            label: isArabic ? "تأجير النقل" : "Vehicle Rentals",
+            icon: Bus,
+          },
+        ],
       },
 
       {
@@ -305,14 +326,6 @@ export default function AdminLayout() {
         label: isArabic ? "الخدمات الإضافية" : "Extra Services",
 
         icon: Sparkles,
-      },
-
-      {
-        path: "/admin/vehicle-rentals",
-
-        label: isArabic ? "تأجير النقل" : "Vehicle Rentals",
-
-        icon: Bus,
       },
 
       {
@@ -384,8 +397,15 @@ export default function AdminLayout() {
     const isGeneralPage =
       location.pathname.startsWith("/admin/settings") ||
       location.pathname.startsWith("/admin/official-letters");
+    const isHotelsPage =
+      location.pathname.startsWith("/admin/hotels") ||
+      location.pathname.startsWith("/admin/room-types");
+    const isTransportsPage =
+      location.pathname.startsWith("/admin/transports") ||
+      location.pathname.startsWith("/admin/trips") ||
+      location.pathname.startsWith("/admin/vehicle-rentals");
 
-    if (!isPaymentPage && !isGeneralPage) {
+    if (!isPaymentPage && !isGeneralPage && !isHotelsPage && !isTransportsPage) {
       return;
     }
 
@@ -393,6 +413,8 @@ export default function AdminLayout() {
       ...previous,
       ...(isPaymentPage ? { payments: true } : {}),
       ...(isGeneralPage ? { general: true } : {}),
+      ...(isHotelsPage ? { hotels: true } : {}),
+      ...(isTransportsPage ? { transports: true } : {}),
     }));
   }, [location.pathname]);
 

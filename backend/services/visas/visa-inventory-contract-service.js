@@ -7,7 +7,7 @@ import { checkInventoryForWholePeriod } from "../availability/inventory-availabi
 const normalizeKey = (value) =>
   String(value || "").replace(/[^a-z]/gi, "").toLowerCase();
 
-const selectedVisaOf = (draft = {}) => {
+export const selectedVisaOf = (draft = {}) => {
   const products =
     draft.data?.selectedProducts || draft.data?.selectedProductsList || [];
 
@@ -48,12 +48,17 @@ const travelerQuantityOf = (draft = {}) =>
 export const assertDraftVisaInventoryContract = async ({
   draft,
   dependencies = {},
+  session = null,
 }) => {
   const selection = selectedVisaOf(draft);
   if (!selection) return null;
 
   const visaId = visaIdOf(selection);
-  const findVisa = dependencies.findVisa || ((filter) => Visa.findOne(filter).lean());
+  const findVisa = dependencies.findVisa || ((filter) => {
+    const query = Visa.findOne(filter);
+    if (session) query.session(session);
+    return query.lean();
+  });
   const checkAvailability =
     dependencies.checkAvailability || checkInventoryForWholePeriod;
 
@@ -91,6 +96,7 @@ export const assertDraftVisaInventoryContract = async ({
     startDate,
     endDate,
     requestedQuantity: quantity,
+    ...(session ? { session } : {}),
   });
 
   if (!availability?.isAvailable) {

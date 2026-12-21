@@ -29,11 +29,102 @@ Payment Configuration Service
 import mongoose from "mongoose";
 
 import PaymentConfiguration from "../../models/payments/payment-configuration-model.js";
+import PaymentCurrencySettings from "../../models/payments/payment-currency-settings-model.js";
+import { SUPPORTED_CURRENCIES } from "../../constants/currencies.js";
 
 import PaymentProvider from "../../models/payments/payment-provider-model.js";
 
 import PaymentMethod from "../../models/payments/payment-method-model.js";
 import AppError from "../../utils/AppError.js";
+
+export const getPaymentCurrencySettingsService = async () => {
+  const settings = await PaymentCurrencySettings.findById("global").lean();
+  return { supportedCurrencies: [...SUPPORTED_CURRENCIES], enabledCurrencies: settings?.enabledCurrencies || ["SAR"], defaultCurrency: settings?.defaultCurrency || "SAR" };
+};
+
+export const updatePaymentCurrencySettingsService = async ({ enabledCurrencies, defaultCurrency, userId, req = null }) => {
+  if (!Array.isArray(enabledCurrencies)) throw new AppError("PAYMENT_CURRENCY_SETTINGS_INVALID", 400, "enabledCurrencies");
+  const currencies = enabledCurrencies.map((currency) => String(currency || "").trim().toUpperCase());
+  const selectedDefault = String(defaultCurrency || "").trim().toUpperCase();
+  if (!currencies.length || new Set(currencies).size !== currencies.length || currencies.some((currency) => !SUPPORTED_CURRENCIES.includes(currency)) || !currencies.includes(selectedDefault)) {
+    throw new AppError("PAYMENT_CURRENCY_SETTINGS_INVALID", 400, "defaultCurrency");
+  }
+  const session = await mongoose.startSession();
+  let after;
+  try {
+    await session.withTransaction(async () => {
+      let settings = await PaymentCurrencySettings.findById("global").session(session);
+      const before = { supportedCurrencies: [...SUPPORTED_CURRENCIES], enabledCurrencies: settings?.enabledCurrencies?.slice() || ["SAR"], defaultCurrency: settings?.defaultCurrency || "SAR" };
+      if (settings?.exchangeRates?.some((entry) => entry.isActive && entry.validUntil > new Date() && (!currencies.includes(entry.fromCurrency) || !currencies.includes(entry.toCurrency)))) {
+        throw new AppError("PRICING_CURRENCY_MISMATCH", 409, "enabledCurrencies");
+      }
+      if (!settings) settings = new PaymentCurrencySettings({ _id: "global" });
+      settings.enabledCurrencies = currencies;
+      settings.defaultCurrency = selectedDefault;
+      settings.updatedBy = userId || null;
+      await settings.save({ session });
+      after = { supportedCurrencies: [...SUPPORTED_CURRENCIES], enabledCurrencies: currencies, defaultCurrency: selectedDefault };
+      await createAuditLog({ req, action: AUDIT_ACTIONS.UPDATE, entity: AUDIT_ENTITIES.PAYMENT_CONFIGURATION, entityId: null, before, after, metadata: { scope: "PAYMENT_CURRENCY_SETTINGS" }, session });
+    });
+    return after;
+  } finally { await session.endSession(); }
+};
+
+const serializeExchangeRate = (rate) => ({
+  id: String(rate._id), fromCurrency: rate.fromCurrency, toCurrency: rate.toCurrency,
+  rate: String(rate.rate), source: rate.source, sourceReference: rate.sourceReference,
+  validFrom: rate.validFrom, validUntil: rate.validUntil, isActive: rate.isActive,
+  createdAt: rate.createdAt, updatedAt: rate.updatedAt,
+});
+
+export const listPaymentExchangeRatesService = async () => {
+  const settings = await PaymentCurrencySettings.findById("global");
+  return (settings?.exchangeRates || []).map(serializeExchangeRate);
+};
+
+export const savePaymentExchangeRateService = async ({ input = {}, rateId = null, userId, req = null }) => {
+  const session = await mongoose.startSession();
+  let result;
+  try {
+    await session.withTransaction(async () => {
+      const settings = await PaymentCurrencySettings.findById("global").session(session);
+      if (!settings) throw new AppError("PAYMENT_CURRENCY_SETTINGS_INVALID", 409, "enabledCurrencies");
+      const now = new Date();
+      let entry;
+      let before = null;
+      if (rateId) {
+        if (!mongoose.isValidObjectId(rateId)) throw new AppError("INVALID_LOOKUP_ID", 400, "rateId");
+        entry = settings.exchangeRates.id(rateId);
+        if (!entry) throw new AppError("PRICING_PRODUCT_UNAVAILABLE", 404, "rateId");
+        before = serializeExchangeRate(entry);
+        if (typeof input.isActive !== "boolean" || Object.keys(input).some((key) => key !== "isActive")) throw new AppError("PRICING_VALUE_INVALID", 400, "isActive");
+        entry.isActive = input.isActive;
+        entry.updatedBy = userId || null;
+      } else {
+        const fromCurrency = String(input.fromCurrency || "").trim().toUpperCase();
+        const toCurrency = String(input.toCurrency || "").trim().toUpperCase();
+        const rate = String(input.rate ?? "").trim();
+        const sourceReference = String(input.sourceReference || "").trim();
+        const isIsoDate = (value) => typeof value === "string" && /(?:Z|[+-]\d{2}:\d{2})$/i.test(value);
+        const validFrom = new Date(input.validFrom);
+        const validUntil = new Date(input.validUntil);
+        if (!settings.enabledCurrencies.includes(fromCurrency) || !settings.enabledCurrencies.includes(toCurrency) || fromCurrency === toCurrency) throw new AppError("PRICING_CURRENCY_MISMATCH", 400, "currency");
+        if (!/^(?:0|[1-9]\d{0,11})(?:\.\d{1,12})?$/.test(rate) || !/[1-9]/.test(rate) || !sourceReference || sourceReference.length > 200 || !isIsoDate(input.validFrom) || !isIsoDate(input.validUntil) || !Number.isFinite(validFrom.getTime()) || !Number.isFinite(validUntil.getTime()) || validFrom >= validUntil || validUntil <= now) throw new AppError("PRICING_VALUE_INVALID", 400, "rate");
+        entry = settings.exchangeRates.create({ fromCurrency, toCurrency, rate: mongoose.Types.Decimal128.fromString(rate), source: "MANUAL", sourceReference, validFrom, validUntil, isActive: true, createdBy: userId || null, updatedBy: userId || null });
+      }
+      if (entry.isActive) {
+        if (entry.validUntil <= now) throw new AppError("PRICING_VALUE_INVALID", 409, "validUntil");
+        if (!settings.enabledCurrencies.includes(entry.fromCurrency) || !settings.enabledCurrencies.includes(entry.toCurrency)) throw new AppError("PRICING_CURRENCY_MISMATCH", 409, "currency");
+        if (settings.exchangeRates.some((other) => String(other._id) !== String(entry._id) && other.isActive && other.fromCurrency === entry.fromCurrency && other.toCurrency === entry.toCurrency && other.validFrom < entry.validUntil && other.validUntil > entry.validFrom)) throw new AppError("PRICING_PERIOD_OVERLAP", 409, "validFrom");
+      }
+      if (!rateId) settings.exchangeRates.push(entry);
+      await settings.save({ session });
+      result = serializeExchangeRate(entry);
+      await createAuditLog({ req, action: rateId ? AUDIT_ACTIONS.UPDATE : AUDIT_ACTIONS.CREATE, entity: AUDIT_ENTITIES.PAYMENT_CONFIGURATION, entityId: null, before, after: result, metadata: { scope: "PAYMENT_EXCHANGE_RATE", rateId: result.id }, session });
+    });
+    return result;
+  } finally { await session.endSession(); }
+};
 import { USER_ROLES } from "../../constants/auth/roles.js";
 import { PAYMENT_METHOD_CODES } from "../../constants/payments/payment-method-codes.js";
 

@@ -12,6 +12,34 @@ const getMethodField = () => getTaxFields().find(
   (field) => field.name === "pricingPolicy.tax.calculationMethod",
 );
 
+test("room bed type suggests an editable adult capacity", () => {
+  const fields = roomTypeFormConfig([]).commonFields;
+  const adults = fields.find((field) => field.name === "capacity.maxAdults");
+  const bedType = fields.find((field) => field.name === "bedType");
+  expect(adults.defaultValue).toBe(4);
+  expect(adults.readOnly).not.toBe(true);
+  const next = { bedType: "quad", capacity: { maxAdults: 2, maxChildren: 1 } };
+  expect(bedType.onValueChange({ value: "quad", next }).capacity).toEqual({ maxAdults: 4, maxChildren: 1 });
+  expect(bedType.onValueChange({ value: "suite", next })).toEqual(next);
+});
+
+test("room type forms hide discount controls while retaining pricing policy fields", () => {
+  const fields = roomTypeFormConfig([]).commonFields;
+  const discountFields = fields.filter((field) =>
+    field.name.startsWith("pricingPolicy.discount."),
+  );
+  const legacyDiscountField = fields.find(
+    (field) => field.name === "pricing.discountPercent",
+  );
+
+  expect(discountFields).toHaveLength(4);
+  expect(discountFields.every((field) => field.visibleWhen({}) === false)).toBe(true);
+  expect(legacyDiscountField.visibleWhen({})).toBe(false);
+  expect(
+    fields.some((field) => field.name === "pricingPolicy.tax.calculationMethod"),
+  ).toBe(true);
+});
+
 describe("shared pricing-policy tax fields", () => {
   it.each([
     ["Visa", () => visaFormConfig([], [])],

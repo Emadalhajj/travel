@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useTranslation } from "react-i18next";
 import { toast } from "react-toastify";
@@ -8,13 +8,17 @@ import EntityDetailsModal from "../../../Components/common/cards/EntityDetailsMo
 import ErrorOverlay from "../../../Components/common/feedback/ErrorOverlay";
 import LoadingOverlay from "../../../Components/common/feedback/LoadingOverlay";
 import UniversalTable from "../../../Components/common/tables/UniversalTable";
+import ExportTableButtons from "../../../Components/common/buttons/ExportTableButtons";
+import SimpleBarChart from "../../../Components/admin/reports/SimpleBarChart";
 import PageHeader from "../../../Components/layout/PageHeader";
 import UniversalFormModal from "../../../Components/forms/UniversalFormModal";
-import useAdminLookups from "../../../hooks/admin/useAdminLookups";
+import { apiGetAdminLookup } from "../../../services/api/admin/lookups";
+import { apiGetCouponBookings } from "../../../services/api/admin/couponApi";
 import useAdminEntityCrudState from "../../../hooks/admin/useAdminEntityCrudState";
 import { couponFormConfig } from "../../../Components/common/ModalForms/pricing/couponFormConfig";
 import { normalizeForForm } from "../../../Utils/formData/normalize";
 import { handleApiError } from "../../../Utils/handleApiError";
+import { extractFieldErrors } from "../../../Utils/formData/extractFieldErrors";
 import {
   createCoupon,
   deleteCoupon,
@@ -34,29 +38,59 @@ export default function AdminCouponsPage() {
   const loading = useSelector(selectCouponLoading);
   const saving = useSelector(selectCouponMutationLoading);
   const error = useSelector(selectCouponError);
-  const { lookups, loadLookup } = useAdminLookups();
+  const [lookups, setLookups] = useState({});
+  const [reportCoupon, setReportCoupon] = useState(null);
+  const [report, setReport] = useState(null);
+  const [reportError, setReportError] = useState("");
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportSearch, setReportSearch] = useState("");
+  const [reportStatus, setReportStatus] = useState("");
+  const [reportPage, setReportPage] = useState(1);
   useEffect(() => {
-    void Promise.allSettled(
-      ["roomType", "vehicleRental", "extraService", "visa", "umrahProgram"].map(
-        (type) => loadLookup(type),
-      ),
-    );
-  }, [loadLookup]);
+    if (!reportCoupon) return undefined;
+    let active = true;
+    setReportLoading(true);
+    setReport(null);
+    setReportError("");
+    apiGetCouponBookings(reportCoupon._id, { search: reportSearch, status: reportStatus, page: reportPage, limit: 20 })
+      .then(({ data }) => { if (active) setReport(data.data); })
+      .catch(() => { if (active) setReportError(isArabic ? "تعذر تحميل تقرير الحجوزات" : "Unable to load booking report"); })
+      .finally(() => { if (active) setReportLoading(false); });
+    return () => { active = false; };
+  }, [reportCoupon, reportSearch, reportStatus, reportPage, isArabic]);
+  useEffect(() => {
+    let active = true;
+    const loadAll = async (type) => {
+      const all = [];
+      let page;
+      do {
+        page = await apiGetAdminLookup(type, { limit: 100, offset: all.length, couponTargets: true });
+        all.push(...page);
+      } while (page.length === 100);
+      return [type, all];
+    };
+    Promise.all(["roomType", "tripDeparture", "vehicleRental", "extraService", "visa", "umrahProgram"].map(loadAll))
+      .then((entries) => { if (active) setLookups(Object.fromEntries(entries)); })
+      .catch(() => { if (active) toast.error(isArabic ? "تعذر تحميل المنتجات المؤهلة" : "Unable to load eligible products"); });
+    return () => { active = false; };
+  }, [isArabic]);
   const productOptions = useMemo(
     () =>
       [
-        ["roomType", "ROOM_TYPE"],
-        ["vehicleRental", "VEHICLE_RENTAL"],
-        ["extraService", "EXTRA_SERVICE"],
-        ["visa", "VISA"],
-        ["umrahProgram", "PROGRAM"],
-      ].flatMap(([type, label]) =>
+        ["roomType", ["ACCOMMODATION"]],
+        ["tripDeparture", ["TRIP", "FLIGHT"]],
+        ["vehicleRental", ["VEHICLE_RENTAL"]],
+        ["extraService", ["EXTRA_SERVICE"]],
+        ["visa", ["VISA"]],
+        ["umrahProgram", ["PROGRAM"]],
+      ].flatMap(([type, serviceTypes]) =>
         (lookups[type] || [])
           .filter((item) => item.couponEligible)
           .map((item) => ({
             value: String(item._id),
-            labelAr: `${label} — ${item.nameAr || item.nameEn || item._id}`,
-            labelEn: `${label} — ${item.nameEn || item.nameAr || item._id}`,
+            serviceTypes,
+            labelAr: `${item.labelAr || item.nameAr || item.nameEn || item._id}${item.hotel ? ` (${item.hotel.nameAr || item.hotel.nameEn || ""})` : ""}`,
+            labelEn: `${item.labelEn || item.nameEn || item.nameAr || item._id}${item.hotel ? ` (${item.hotel.nameEn || item.hotel.nameAr || ""})` : ""}`,
           })),
       ),
     [lookups],
@@ -75,6 +109,8 @@ export default function AdminCouponsPage() {
     showModal,
     showDetails,
     currentItem: currentCoupon,
+    formErrors,
+    setFormErrors,
     formMode,
     deleteModal,
     openCreate,
@@ -117,9 +153,8 @@ export default function AdminCouponsPage() {
       await dispatch(fetchCoupons({ page: 1, limit: 100 })).unwrap();
       toast.success(isArabic ? "تم حفظ الكوبون" : "Coupon saved");
     } catch (saveError) {
-      toast.error(
-        handleApiError(saveError, (message) => message, isArabic ? "ar" : "en"),
-      );
+      const errors = extractFieldErrors(saveError, { lang: isArabic ? "ar" : "en" });
+      setFormErrors(Object.keys(errors).length ? errors : { _form: isArabic ? "تعذر حفظ الكوبون" : "Unable to save coupon" });
     }
   };
 
@@ -176,6 +211,7 @@ export default function AdminCouponsPage() {
             }
           />
           <ActionButton action="view" onClick={() => openDetails(row)} />
+          <ActionButton action="view" label={isArabic ? "تقرير الحجوزات" : "Booking report"} onClick={() => { setReportCoupon(row); setReportSearch(""); setReportStatus(""); setReportPage(1); }} />
           <ActionButton action="clone" onClick={() => openClone(row)} />
         </div>
       ),
@@ -301,12 +337,38 @@ export default function AdminCouponsPage() {
         data={items}
         lang={isArabic ? "ar" : "en"}
       />
+      {reportCoupon && <section className="mt-4 rounded-xl border bg-white p-4" dir={isArabic ? "rtl" : "ltr"}>
+        <div className="d-flex justify-content-between align-items-center gap-2 flex-wrap">
+          <h2>{isArabic ? "حجوزات الكوبون" : "Coupon bookings"}: {reportCoupon.code}</h2>
+          <button type="button" className="btn btn-outline-secondary" onClick={() => setReportCoupon(null)}>{isArabic ? "إغلاق" : "Close"}</button>
+        </div>
+        <div className="d-flex flex-wrap gap-2 my-3">
+          <input className="form-control w-auto" aria-label={isArabic ? "بحث الحجوزات" : "Search bookings"} placeholder={isArabic ? "رقم الحجز أو العميل" : "Booking number or customer"} value={reportSearch} onChange={(event) => { setReportSearch(event.target.value); setReportPage(1); }} />
+          <select className="form-select w-auto" aria-label={isArabic ? "حالة الحجز" : "Booking status"} value={reportStatus} onChange={(event) => { setReportStatus(event.target.value); setReportPage(1); }}>
+            <option value="">{isArabic ? "كل الحالات" : "All statuses"}</option>
+            <option value="confirmed">{isArabic ? "مؤكد" : "Confirmed"}</option><option value="completed">{isArabic ? "مكتمل" : "Completed"}</option><option value="cancelled">{isArabic ? "ملغى بعد التأكيد" : "Cancelled after confirmation"}</option>
+          </select>
+        </div>
+        {reportLoading && <p>{isArabic ? "جارٍ تحميل التقرير..." : "Loading report..."}</p>}
+        {reportError && <p role="alert">{reportError}</p>}
+        {report && <>
+          <p>{isArabic ? "عدد الحجوزات" : "Bookings"}: {report.total}</p>
+          {(report.totals || []).map((total) => <p key={total._id || "unknown"}>{total._id || "—"}: {isArabic ? "القيمة" : "Value"} {total.total} · {isArabic ? "الخصومات" : "Discounts"} {total.discount}</p>)}
+          <h3>{isArabic ? "حجوزات هذا الكوبون حسب الحالة" : "Bookings for this coupon by status"}</h3>
+          <SimpleBarChart variant="donut" data={(report.statuses || []).map((row) => ({ label: row._id === "confirmed" ? (isArabic ? "مؤكد" : "Confirmed") : row._id === "completed" ? (isArabic ? "مكتمل" : "Completed") : (isArabic ? "ملغى بعد التأكيد" : "Cancelled after confirmation"), value: row.count }))} emptyLabel={isArabic ? "لا توجد حجوزات لهذا الكوبون" : "No bookings for this coupon"} />
+          <p className="mt-3">{isArabic ? "التصدير للصفحة الحالية" : "Export current page"}</p>
+          <ExportTableButtons data={report.items.map((row) => ({ number: row.bookingNumber, customer: row.customer?.name || row.customer?.email || "—", date: row.createdAt ? new Date(row.createdAt).toLocaleDateString(isArabic ? "ar" : "en") : "—", status: row.bookingStatus, total: `${row.pricing?.total ?? 0} ${row.pricing?.currency || ""}`, discount: `${row.pricing?.couponDiscountAmount ?? 0} ${row.pricing?.currency || ""}`, agent: row.salesAttribution?.salesAgent?.displayName || "—" }))} columns={[{ header: isArabic ? "رقم الحجز" : "Booking", accessor: "number" }, { header: isArabic ? "العميل" : "Customer", accessor: "customer" }, { header: isArabic ? "التاريخ" : "Date", accessor: "date" }, { header: isArabic ? "الحالة" : "Status", accessor: "status" }, { header: isArabic ? "المبلغ" : "Total", accessor: "total" }, { header: isArabic ? "الخصم" : "Discount", accessor: "discount" }, { header: isArabic ? "وكيل المبيعات" : "Sales agent", accessor: "agent" }]} lang={isArabic ? "ar" : "en"} fileName="coupon-bookings" />
+          <UniversalTable columns={[{ header: isArabic ? "رقم الحجز" : "Booking", accessor: "bookingNumber" }, { header: isArabic ? "العميل" : "Customer", render: (row) => row.customer?.name || row.customer?.email || "—" }, { header: isArabic ? "التاريخ" : "Date", render: (row) => row.createdAt ? new Date(row.createdAt).toLocaleDateString(isArabic ? "ar" : "en") : "—" }, { header: isArabic ? "الحالة" : "Status", accessor: "bookingStatus" }, { header: isArabic ? "المبلغ" : "Total", render: (row) => `${row.pricing?.total ?? 0} ${row.pricing?.currency || ""}` }, { header: isArabic ? "الخصم" : "Discount", render: (row) => `${row.pricing?.couponDiscountAmount ?? 0} ${row.pricing?.currency || ""}` }, { header: isArabic ? "وكيل المبيعات" : "Sales agent", render: (row) => row.salesAttribution?.salesAgent?.displayName || "—" }]} data={report.items} lang={isArabic ? "ar" : "en"} />
+          <div className="d-flex gap-2 align-items-center"><button type="button" className="btn btn-outline-secondary" disabled={reportPage <= 1} onClick={() => setReportPage(reportPage - 1)}>{isArabic ? "السابق" : "Previous"}</button><span>{reportPage}</span><button type="button" className="btn btn-outline-secondary" disabled={reportPage * report.limit >= report.total} onClick={() => setReportPage(reportPage + 1)}>{isArabic ? "التالي" : "Next"}</button></div>
+        </>}
+      </section>}
       <UniversalFormModal
         show={showModal}
         onHide={closeForm}
         onSave={save}
         config={config}
         initialData={currentCoupon}
+        errors={formErrors}
         loading={saving}
         titleAr={formMode === "edit" ? "تعديل كوبون" : "إضافة كوبون"}
         titleEn={formMode === "edit" ? "Edit Coupon" : "Add Coupon"}

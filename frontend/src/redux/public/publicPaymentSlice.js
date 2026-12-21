@@ -29,6 +29,9 @@ export const initializePublicPayment =
       try {
         return await apiInitializePublicPayment(payload);
       } catch (error) {
+        if (error?.response?.data?.code === "PRICE_CHANGED") {
+          return rejectWithValue(error.response.data);
+        }
         return rejectPaymentError(
           error,
           rejectWithValue,

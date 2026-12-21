@@ -30,7 +30,7 @@ export const validateBookingParty = ({
     BOOKING_REQUIREMENTS.UMRAH;
 
   if (isRequirementVisible(activeRequirements.customer)) {
-    ["name", "phone", "email", "nationality"].forEach((field) => {
+    ["name", "phone", "email"].forEach((field) => {
       if (!hasValue(customer[field])) errors[`customer.${field}`] = required;
     });
   }

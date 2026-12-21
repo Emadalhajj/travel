@@ -17,11 +17,13 @@ export default function AuthPage() {
   const { t, i18n } = useTranslation();
   const isArabic = i18n.language === "ar";
   const location = useLocation();
+  const requestedReturn = location.state?.from || new URLSearchParams(location.search).get("returnTo");
   const returnTo =
-    typeof location.state?.from === "string" &&
-    location.state.from.startsWith("/") &&
-    !location.state.from.startsWith("//")
-      ? location.state.from
+    typeof requestedReturn === "string" &&
+    requestedReturn.startsWith("/") &&
+    !requestedReturn.startsWith("//") &&
+    !requestedReturn.includes("\\")
+      ? requestedReturn
       : "/";
 
   const navigate = useNavigate();
@@ -134,6 +136,8 @@ export default function AuthPage() {
   }, [dispatch, isArabic, navigate]);
 
   return (
+    <>
+    {(location.state?.sessionExpired || new URLSearchParams(location.search).get("expired") === "1") && <div role="alert">{isArabic ? "انتهت جلستك. سجّل الدخول مجددًا لمتابعة مسودتك." : "Your session has expired. Sign in again to continue your draft."}</div>}
     <div
       className={`min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 flex items-center justify-center px-4 py-12 ${
         i18n.language === "ar" ? "rtl" : "ltr"
@@ -332,5 +336,6 @@ export default function AuthPage() {
         </div>
       </div>
     </div>
+    </>
   );
 }

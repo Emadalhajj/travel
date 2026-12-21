@@ -5,6 +5,8 @@ import {
   evaluateRoomCapacity,
   assertAccommodationSelectionAvailable,
   buildAccommodationCandidateSort,
+  buildAccommodationFilterOptions,
+  buildHotelFilter,
   buildAccommodationRoomFilter,
   mapPublicAccommodationResult,
   normalizeAccommodationSearchInput,
@@ -16,6 +18,23 @@ import {
 } from "../../services/availability/inventory-availability-service.js";
 import AvailabilityRoute from "../../routes/availability/availability-route.js";
 import { projectPublicAvailabilityProducts } from "../../controllers/availability/availability-controller.js";
+import { previewRoomTypeBookingPrice } from "../../services/hotels/room-type-preview-service.js";
+
+test("accommodation dates use the Riyadh calendar and reject past or invalid stays", async () => {
+  const now = new Date("2030-01-01T21:30:00Z");
+  assert.equal(normalizeAccommodationSearchInput({ checkIn: "2030-01-02", checkOut: "2030-01-03" }, now).nights, 1);
+  for (const dates of [
+    { checkIn: "2030-01-01", checkOut: "2030-01-03" },
+    { checkIn: "2030-01-02", checkOut: "2030-01-02" },
+    { checkIn: "2030-02-30", checkOut: "2030-03-03" },
+    { checkIn: "2030-01-02" },
+  ]) assert.throws(() => normalizeAccommodationSearchInput(dates, now), ({ code }) => code === "ACCOMMODATION_INVALID_DATES");
+  let queried = false;
+  await assert.rejects(() => previewRoomTypeBookingPrice({ roomTypeId: "room", checkIn: "2000-01-01", checkOut: "2000-01-02", dependencies: { findRoomType: () => { queried = true; } } }), ({ code }) => code === "ACCOMMODATION_INVALID_DATES");
+  await assert.rejects(() => searchPublicAccommodations({ checkIn: "2000-01-01", checkOut: "2000-01-02" }), ({ code }) => code === "ACCOMMODATION_INVALID_DATES");
+  await assert.rejects(() => assertAccommodationSelectionAvailable({ roomTypeId: "room", checkIn: "2000-01-01", checkOut: "2000-01-02" }), ({ code }) => code === "ACCOMMODATION_INVALID_DATES");
+  assert.equal(queried, false);
+});
 
 test("stay dates are check-in inclusive and check-out exclusive", () => {
   const dates = getDatesBetween("2026-10-01", "2026-10-06");
@@ -34,6 +53,7 @@ test("stay dates are check-in inclusive and check-out exclusive", () => {
       checkOut: "2026-10-01",
     }),
   );
+  assert.throws(() => normalizeAccommodationSearchInput({ checkIn: "2026-02-30", checkOut: "2026-03-05" }));
   assert.throws(() =>
     normalizeAccommodationSearchInput({
       checkIn: "2026-10-02",
@@ -83,12 +103,91 @@ test("public search pushes safe capacity filters and candidate sorting into Mong
   assert.deepEqual(filter.hotel, { $in: ["hotel-1"] });
   assert.deepEqual(filter["capacity.maxAdults"], { $gte: 2 });
   assert.deepEqual(filter["capacity.maxChildren"], { $gte: 1 });
-  assert.equal(filter.bedType, "king");
-  assert.equal(filter.mealPlan, "breakfast");
+  assert.deepEqual(filter.bedType, { $in: ["king"] });
+  assert.deepEqual(filter.mealPlan, { $in: ["breakfast"] });
   assert.deepEqual(buildAccommodationCandidateSort("price_desc"), {
     "pricing.basePrice": -1,
     _id: 1,
   });
+});
+
+test("multiple accommodation filters use OR within each field and AND between fields", () => {
+  const input = normalizeAccommodationSearchInput({
+    stars: '["3","5"]',
+    hotelType: '["hotel","villa"]',
+    bedType: '["king","queen"]',
+    mealPlan: '["breakfast","all_inclusive"]',
+    facilities: '["واي فاي","مسبح"]',
+    area: '["العزيزية","الششة"]',
+    distanceFromHaram: '["500|m","1|km"]',
+  });
+  const hotelFilter = buildHotelFilter(input);
+  const roomFilter = buildAccommodationRoomFilter({
+    input,
+    hotelIds: ["hotel-1"],
+  });
+
+  assert.deepEqual(hotelFilter.stars, { $in: [3, 5] });
+  assert.deepEqual(hotelFilter.hotelType, { $in: ["hotel", "villa"] });
+  assert.deepEqual(roomFilter.bedType, { $in: ["king", "queen"] });
+  assert.deepEqual(roomFilter.mealPlan, {
+    $in: ["breakfast", "all_inclusive"],
+  });
+  assert.ok(
+    hotelFilter.$and.some(
+      (condition) => condition.$or?.length === 6,
+    ),
+  );
+  assert.ok(
+    hotelFilter.$and.some(
+      (condition) =>
+        condition.$or?.length === 2 &&
+        condition.$or[0]["location.area"]?.$in?.length === 2 &&
+        condition.$or[1]["location.areaEn"]?.$in?.length === 2,
+    ),
+  );
+  assert.ok(
+    hotelFilter.$and.some(
+      (condition) => condition.$or?.length === 3 &&
+        condition.$or[0]["distanceFromHaram.value"] === 500,
+    ),
+  );
+  assert.equal(hotelFilter.$and.length, 3);
+});
+
+test("accommodation filter choices are derived from current hotel and room data", () => {
+  const options = buildAccommodationFilterOptions({
+    hotels: [
+      {
+        stars: 4,
+        hotelType: "villa",
+        location: { area: "العزيزية", areaEn: "Al Aziziyah" },
+        distanceFromHaram: { value: 500, unit: "m" },
+        facilities: [
+          "wifi",
+          { nameAr: "مسبح", nameEn: "Pool" },
+        ],
+      },
+    ],
+    bedTypes: ["king"],
+    mealPlans: ["breakfast"],
+  });
+
+  assert.deepEqual(options.stars.map(({ value }) => value), ["4"]);
+  assert.deepEqual(options.hotelType.map(({ value }) => value), ["villa"]);
+  assert.deepEqual(options.bedType.map(({ value }) => value), ["king"]);
+  assert.deepEqual(options.mealPlan.map(({ value }) => value), ["breakfast"]);
+  assert.deepEqual(
+    options.facilities.map(({ value }) => value).sort(),
+    ["wifi", "مسبح"],
+  );
+  assert.deepEqual(options.distanceFromHaram.map(({ value }) => value), [
+    "500|m",
+  ]);
+  assert.deepEqual(
+    options.area.map(({ value }) => value).sort(),
+    ["Al Aziziyah", "العزيزية"],
+  );
 });
 
 test("public search refills bounded batches without hiding later valid results", async () => {
@@ -128,6 +227,7 @@ test("public search refills bounded batches without hiding later valid results",
       ]),
   };
   const RoomTypeModel = {
+    distinct: async () => [],
     find: () => {
       roomFindCalls += 1;
       return query(({ skip, limit }) => rooms.slice(skip, skip + limit));
@@ -148,8 +248,10 @@ test("public search refills bounded batches without hiding later valid results",
 });
 
 test("public accommodation search returns a RoomType only when its inventory covers every stay night", async () => {
+  const selectedFields = [];
   const query = (rows) => ({
-    select() {
+    select(fields) {
+      selectedFields.push(fields);
       return this;
     },
     sort() {
@@ -167,17 +269,24 @@ test("public accommodation search returns a RoomType only when its inventory cov
     _id: "hotel-available",
     nameAr: "فندق المخزون",
     nameEn: "Inventory Hotel",
+    stars: 4,
+    hotelType: "hotel",
     images: ["/uploads/hotels/inventory.jpg"],
     facilities: ["Wi-Fi", "Pool"],
+    location: { area: "العزيزية", coordinates: { lat: 21.4, lng: 39.8 } },
+    distanceFromHaram: { value: 500, unit: "m" },
   };
   const room = {
-    _id: "room-available",
+    _id: "507f1f77bcf86cd799439011",
     hotel: hotel._id,
     nameAr: "غرفة متاحة",
     nameEn: "Available Room",
     images: ["/uploads/room-types/available.jpg"],
+    bedType: "king",
+    mealPlan: "breakfast",
     capacity: { maxAdults: 2, maxChildren: 1 },
-    pricing: { basePrice: 420, currency: "SAR" },
+    pricing: { basePrice: 300, currency: "SAR", pricingPeriods: [{ periodType: "weekend", days: ["friday"], isActive: true, price: 500, priority: 1 }] },
+    pricingPolicy: { discount: { enabled: true, type: "PERCENTAGE", value: 10 }, tax: { enabled: true, rate: 15, inclusive: false } },
   };
   const InventoryModel = {
     find(filter) {
@@ -186,8 +295,8 @@ test("public accommodation search returns a RoomType only when its inventory cov
       return {
         select: () => ({
           lean: async () => [
-            { itemId: room._id, date: new Date(2026, 9, 1), available: 3 },
-            { itemId: room._id, date: new Date(2026, 9, 2), available: 2 },
+            { itemId: room._id, date: new Date(2037, 9, 1), available: 3 },
+            { itemId: room._id, date: new Date(2037, 9, 2), available: 2 },
           ],
         }),
       };
@@ -196,24 +305,38 @@ test("public accommodation search returns a RoomType only when its inventory cov
 
   const result = await searchPublicAccommodations(
     {
-      checkIn: "2026-10-01",
-      checkOut: "2026-10-03",
+      checkIn: "2037-10-01",
+      checkOut: "2037-10-03",
       adults: 2,
       children: 0,
       roomsCount: 2,
     },
     {
       HotelModel: { find: () => query([hotel]) },
-      RoomTypeModel: { find: () => query([room]) },
+      RoomTypeModel: {
+        distinct: async (field) => [room[field]],
+        find: () => query([room]),
+      },
       InventoryModel,
     },
   );
 
   assert.equal(result.data.length, 1);
   assert.equal(result.data[0].hotelId, hotel._id);
+  assert.ok(selectedFields.some((fields) => fields.includes("location.coordinates")));
+  assert.deepEqual(result.data[0].hotel.location.coordinates, { lat: 21.4, lng: 39.8 });
   assert.equal(result.data[0].roomTypeId, room._id);
   assert.equal(result.data[0].availableCount, 2);
   assert.equal(result.data[0].availability.available, true);
+  assert.deepEqual(result.filterOptions.stars.map(({ value }) => value), ["4"]);
+  assert.deepEqual(result.filterOptions.bedType.map(({ value }) => value), ["king"]);
+  assert.deepEqual(result.filterOptions.area.map(({ value }) => value), ["العزيزية"]);
+  const quote = result.data[0].stayPricing;
+  assert.deepEqual(quote.lines[0].breakdown.nightlyRates.map((night) => night.rate), [300, 500]);
+  assert.equal(quote.subtotal, 1600);
+  assert.equal(quote.productDiscountAmount, 160);
+  assert.equal(quote.taxAmount, 216);
+  assert.equal(quote.total, 1656);
 });
 
 test("bulk inventory uses requested rooms and minimum availability across the stay", async () => {
@@ -380,8 +503,8 @@ const inventoryModel = (availableValues) => ({
 
 const selection = {
   roomTypeId: "room-1",
-  checkIn: "2026-10-01",
-  checkOut: "2026-10-06",
+  checkIn: "2037-10-01",
+  checkOut: "2037-10-06",
   roomsCount: 2,
   adults: 4,
   children: 0,
@@ -400,8 +523,8 @@ test("draft guard rejects capacity changed after search", async () => {
             availability: {
               availablePeriods: [
                 {
-                  startDate: "2026-01-01",
-                  endDate: "2026-12-31",
+                  startDate: "2037-01-01",
+                  endDate: "2037-12-31",
                   isActive: true,
                 },
               ],
@@ -421,7 +544,7 @@ test("draft guard rejects inventory changed after search and accepts a valid sel
     capacity: { maxAdults: 2, maxChildren: 0 },
     availability: {
       availablePeriods: [
-        { startDate: "2026-01-01", endDate: "2026-12-31", isActive: true },
+        { startDate: "2037-01-01", endDate: "2037-12-31", isActive: true },
       ],
     },
   });
@@ -485,8 +608,8 @@ test("draft guard respects an explicitly configured non-matching sales window", 
             availability: {
               availablePeriods: [
                 {
-                  startDate: "2026-10-03",
-                  endDate: "2026-12-31",
+                  startDate: "2037-10-03",
+                  endDate: "2037-12-31",
                   isActive: true,
                 },
               ],

@@ -659,6 +659,7 @@ export const getAvailableVehicleRentals = async ({
                 capacity: transport.capacity,
                 specs: transport.specs || {},
                 features: transport.features || {},
+                customFeatures: transport.customFeatures || [],
               },
               vehicleType: transport.vehicleType,
               capacity: transport.capacity,

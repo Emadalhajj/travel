@@ -16,7 +16,7 @@ import { retireTransportService } from "../services/transports/transport-service
 
 //get all transportations
 const PUBLIC_TRANSPORT_FIELDS =
-  "_id vehicleType nameAr nameEn descriptionAr descriptionEn capacity specs features images isAlwaysAvailable";
+  "_id vehicleType nameAr nameEn descriptionAr descriptionEn capacity specs features customFeatures images isAlwaysAvailable";
 
 const buildTransportListFilter = (req, { publicRead = false } = {}) => {
   const { search, vehicleType, type, fromCity, toCity, isActive } = req.query;
@@ -116,6 +116,7 @@ export const createTransport = asyncHandler(async (req, res) => {
     // specs,
     vehicleType,
     capacity,
+    customFeatures: rawCustomFeatures,
     // price,
     // from,
     // to,
@@ -130,6 +131,10 @@ export const createTransport = asyncHandler(async (req, res) => {
     typeof req.body.specs === "string"
       ? JSON.parse(req.body.specs)
       : req.body.specs || {};
+  const customFeatures =
+    typeof rawCustomFeatures === "string"
+      ? JSON.parse(rawCustomFeatures)
+      : rawCustomFeatures || [];
 
   const images = extractUploadedImages(req, "transport");
 
@@ -141,6 +146,7 @@ export const createTransport = asyncHandler(async (req, res) => {
     isActive: isActive !== false,
     isAlwaysAvailable: isAlwaysAvailable !== false,
     features,
+    customFeatures,
     vehicleType,
     capacity,
     specs,
@@ -178,6 +184,7 @@ export const updateTransport = asyncHandler(async (req, res) => {
     "isActive",
     "isAlwaysAvailable",
     "features",
+    "customFeatures",
     "specs",
   ];
 
@@ -215,6 +222,10 @@ export const updateTransport = asyncHandler(async (req, res) => {
   }
 
   /* 3️⃣ معالجة specs */
+  if (typeof updateTransport.customFeatures === "string") {
+    updateTransport.customFeatures = JSON.parse(updateTransport.customFeatures);
+  }
+
   if (updateTransport.specs) {
     let specsData = updateTransport.specs;
 

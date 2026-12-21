@@ -172,6 +172,21 @@ test("instant provider payment must equal the latest offer", () => {
   );
 });
 
+test("instant provider settlement rejects invalid amount or missing currency", () => {
+  for (const pricing of [
+    { total: 0, currency: "USD" },
+    { total: Infinity, currency: "USD" },
+    { total: 100, currency: "" },
+    { total: 100, currency: "US" },
+  ]) {
+    assert.throws(() => buildDuffelOrderRequest({
+      offer: { offerId: "off_1", pricing },
+      passengers: [],
+      payment: { orderType: "instant", type: "balance", amount: pricing.total, currency: pricing.currency },
+    }), ({ code }) => code === "EXTERNAL_FLIGHT_ORDER_PAYMENT_MISMATCH");
+  }
+});
+
 test("202 create response normalizes to PENDING and never exposes raw order", async () => {
   let captured;
   const order = await createDuffelOrder({

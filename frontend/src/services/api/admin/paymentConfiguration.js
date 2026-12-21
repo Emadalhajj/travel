@@ -36,6 +36,12 @@ baseURL = /api
 
 const BASE_URL = "/payments/configurations";
 
+export const apiGetPaymentCurrencySettings = async () => (await api.get(`${BASE_URL}/currency-settings`)).data;
+export const apiUpdatePaymentCurrencySettings = async (payload) => (await api.put(`${BASE_URL}/currency-settings`, payload)).data;
+export const apiGetPaymentExchangeRates = async () => (await api.get(`${BASE_URL}/exchange-rates`)).data;
+export const apiCreatePaymentExchangeRate = async (payload) => (await api.post(`${BASE_URL}/exchange-rates`, payload)).data;
+export const apiSetPaymentExchangeRateStatus = async (id, isActive) => (await api.patch(`${BASE_URL}/exchange-rates/${id}/status`, { isActive })).data;
+
 /*
 =====================================================
 Build Query String

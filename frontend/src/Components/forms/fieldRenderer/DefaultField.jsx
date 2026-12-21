@@ -129,6 +129,8 @@ export default function DefaultField(props) {
         min={typeof field.min === "function" ? field.min(formState) : field.min}
         max={typeof field.max === "function" ? field.max(formState) : field.max}
         required={field.required}
+        disabled={Boolean(field.disabled || field.readOnly)}
+        portalWithinModal={field.portalWithinModal !== false}
         error={error}
         isArabic={isArabic}
         showMessage={false}

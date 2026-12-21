@@ -1,4 +1,6 @@
 import Coupon from "../../models/pricing/coupon-model.js";
+import Booking from "../../models/booking/booking-model.js";
+import { BOOKING_STATUS } from "../../constants/booking/booking-status.js";
 import AppError from "../../utils/AppError.js";
 import { buildPagination } from "../../utils/Builders/buildPagination.js";
 import RoomType from "../../models/hotels/roomType-model.js";
@@ -37,6 +39,29 @@ const toPlainCoupon = (coupon) => (
     ? coupon.toObject({ virtuals: false, getters: false })
     : coupon || {}
 );
+
+const confirmedCouponBookingsFilter = (ids) => ({
+  "pricing.couponDiscountAmount": { $gt: 0 },
+  "pricing.coupon.applied": { $ne: false },
+  "pricing.coupon.couponId": { $in: ids },
+  $or: [
+    { bookingStatus: { $in: [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.COMPLETED] } },
+    { bookingStatus: BOOKING_STATUS.CANCELLED, confirmedAt: { $type: "date" } },
+  ],
+});
+
+const withBookingUsageCounts = async (coupons) => {
+  if (!coupons.length) return coupons;
+  const ids = coupons.map(({ _id }) => String(_id));
+  const counts = await Booking.aggregate([
+    { $match: confirmedCouponBookingsFilter([...ids, ...coupons.map(({ _id }) => _id)]) },
+    { $project: { couponId: { $convert: { input: "$pricing.coupon.couponId", to: "string", onError: null, onNull: null } } } },
+    { $match: { couponId: { $in: ids } } },
+    { $group: { _id: "$couponId", count: { $sum: 1 } } },
+  ]);
+  const byId = new Map(counts.map(({ _id, count }) => [_id, count]));
+  return coupons.map((coupon) => ({ ...coupon, usageCount: byId.get(String(coupon._id)) || 0 }));
+};
 
 export const buildCouponAuditSnapshot = (coupon) => {
   const source = toPlainCoupon(coupon);
@@ -108,13 +133,31 @@ export const listCoupons = async ({ query = {} }) => {
     Coupon.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
     Coupon.countDocuments(filter),
   ]);
-  return { items, total, page, limit, totalPages: Math.ceil(total / limit) };
+  return { items: await withBookingUsageCounts(items), total, page, limit, totalPages: Math.ceil(total / limit) };
 };
 
 export const getCoupon = async (id) => {
   const coupon = await Coupon.findOne({ _id: id, isDeleted: false }).lean();
   if (!coupon) throw new AppError("COUPON_NOT_FOUND", 404, "couponId");
-  return coupon;
+  return (await withBookingUsageCounts([coupon]))[0];
+};
+
+export const getCouponBookings = async (id, query = {}) => {
+  const coupon = await Coupon.findOne({ _id: id, isDeleted: false }).select("code").lean();
+  if (!coupon) throw new AppError("COUPON_NOT_FOUND", 404, "couponId");
+  const filter = confirmedCouponBookingsFilter([coupon._id, String(coupon._id)]);
+  if (query.status && [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.COMPLETED, BOOKING_STATUS.CANCELLED].includes(query.status)) filter.bookingStatus = query.status;
+  if (query.search && String(query.search).trim()) {
+    const pattern = new RegExp(String(query.search).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+    filter.$and = [{ $or: [{ bookingNumber: pattern }, { "customer.name": pattern }, { "customer.email": pattern }] }];
+  }
+  const { page, limit, skip } = buildPagination(query);
+  const [items, totals, statuses] = await Promise.all([
+    Booking.find(filter).select("bookingNumber customer.name customer.email bookingStatus confirmedAt createdAt pricing.total pricing.currency pricing.couponDiscountAmount salesAttribution").sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
+    Booking.aggregate([{ $match: filter }, { $group: { _id: "$pricing.currency", count: { $sum: 1 }, total: { $sum: "$pricing.total" }, discount: { $sum: "$pricing.couponDiscountAmount" } } }]),
+    Booking.aggregate([{ $match: filter }, { $group: { _id: "$bookingStatus", count: { $sum: 1 } } }]),
+  ]);
+  return { coupon, items, totals, statuses, page, limit, total: totals.reduce((sum, row) => sum + row.count, 0) };
 };
 
 export const createCoupon = async ({ data, userId, req = null, dependencies = {} }) => {

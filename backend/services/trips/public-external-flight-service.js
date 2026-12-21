@@ -1,4 +1,5 @@
 import DraftBooking from "../../models/draft-bookings/draft-booking-model.js";
+import mongoose from "mongoose";
 import { DRAFT_BOOKING_STATUS } from "../../constants/draft-bookings/draft-booking-status.js";
 import { searchExternalFlightOffers } from "./providers/flight-provider-factory.js";
 import {
@@ -13,6 +14,7 @@ const getPublicProvider = () =>
 
 const buildTravelers = (snapshot) =>
   (snapshot.passengers?.items || []).map((passenger) => ({
+    travelerId: String(new mongoose.Types.ObjectId()),
     fullName: "",
     givenName: "",
     familyName: "",
@@ -27,12 +29,10 @@ export const searchPublicExternalFlights = async (criteria, dependencies = {}) =
     dependencies,
   );
 
-export const createPublicExternalFlightDraft = async ({
-  offerId,
-  expected,
-  userId,
-  actor = null,
-}, dependencies = {}) => {
+export const preparePublicExternalFlightOffer = async (
+  { offerId, expected },
+  dependencies = {},
+) => {
   const provider = getPublicProvider();
   const result = await revalidateExternalFlightOffer(
     { provider, offerId, expected },
@@ -47,15 +47,10 @@ export const createPublicExternalFlightDraft = async ({
   const expiresAt = providerExpiry && providerExpiry < defaultExpiry
     ? providerExpiry
     : defaultExpiry;
-  const salesAttribution = buildSalesAttributionSnapshot({ actor, bookingOwnerUserId: userId });
-
-  const createDraft = dependencies.createDraft || ((data) => DraftBooking.create(data));
-  return createDraft({
-    user: userId,
-    ...(salesAttribution ? { salesAttribution } : {}),
-    bookingContext: "SERVICE",
-    serviceType: "FLIGHT",
+  return {
+    snapshot,
     travelers: buildTravelers(snapshot),
+    expiresAt,
     trip: {
       source: "API",
       tripType: "AIR",
@@ -69,6 +64,30 @@ export const createPublicExternalFlightDraft = async ({
       currency: snapshot.pricing.currency,
       external: snapshot,
     },
+  };
+};
+
+export const createPublicExternalFlightDraft = async ({
+  offerId,
+  expected,
+  userId,
+  actor = null,
+}, dependencies = {}) => {
+  const prepared = await preparePublicExternalFlightOffer(
+    { offerId, expected },
+    dependencies,
+  );
+  const { snapshot, travelers, expiresAt, trip } = prepared;
+  const salesAttribution = buildSalesAttributionSnapshot({ actor, bookingOwnerUserId: userId });
+
+  const createDraft = dependencies.createDraft || ((data) => DraftBooking.create(data));
+  return createDraft({
+    user: userId,
+    ...(salesAttribution ? { salesAttribution } : {}),
+    bookingContext: "SERVICE",
+    serviceType: "FLIGHT",
+    travelers,
+    trip,
     pricing: calculatePricingQuote([{
       sourceType: "EXTERNAL_FLIGHT",
       sourceId: snapshot.offerId,

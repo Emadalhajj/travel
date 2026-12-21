@@ -117,7 +117,7 @@ const customSnapshots = (quote, draft = {}) => (quote?.lines || []).map((line) =
   serviceType: policySnapshot?.serviceType || serviceTypeOf({ componentType: line.sourceType }),
   allocationWeight: null,
   grossAllocated: Number(line.subtotal || 0),
-  adminDiscountAllocated: Number(line.adminDiscount?.amount || 0),
+  adminDiscountAllocated: Number(line.adminDiscount?.amount || 0) + Number(line.draftAdminDiscountAmount || 0),
   couponDiscountAllocated: Number(line.couponDiscountAmount || 0),
   netAllocated: Number(line.taxableAmount || 0),
   taxAllocated: Number(line.tax?.amount || 0),

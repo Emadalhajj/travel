@@ -18,11 +18,11 @@ const MAX_LIMIT = 100;
 
 export const ADMIN_LOOKUP_DEFINITIONS = Object.freeze({
   hotels: { model: Hotel, fields: "nameAr nameEn" },
-  "room-types": { model: RoomType, fields: "nameAr nameEn pricingPolicy.couponEligible" },
+  "room-types": { model: RoomType, fields: "nameAr nameEn hotel pricingPolicy.couponEligible", populate: { path: "hotel", select: "nameAr nameEn" } },
   trips: { model: Trip, fields: "nameAr nameEn" },
   "trip-departures": {
     model: TripDeparture,
-    fields: "tripId departureAt capacity.totalSeats serviceNumber",
+    fields: "tripId departureAt capacity.totalSeats serviceNumber pricingPolicy.couponEligible",
     populate: { path: "tripId", select: "nameAr nameEn" },
     query: () => ({
       status: TRIP_DEPARTURE_STATUS.SCHEDULED,
@@ -42,6 +42,8 @@ export const ADMIN_LOOKUP_DEFINITIONS = Object.freeze({
 
       return {
         value: row._id,
+        _id: row._id,
+        couponEligible: row.pricingPolicy?.couponEligible === true,
         labelAr: label(row.tripId?.nameAr || row.tripId?.nameEn || ""),
         labelEn: label(row.tripId?.nameEn || row.tripId?.nameAr || ""),
         date: departureAt,
@@ -91,6 +93,8 @@ export async function getAdminLookupService({
   search,
   tripType,
   limit = 100,
+  offset = 0,
+  couponTargets = false,
   definitionsMap = ADMIN_LOOKUP_DEFINITIONS,
 }) {
   const definition = definitionsMap[type];
@@ -104,7 +108,7 @@ export async function getAdminLookupService({
   const query = {
     isActive: { $ne: false },
     isDeleted: { $ne: true },
-    ...(definition.query?.() || {}),
+    ...(couponTargets && type === "trip-departures" ? { status: TRIP_DEPARTURE_STATUS.SCHEDULED } : definition.query?.() || {}),
   };
   if (type === "transports" && tripType) {
     const vehicleTypes = getCompatibleTransportTypesForTrip(tripType);
@@ -123,6 +127,8 @@ export async function getAdminLookupService({
     .sort(definition.sort || (type === "visas" ? { "name.en": 1 } : { nameEn: 1 }))
     .limit(boundedLimit);
 
+  if (Number(offset) > 0) rowsQuery = rowsQuery.skip(Math.floor(Number(offset)));
+
   if (definition.populate) {
     rowsQuery = rowsQuery.populate(definition.populate);
   }
@@ -134,6 +140,7 @@ export async function getAdminLookupService({
     nameAr: row.nameAr ?? row.name?.ar ?? "",
     nameEn: row.nameEn ?? row.name?.en ?? "",
     couponEligible: row.pricingPolicy?.couponEligible === true,
+    ...(row.hotel && typeof row.hotel === "object" ? { hotel: row.hotel } : {}),
   })));
 }
 

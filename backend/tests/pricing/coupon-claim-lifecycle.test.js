@@ -9,6 +9,17 @@ import {
   releaseDraftCouponClaim,
 } from "../../services/pricing/coupon-service.js";
 
+test("candidate without an applied coupon never creates a claim", async () => {
+  const original = Coupon.findOne;
+  let queries = 0;
+  Coupon.findOne = () => { queries += 1; throw new Error("unexpected coupon lookup"); };
+  try {
+    const result = await claimDraftCoupon({ draft: { pricing: { coupon: null, couponCandidate: { couponId: new mongoose.Types.ObjectId() } } }, userId: new mongoose.Types.ObjectId(), paymentTransactionId: new mongoose.Types.ObjectId() });
+    assert.equal(result, null);
+    assert.equal(queries, 0);
+  } finally { Coupon.findOne = original; }
+});
+
 const couponId = new mongoose.Types.ObjectId();
 const draftId = new mongoose.Types.ObjectId();
 const userId = new mongoose.Types.ObjectId();

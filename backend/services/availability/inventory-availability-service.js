@@ -57,13 +57,14 @@ export const checkInventoryForWholePeriod = async ({
   startDate,
   endDate,
   requestedQuantity = 1,
+  session = null,
 }) => {
   const dates = getDatesBetween(startDate, endDate);
   if (!dates.length) {
     return { isAvailable: false, minAvailable: 0, reason: "INVALID_PERIOD" };
   }
 
-  const records = await Inventory.find({
+  const query = Inventory.find({
     inventoryType,
     itemId,
     date: {
@@ -72,7 +73,9 @@ export const checkInventoryForWholePeriod = async ({
     },
     isActive: true,
     isDeleted: { $ne: true },
-  }).lean();
+  });
+  if (session) query.session(session);
+  const records = await query.lean();
 
   return summarizeInventoryPeriod({
     records,
@@ -88,6 +91,7 @@ export const getInventoryAvailabilityByProduct = async ({
   startDate,
   endDate,
   requestedQuantity = 1,
+  session = null,
 }) => {
   const dates = getDatesBetween(startDate, endDate);
   const productIds = products.map((product) => product?._id).filter(Boolean);
@@ -106,7 +110,7 @@ export const getInventoryAvailabilityByProduct = async ({
 
   if (!productIds.length) return availabilityByProductId;
 
-  const records = await Inventory.find({
+  const query = Inventory.find({
     inventoryType,
     itemId: { $in: productIds },
     date: {
@@ -115,9 +119,9 @@ export const getInventoryAvailabilityByProduct = async ({
     },
     isActive: true,
     isDeleted: { $ne: true },
-  })
-    .select("itemId total reserved blocked available date")
-    .lean();
+  }).select("itemId total reserved blocked available date");
+  if (session) query.session(session);
+  const records = await query.lean();
 
   const recordsByProductId = new Map();
   for (const record of records) {

@@ -52,6 +52,8 @@ const execute = async () => {
           notificationEmailUncertain: result?.notificationEmailDelivery?.uncertain || 0,
           notificationIntentsRecovered: result?.notificationIntentRecovery?.recovered || 0,
           notificationIntentsPending: result?.notificationIntentRecovery?.pending || 0,
+          monitoringScanned: result?.paymentMonitoring?.scanned || 0,
+          monitoringCases: result?.paymentMonitoring?.cases || 0,
         },
       });
     }

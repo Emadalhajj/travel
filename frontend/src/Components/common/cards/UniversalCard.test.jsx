@@ -61,3 +61,40 @@ test("keeps card actions isolated from navigation and supports keyboard activati
   fireEvent.keyDown(card, { key: "Enter" });
   expect(onNavigate).toHaveBeenCalledTimes(1);
 });
+
+test("renders icon-only view and map actions together", () => {
+  render(
+    <UniversalCard
+      title="فندق الاختبار"
+      onView={jest.fn()}
+      onEdit={jest.fn()}
+      showViewLabel={false}
+      mapUrl="https://www.google.com/maps/search/?api=1&query=21.4,39.8"
+      mapLabel="عرض على الخريطة"
+    />,
+  );
+
+  expect(screen.getByRole("button", { name: "view" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "عرض على الخريطة" }).textContent).toContain("عرض على الخريطة");
+});
+
+test("renders metadata in two-column detail tiles when requested", () => {
+  const { container } = render(
+    <UniversalCard
+      title="غرفة رباعية"
+      metaStyle="tiles"
+      meta={[
+        { key: "hotel", label: "الفندق: الصقور" },
+        { key: "type", label: "نوع السرير: رباعي" },
+        { key: "size", label: "المساحة: 234 م²" },
+        { key: "capacity", label: "السعة: البالغون 4 | الأطفال 1" },
+      ]}
+    />,
+  );
+
+  const metadata = container.querySelector(".grid.grid-cols-2");
+  expect(metadata).toBeTruthy();
+  expect(metadata.children).toHaveLength(4);
+  expect(metadata.textContent).toContain("نوع السرير: رباعي");
+  expect(metadata.textContent).not.toContain("نوع الغرفة: غرفة رباعية");
+});

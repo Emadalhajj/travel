@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import mongoose from "mongoose";
+import { MongoMemoryReplSet } from "mongodb-memory-server";
+import Visa from "../../models/visa-model.js";
+import Inventory from "../../models/inventory-model.js";
 
 import { assertDraftVisaInventoryContract } from "../../services/visas/visa-inventory-contract-service.js";
 import { createDraftInventoryHoldEnsurer } from "../../services/draft-bookings/draft-inventory-hold-service.js";
+import { buildInventoryRequirementsFromDraft } from "../../services/draft-bookings/draft-inventory-builder.js";
 
 const draftWithVisa = (overrides = {}) => ({
   _id: "draft-1",
@@ -113,5 +118,57 @@ test("hold orchestration validates Visa before building or creating a hold", asy
 
   await ensureHold({ draft: draftWithVisa(), idempotencyKey: "visa:draft-1" });
   assert.deepEqual(calls, ["assert:draft-1", "build", "hold"]);
+});
+
+test("hold orchestration passes its transaction session to visa validation", async () => {
+  const session = {};
+  let observedSession;
+  const ensureHold = createDraftInventoryHoldEnsurer({
+    assertVisaInventory: async (input) => { observedSession = input.session; return null; },
+    buildRequirements: () => ({ programReservation: null, inventoryReservations: [] }),
+  });
+  await ensureHold({ draft: draftWithVisa(), idempotencyKey: "visa:draft-1", session });
+  assert.equal(observedSession, session);
+});
+
+test("visa hold requirements use the validated availability period and quantity", () => {
+  const draft = draftWithVisa({
+    data: { selectedProducts: [{ type: "visa", productId: "507f1f77bcf86cd799439011" }], searchCriteria: { travelersCount: 2, startDate: "2030-01-10", endDate: "2030-01-13" } },
+  });
+  const visaInventory = { isAlwaysAvailable: false, startDate: "2030-01-10", endDate: "2030-01-13", quantity: 2 };
+  const reservations = buildInventoryRequirementsFromDraft({ draft, visaInventory }).inventoryReservations;
+  assert.equal(reservations.length, 1);
+  assert.equal(reservations[0].inventoryType, "visa");
+  assert.equal(reservations[0].quantity, 2);
+  assert.equal(reservations[0].startDate, visaInventory.startDate);
+  assert.equal(reservations[0].endDate, visaInventory.endDate);
+  assert.equal(buildInventoryRequirementsFromDraft({ draft, visaInventory: { isAlwaysAvailable: true } }).inventoryReservations.length, 0);
+});
+
+test("replica set: visa and inventory reads use the transaction snapshot", { timeout: 120000 }, async (context) => {
+  if (!process.env.TEST_MONGOD_BINARY) return context.skip("Set TEST_MONGOD_BINARY for the isolated replica set");
+  const replica = await MongoMemoryReplSet.create({ binary: { systemBinary: process.env.TEST_MONGOD_BINARY }, replSet: { count: 1 } });
+  let session;
+  try {
+    await mongoose.connect(replica.getUri(), { dbName: `visa_snapshot_${Date.now()}_${process.pid}` });
+    await Promise.all([Visa.init(), Inventory.init()]);
+    const visa = await Visa.create({ name: { ar: "تأشيرة", en: "Visa" }, description: { ar: "اختبار", en: "Test" }, duration: "30", validity: "30", price: 100, visaType: new mongoose.Types.ObjectId(), createdBy: new mongoose.Types.ObjectId(), isAlwaysAvailable: false });
+    await Inventory.create({ inventoryType: "visa", itemId: visa._id, date: new Date("2035-01-10T00:00:00.000Z"), total: 2, available: 2, isActive: true });
+    const draft = draftWithVisa({ data: { selectedProducts: [{ type: "visa", productId: visa._id }], searchCriteria: { startDate: "2035-01-10", endDate: "2035-01-11", travelersCount: 2 } } });
+    session = await mongoose.startSession();
+    session.startTransaction();
+    const before = await assertDraftVisaInventoryContract({ draft, session });
+    assert.equal(before.isAlwaysAvailable, false);
+    await Visa.updateOne({ _id: visa._id }, { $set: { isActive: false } });
+    await Inventory.updateOne({ inventoryType: "visa", itemId: visa._id }, { $set: { available: 0, reserved: 2 } });
+    const during = await assertDraftVisaInventoryContract({ draft, session });
+    assert.equal(during.availability.isAvailable, true);
+    await assert.rejects(() => assertDraftVisaInventoryContract({ draft }), (error) => error.message === "PRICING_PRODUCT_UNAVAILABLE");
+    await session.abortTransaction();
+  } finally {
+    if (session) await session.endSession();
+    await mongoose.disconnect();
+    await replica.stop();
+  }
 });
 

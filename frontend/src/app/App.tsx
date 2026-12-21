@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useEffect, useRef } from "react";
 import "./App.css";
-import { Navigate, Outlet, Route, Routes, useParams } from "react-router-dom";
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ToastContainer } from "react-toastify";
 import { useDispatch, useSelector } from "react-redux";
 
@@ -219,6 +219,9 @@ function LegacyAdminHotelRoomsRedirect(): React.ReactElement {
 
 function App() {
   const dispatch = useDispatch();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const sessionExpired = useSelector((state: any) => state.auth.sessionExpired);
   const bootstrapStatus = useSelector(
     (state: any) => state.auth.bootstrapStatus,
   );
@@ -241,6 +244,12 @@ function App() {
       bootstrapRetryAttempt.current = 0;
     }
   }, [bootstrapStatus, dispatch]);
+
+  useEffect(() => {
+    if (sessionExpired && location.pathname !== "/authpage") {
+      navigate("/authpage", { replace: true, state: { from: location.pathname + location.search, sessionExpired: true } });
+    }
+  }, [sessionExpired, location.pathname, location.search, navigate]);
 
   return (
     <Suspense fallback={<Loader />}>
@@ -304,6 +313,10 @@ function App() {
         <Route
           path="/services/extras"
           element={<PublicServiceCatalogPage serviceType="extras" />}
+        />
+        <Route
+          path="/cart"
+          element={<PublicServiceCatalogPage serviceType="extras" cartOnly />}
         />
         <Route
           element={

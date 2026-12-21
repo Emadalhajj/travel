@@ -3,6 +3,19 @@ import path from "node:path";
 const splitOrigins = (value = "") =>
   String(value).split(",").map((item) => item.trim()).filter(Boolean);
 
+// Explicit environment and provider pairing prevents a test flag, malformed
+// value, or staging configuration from enabling live payment collection.
+export const getFxCheckoutConfiguration = (env = process.env) => {
+  const appEnvironment = String(env.APP_ENV || "").trim().toLowerCase();
+  const providerEnvironment = String(env.FX_CHECKOUT_PROVIDER_ENVIRONMENT || "").trim();
+  const runtime = String(env.NODE_ENV || "").trim();
+  const validPair = (appEnvironment === "test" && runtime === "test" && providerEnvironment === "TEST") ||
+    (appEnvironment === "staging" && runtime === "production" && providerEnvironment === "TEST") ||
+    (appEnvironment === "production" && runtime === "production" && providerEnvironment === "LIVE");
+  return { enabled: env.FX_CHECKOUT_ENABLED === "true" && env.FX_CHECKOUT_CONFIG_REVIEWED === "true" && validPair,
+    providerEnvironment: validPair ? providerEnvironment : null };
+};
+
 export const getServiceDocumentStorageConfiguration = ({
   env = process.env,
   cwd = process.cwd(),

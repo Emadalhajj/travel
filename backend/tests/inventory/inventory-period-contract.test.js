@@ -1,12 +1,69 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import Hotel from "../../models/hotels/hotel-model.js";
+import RoomType from "../../models/hotels/roomType-model.js";
+import Inventory from "../../models/inventory-model.js";
+import { getInventoryPeriods } from "../../controllers/inventory/inventory-controller.js";
 
 import {
   buildContiguousInventoryPeriods,
   getDatesBetween,
+  findInventoryProductMatches,
   softDeleteAdminInventoryPeriod,
 } from "../../services/booking/inventory-service.js";
+
+test("inventory search resolves bilingual product names and keeps types separate", async () => {
+  let filter;
+  const model = { find: (query) => { filter = query; return { select: () => ({ lean: async () => [{ _id: "matched-room" }] }) }; } };
+  const hotelModel = { find: () => ({ select: () => ({ lean: async () => [] }) }) };
+  const result = await findInventoryProductMatches("غرفة.*", "roomType", { "room-types": { model } }, undefined, hotelModel);
+  assert.equal(result[0].inventoryType, "roomType");
+  assert.deepEqual(result[0].itemId.$in, ["matched-room"]);
+  assert.ok(filter.$or[0].nameAr.test("غرفة.*"));
+  assert.equal(filter.$or[1].nameEn.test("غرفة123"), false);
+  await findInventoryProductMatches("DELUXE", "roomType", { "room-types": { model } }, undefined, hotelModel);
+  assert.ok(filter.$or[1].nameEn.test("deluxe room"));
+});
+
+test("inventory search includes rooms of hotels matching Arabic or English names", async () => {
+  const hotels = [{ _id: "hotel-1", nameAr: "فندق النور", nameEn: "Al Noor Hotel" }];
+  let roomQuery;
+  const hotelModel = { find: (query) => ({ select: () => ({ lean: async () => hotels.filter((hotel) => query.$or.some((condition) => Object.entries(condition).some(([field, pattern]) => pattern.test(hotel[field])))) }) }) };
+  const roomModel = { find: (query) => { roomQuery = query; return { select: () => ({ lean: async () => [{ _id: "room-1" }] }) }; } };
+  for (const search of ["النور", "noor"]) {
+    const result = await findInventoryProductMatches(search, "roomType", { "room-types": { model: roomModel } }, undefined, hotelModel);
+    assert.deepEqual(roomQuery.$or[2].hotel.$in, ["hotel-1"]);
+    assert.deepEqual(result, [{ inventoryType: "roomType", itemId: { $in: ["room-1"] } }]);
+  }
+});
+
+test("hotel search combines with inventory type, item, dates and pagination", async () => {
+  const originalHotelFind = Hotel.find;
+  const originalRoomFind = RoomType.find;
+  const originalInventoryFind = Inventory.find;
+  let inventoryFilter;
+  const chain = (rows) => ({ select() { return this; }, sort() { return this; }, populate() { return this; }, lean: async () => rows });
+  try {
+    Hotel.find = () => chain([{ _id: "hotel-1" }]);
+    RoomType.find = (query) => chain(query.$or ? [{ _id: "room-1" }] : []);
+    Inventory.find = (filter) => { inventoryFilter = filter; return chain([]); };
+    const response = await new Promise((resolve, reject) => {
+      getInventoryPeriods({ query: { search: "hotel", inventoryType: "roomType", itemId: "room-1", startDate: "2026-01-01", endDate: "2026-01-05", page: "2", limit: "1" } }, { status() { return this; }, json: resolve }, reject);
+    });
+    assert.equal(inventoryFilter.inventoryType, "roomType");
+    assert.equal(inventoryFilter.itemId, "room-1");
+    assert.deepEqual(inventoryFilter.$or, [{ inventoryType: "roomType", itemId: { $in: ["room-1"] } }]);
+    assert.equal(dateKey(inventoryFilter.date.$gte), "2026-1-1");
+    assert.equal(dateKey(inventoryFilter.date.$lt), "2026-1-5");
+    assert.equal(response.page, 2);
+    assert.equal(response.limit, 1);
+  } finally {
+    Hotel.find = originalHotelFind;
+    RoomType.find = originalRoomFind;
+    Inventory.find = originalInventoryFind;
+  }
+});
 
 const localDate = (day) => new Date(2026, 0, day);
 const dateKey = (value) => {
@@ -59,6 +116,22 @@ test("non-contiguous inventory days produce separate periods", () => {
       { startDate: dateKey(localDate(4)), endDate: dateKey(localDate(6)), daysCount: 2 },
     ],
   );
+});
+
+test("adjacent periods with identical quantities keep separate identities", () => {
+  const periods = buildContiguousInventoryPeriods([
+    row(1, { periodId: "first" }), row(2, { periodId: "first" }),
+    row(3, { periodId: "second" }), row(4, { periodId: "second" }),
+  ]);
+  assert.deepEqual(periods.map((period) => period.daysCount), [2, 2]);
+});
+
+test("period synthetic keys remain unique when resource identifiers contain separators", () => {
+  const periods = buildContiguousInventoryPeriods([
+    row(1, { inventoryType: "room-Type", itemId: "a-b" }),
+    row(1, { inventoryType: "room", itemId: "Type-a-b" }),
+  ]);
+  assert.equal(new Set(periods.map(({ rowKey }) => rowKey)).size, 2);
 });
 
 const createDeleteModel = (records) => {

@@ -310,6 +310,8 @@ export const createInventoryHoldServiceLayer = ({
     idempotencyKey,
     draftBooking = null,
     paymentTransaction = null,
+    paymentGroupKey = null,
+    rejectExpiredReuse = false,
     user = null,
     programReservation = null,
     inventoryReservations = [],
@@ -319,6 +321,12 @@ export const createInventoryHoldServiceLayer = ({
   }) => {
     const key = String(idempotencyKey || "").trim();
     if (!key) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", 400, "idempotencyKey");
+    if (paymentGroupKey && !draftBooking) throw new AppError("DRAFT_BOOKING_REQUIRED", 400, "draftBooking");
+    if (paymentGroupKey && rejectExpiredReuse) {
+      let previousQuery = HoldModel.findOne({ draftBooking, paymentGroupKey, isActive: false });
+      if (session) previousQuery = previousQuery.session(session);
+      if (await previousQuery) throw new AppError("PAYMENT_HOLD_MISMATCH", 409, "inventoryHold");
+    }
 
     const resources = normalizeResources({ programReservation, inventoryReservations });
     if (!resources.programReservation && resources.inventoryReservations.length === 0) {
@@ -337,6 +345,7 @@ export const createInventoryHoldServiceLayer = ({
         isActive: true,
         draftBooking,
         paymentTransaction,
+        paymentGroupKey,
         user,
         status: INVENTORY_HOLD_STATUSES.CREATING,
         ...resources,
@@ -345,10 +354,14 @@ export const createInventoryHoldServiceLayer = ({
     } catch (error) {
       if (error?.code !== 11000) throw error;
       const existing = await waitForConcurrentHold(key, session);
+      if (paymentGroupKey && existing && (String(existing.draftBooking || "") !== String(draftBooking) || existing.paymentGroupKey !== paymentGroupKey)) {
+        throw new AppError("INVENTORY_HOLD_IN_PROGRESS", 409, "idempotencyKey");
+      }
       if (
         existing?.status === INVENTORY_HOLD_STATUSES.HELD &&
         new Date(existing.expiresAt) <= now()
       ) {
+        if (rejectExpiredReuse) throw new AppError("PAYMENT_HOLD_MISMATCH", 409, "inventoryHold");
         await releaseHold({
           holdId: existing._id,
           reason: "expired_before_checkout_reuse",
@@ -360,6 +373,8 @@ export const createInventoryHoldServiceLayer = ({
           idempotencyKey: key,
           draftBooking,
           paymentTransaction,
+          paymentGroupKey,
+          rejectExpiredReuse,
           user,
           programReservation,
           inventoryReservations,
@@ -506,13 +521,16 @@ export const createInventoryHoldServiceLayer = ({
     holdId = null,
     draftBooking = null,
     paymentTransaction = null,
+    paymentGroupKey = null,
     allowExpired = false,
     session = null,
   }) => {
     const filter = {};
+    if (paymentGroupKey && !draftBooking) throw new AppError("DRAFT_BOOKING_REQUIRED", 400, "draftBooking");
     if (holdId) filter._id = holdId;
     if (draftBooking) filter.draftBooking = draftBooking;
-    if (paymentTransaction) filter.paymentTransaction = paymentTransaction;
+    if (paymentGroupKey) filter.paymentGroupKey = paymentGroupKey;
+    else if (paymentTransaction) filter.paymentTransaction = paymentTransaction;
 
     let holdQuery = HoldModel.findOne(filter);
     if (session) holdQuery = holdQuery.session(session);

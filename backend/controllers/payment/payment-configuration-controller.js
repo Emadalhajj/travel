@@ -29,7 +29,34 @@ import {
   updatePaymentConfigurationService,
   updatePaymentConfigurationStatusService,
   deletePaymentConfigurationService,
+  getPaymentCurrencySettingsService,
+  updatePaymentCurrencySettingsService,
+  listPaymentExchangeRatesService,
+  savePaymentExchangeRateService,
 } from "../../services/payment/payment-configuration-service.js";
+
+export const listPaymentExchangeRates = asyncHandler(async (_req, res) => {
+  res.status(200).json({ success: true, data: await listPaymentExchangeRatesService() });
+});
+
+export const createPaymentExchangeRate = asyncHandler(async (req, res) => {
+  const data = await savePaymentExchangeRateService({ input: req.body, userId: req.user?._id, req });
+  res.status(201).json({ success: true, data });
+});
+
+export const updatePaymentExchangeRateStatus = asyncHandler(async (req, res) => {
+  const data = await savePaymentExchangeRateService({ rateId: req.params.rateId, input: req.body, userId: req.user?._id, req });
+  res.status(200).json({ success: true, data });
+});
+
+export const getPaymentCurrencySettings = asyncHandler(async (_req, res) => {
+  res.status(200).json({ success: true, data: await getPaymentCurrencySettingsService() });
+});
+
+export const updatePaymentCurrencySettings = asyncHandler(async (req, res) => {
+  const data = await updatePaymentCurrencySettingsService({ enabledCurrencies: req.body?.enabledCurrencies, defaultCurrency: req.body?.defaultCurrency, userId: req.user?._id, req });
+  res.status(200).json({ success: true, data });
+});
 
 /*
 =====================================================

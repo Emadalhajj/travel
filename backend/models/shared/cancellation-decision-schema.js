@@ -16,6 +16,11 @@ const cancellationBreakdownSchema = new mongoose.Schema({
   refundableAmount: { type: Number, min: 0, required: true },
   retainedAmount: { type: Number, min: 0, required: true },
   currency: { type: String, enum: SUPPORTED_CURRENCIES, required: true },
+  originalCurrency: { type: String, enum: SUPPORTED_CURRENCIES },
+  originalGrossPaid: { type: Number, min: 0 },
+  originalRefundableAmount: { type: Number, min: 0 },
+  alreadyRefundedAmount: { type: Number, min: 0 },
+  remainingRefundableAmount: { type: Number, min: 0 },
 }, { _id: false, strict: true });
 
 export const cancellationDecisionSchema = new mongoose.Schema({

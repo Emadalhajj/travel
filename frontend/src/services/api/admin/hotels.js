@@ -21,6 +21,6 @@ export const apiUpdateRoomType = (id, data) =>
 export const apiDeleteRoomType = (id) => api.delete(`/room-types/${id}`);
 
 // get roomtype by hotel id
-export const apiGetRoomTypesByHotelId = (hotelId) =>
-  api.get(`/hotel/${hotelId}/room-types`);
+export const apiGetRoomTypesByHotelId = (hotelId, params) =>
+  api.get(`/hotel/${hotelId}/room-types`, { params });
 export const apiToggleRoomType = (id) => api.patch(`/room-types/toggle/${id}`);

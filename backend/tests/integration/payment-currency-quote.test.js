@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import mongoose from "mongoose";
+import { MongoMemoryReplSet } from "mongodb-memory-server";
+import Hotel from "../../models/hotels/hotel-model.js";
+import RoomType from "../../models/hotels/roomType-model.js";
+import DraftBooking from "../../models/draft-bookings/draft-booking-model.js";
+import PaymentCurrencySettings from "../../models/payments/payment-currency-settings-model.js";
+import { buildAuthoritativeDraftQuote } from "../../services/pricing/draft-pricing-service.js";
+import { createDraftPaymentCurrencyQuoteService, acceptDraftPaymentCurrencyQuoteService } from "../../services/draft-bookings/draft-booking-service.js";
+import { assertUsablePaymentCurrencyQuote } from "../../services/payment/initialize-public-payment-service.js";
+
+test("FX quote snapshot, acceptance, version conflicts, expiry and SAR regression", { timeout: 120000 }, async (t) => {
+  if (!process.env.TEST_MONGOD_BINARY) return t.skip("TEST_MONGOD_BINARY is required");
+  const replica = await MongoMemoryReplSet.create({ binary: { systemBinary: process.env.TEST_MONGOD_BINARY }, replSet: { count: 1 }, instanceOpts: [{ launchTimeout: 60000 }] });
+  try {
+    await mongoose.connect(replica.getUri(), { dbName: `tr_test_fx_quote_${Date.now()}_${process.pid}` });
+    const userId = new mongoose.Types.ObjectId();
+    const hotel = await Hotel.create({ nameAr: "فندق", nameEn: "Test Hotel", location: { city: { ar: "مكة", en: "Makkah" } }, isActive: true });
+    const room = await RoomType.create({ hotel: hotel._id, nameAr: "غرفة", nameEn: "Room", capacity: { maxAdults: 2, maxChildren: 0 }, totalRooms: 6, pricing: { basePrice: 100, currency: "SAR" }, isActive: true });
+    const draft = await DraftBooking.create({ bookingContext: "SERVICE", serviceType: "ACCOMMODATION", user: userId, customer: { name: "Test", phone: "0500000000" }, travelers: [{ travelerId: "adult-1", fullName: "Test", passengerCategory: "adult" }], hotel: { hotelId: hotel._id, roomTypeId: room._id, checkIn: new Date(2030, 9, 2), checkOut: new Date(2030, 9, 3), nights: 1, roomsCount: 1, adults: 1 }, status: "draft" });
+    draft.pricing = await buildAuthoritativeDraftQuote({ draft });
+    await draft.save();
+    const settings = await PaymentCurrencySettings.create({ _id: "global", enabledCurrencies: ["SAR", "USD"], defaultCurrency: "SAR", exchangeRates: [{ fromCurrency: "SAR", toCurrency: "USD", rate: mongoose.Types.Decimal128.fromString("0.25"), source: "MANUAL", sourceReference: "test", validFrom: new Date(Date.now() - 1000), validUntil: new Date(Date.now() + 600000), isActive: true }] });
+    const args = { draftId: draft._id, userId, expectedVersion: draft.__v, paymentCurrency: "USD" };
+    const outcomes = await Promise.allSettled([createDraftPaymentCurrencyQuoteService(args), createDraftPaymentCurrencyQuoteService(args)]);
+    assert.equal(outcomes.filter((x) => x.status === "fulfilled").length, 1);
+    let quoted = outcomes.find((x) => x.status === "fulfilled").value;
+    assert.equal(quoted.paymentCurrencyQuote.totalMinorUnits, "2500");
+    assert.equal(quoted.pricing.total, 100);
+    settings.exchangeRates[0].isActive = false;
+    settings.exchangeRates.push({ fromCurrency: "SAR", toCurrency: "USD", rate: mongoose.Types.Decimal128.fromString("0.5"), source: "MANUAL", sourceReference: "replacement", validFrom: new Date(Date.now() - 1000), validUntil: new Date(Date.now() + 600000), isActive: true });
+    await settings.save();
+    quoted = await acceptDraftPaymentCurrencyQuoteService({ draftId: draft._id, userId, expectedVersion: quoted.__v, accepted: true, fingerprint: quoted.paymentCurrencyQuote.fingerprint });
+    assert.equal(quoted.paymentCurrencyQuote.totalMinorUnits, "2500");
+    assert.ok(quoted.paymentCurrencyQuote.acceptedAt);
+    assert.throws(() => assertUsablePaymentCurrencyQuote({ draft: quoted, userId, pricing: quoted.pricing }), ({ code }) => code === "PAYMENT_CURRENCY_MISMATCH");
+    assert.equal((await PaymentCurrencySettings.findById("global")).exchangeRates.length, 2);
+    const newQuote = await createDraftPaymentCurrencyQuoteService({ ...args, expectedVersion: quoted.__v });
+    assert.equal(newQuote.paymentCurrencyQuote.totalMinorUnits, "5000");
+    assert.equal(newQuote.paymentCurrencyQuote.acceptedAt, null);
+    await assert.rejects(() => acceptDraftPaymentCurrencyQuoteService({ draftId: draft._id, userId, expectedVersion: newQuote.__v, accepted: true, fingerprint: quoted.paymentCurrencyQuote.fingerprint }), ({ code }) => code === "PRICE_CHANGED");
+    await DraftBooking.updateOne({ _id: draft._id }, { $set: { "paymentCurrencyQuote.validUntil": new Date(Date.now() - 1000) } });
+    await assert.rejects(() => acceptDraftPaymentCurrencyQuoteService({ draftId: draft._id, userId, expectedVersion: newQuote.__v, accepted: true, fingerprint: newQuote.paymentCurrencyQuote.fingerprint }), ({ code }) => code === "PRICE_CHANGED");
+    const sar = await createDraftPaymentCurrencyQuoteService({ ...args, expectedVersion: newQuote.__v, paymentCurrency: "SAR" });
+    assert.equal(sar.paymentCurrencyQuote.totalMinorUnits, "10000");
+    assert.equal(sar.paymentCurrencyQuote.acceptedAt, null);
+    assert.throws(() => assertUsablePaymentCurrencyQuote({ draft: sar, userId, pricing: sar.pricing }), ({ code }) => code === "PRICE_CHANGED");
+    const acceptedSar = await acceptDraftPaymentCurrencyQuoteService({ draftId: draft._id, userId, expectedVersion: sar.__v, accepted: true, fingerprint: sar.paymentCurrencyQuote.fingerprint });
+    assert.doesNotThrow(() => assertUsablePaymentCurrencyQuote({ draft: acceptedSar, userId, pricing: acceptedSar.pricing }));
+    assert.throws(() => assertUsablePaymentCurrencyQuote({ draft: acceptedSar, userId, pricing: acceptedSar.pricing, now: new Date(Date.now() + 1000000) }), ({ code }) => code === "PRICE_CHANGED");
+    assert.doesNotThrow(() => assertUsablePaymentCurrencyQuote({ draft: { paymentCurrencyQuote: null }, userId, pricing: acceptedSar.pricing }));
+  } finally { await mongoose.disconnect(); await replica.stop(); }
+});

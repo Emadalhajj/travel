@@ -1,29 +1,29 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useEffect, useState } from "react";
 
 const mockMap = {
-  invalidateSize: jest.fn(),
   fitBounds: jest.fn(),
+  setCenter: jest.fn(),
+  setZoom: jest.fn(),
   setView: jest.fn(),
+  on: jest.fn(),
+  off: jest.fn(),
+  addListener: jest.fn(() => ({ remove: jest.fn() })),
 };
+const mockMarkers = [];
+const mockGeocode = jest.fn();
 
-jest.mock("leaflet", () => ({
-  __esModule: true,
-  default: { icon: jest.fn(() => ({})) },
-}));
+jest.mock("leaflet", () => ({ __esModule: true, default: { icon: jest.fn(() => ({})) } }));
 jest.mock("react-leaflet", () => ({
-  MapContainer: ({ children }) => (
-    <div data-testid="leaflet-map">{children}</div>
-  ),
+  MapContainer: ({ children }) => <div data-testid="leaflet-map">{children}</div>,
   TileLayer: () => null,
-  Marker: ({ children, position }) => (
-    <div data-testid="leaflet-marker" data-position={JSON.stringify(position)}>
-      {children}
-    </div>
-  ),
+  Marker: ({ children, position }) => {
+    const [active, setActive] = require("react").useState(false);
+    return <div data-testid="leaflet-marker" data-position={JSON.stringify(position)} onMouseEnter={() => setActive(true)} onClick={() => setActive(true)}>{active && children}</div>;
+  },
   Popup: ({ children }) => <div>{children}</div>,
+  Tooltip: ({ children }) => <div>{children}</div>,
   useMap: () => mockMap,
-  useMapEvents: jest.fn(),
 }));
 
 import HotelMap, {
@@ -38,6 +38,15 @@ let originalRequestFullscreen;
 let originalExitFullscreen;
 
 beforeEach(() => {
+  mockMarkers.length = 0;
+  window.google = { maps: {
+    Map: jest.fn(() => mockMap),
+    Marker: jest.fn(function Marker(options) { this.options = options; this.handlers = {}; this.addListener = (event, handler) => { this.handlers[event] = handler; }; this.setMap = jest.fn(); mockMarkers.push(this); }),
+    LatLngBounds: jest.fn(function LatLngBounds() { this.extend = jest.fn(); }),
+    Geocoder: jest.fn(function Geocoder() { this.geocode = mockGeocode; }),
+    event: { clearInstanceListeners: jest.fn() },
+    Animation: { DROP: 1 },
+  } };
   fullscreenElement = null;
   originalRequestFullscreen = Element.prototype.requestFullscreen;
   originalExitFullscreen = document.exitFullscreen;
@@ -66,6 +75,7 @@ afterEach(() => {
   delete document.fullscreenElement;
 
   global.fetch = originalFetch;
+  delete window.google;
   jest.clearAllMocks();
 });
 
@@ -103,6 +113,25 @@ test("validates coordinates and accepts Google place coordinates before camera c
   expect(
     extractGoogleMapCoordinates("https://maps.app.goo.gl/example"),
   ).toBeNull();
+});
+
+test("falls back to the OpenStreetMap canvas if Google Maps has no configured key", async () => {
+  const key = process.env.REACT_APP_GOOGLE_MAPS_API_KEY;
+  delete process.env.REACT_APP_GOOGLE_MAPS_API_KEY;
+  delete window.google;
+  try {
+    render(<HotelMap onPick={jest.fn()} isArabic={false} />);
+    expect(await screen.findByTestId("leaflet-map")).toBeTruthy();
+  } finally {
+    if (key !== undefined) process.env.REACT_APP_GOOGLE_MAPS_API_KEY = key;
+  }
+});
+
+test("falls back to the OpenStreetMap canvas after a Google Maps authentication error", async () => {
+  render(<HotelMap onPick={jest.fn()} isArabic={false} />);
+  await waitFor(() => expect(window.google.maps.Map).toHaveBeenCalled());
+  act(() => window.dispatchEvent(new Event("travel-google-maps-auth-error")));
+  expect(await screen.findByTestId("leaflet-map")).toBeTruthy();
 });
 
 test("search inside a parent form does not submit the hotel form", () => {
@@ -201,26 +230,42 @@ test("Escape in fullscreen does not close the parent modal", async () => {
   expect(screen.getByTestId("parent-modal")).toBeTruthy();
 });
 
-test("explicit Nominatim search shows selectable results", async () => {
+test("Google geocoding search shows selectable results", async () => {
   const onPick = jest.fn();
-  global.fetch = jest.fn().mockResolvedValue({
-    ok: true,
-    json: async () => [
-      { display_name: "Makkah", lat: "21.4225", lon: "39.8262" },
-    ],
-  });
+  mockGeocode.mockResolvedValue({ results: [{ formatted_address: "Makkah", geometry: { location: { lat: () => 21.4225, lng: () => 39.8262 } } }] });
   render(<HotelMap onPick={onPick} isArabic={false} />);
   const input = screen.getByRole("textbox", { name: "Search hotel location" });
   fireEvent.change(input, { target: { value: "Makkah" } });
-  expect(global.fetch).not.toHaveBeenCalled();
+  expect(mockGeocode).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   const result = await screen.findByRole("option", { name: "Makkah" });
-  expect(global.fetch).toHaveBeenCalledWith(
-    expect.stringContaining("nominatim.openstreetmap.org/search"),
-    expect.objectContaining({ signal: expect.any(Object) }),
-  );
+  expect(mockGeocode).toHaveBeenCalledWith({ address: "Makkah", language: "en" });
   fireEvent.click(result);
   expect(onPick).toHaveBeenCalledWith({ lat: 21.4225, lng: 39.8262 });
+});
+
+test("falls back to address search when Google Maps is unavailable", async () => {
+  const onPick = jest.fn();
+  const key = process.env.REACT_APP_GOOGLE_MAPS_API_KEY;
+  delete process.env.REACT_APP_GOOGLE_MAPS_API_KEY;
+  delete window.google;
+  global.fetch = jest.fn().mockResolvedValue({
+    ok: true,
+    json: jest.fn().mockResolvedValue([
+      { display_name: "Makkah, Saudi Arabia", lat: "21.4225", lon: "39.8262" },
+    ]),
+  });
+  try {
+    render(<HotelMap onPick={onPick} isArabic={false} />);
+    const input = screen.getByRole("textbox", { name: "Search hotel location" });
+    fireEvent.change(input, { target: { value: "Makkah" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const result = await screen.findByRole("option", { name: "Makkah, Saudi Arabia" });
+    fireEvent.click(result);
+    expect(onPick).toHaveBeenCalledWith({ lat: 21.4225, lng: 39.8262 });
+  } finally {
+    if (key !== undefined) process.env.REACT_APP_GOOGLE_MAPS_API_KEY = key;
+  }
 });
 
 test("typing in the search field does not recenter the map", () => {
@@ -248,18 +293,8 @@ test("renders every eligible public hotel and excludes invalid coordinates", () 
     />,
   );
   const markers = screen.getAllByTestId("leaflet-marker");
-  expect(markers).toHaveLength(2);
-  expect(markers.map((item) => JSON.parse(item.dataset.position))).toEqual([
-    [21.4, 39.8],
-    [21.5, 39.9],
-  ]);
-  expect(mockMap.fitBounds).toHaveBeenCalledWith(
-    [
-      [21.4, 39.8],
-      [21.5, 39.9],
-    ],
-    expect.any(Object),
-  );
+  expect(markers.map((item) => JSON.parse(item.dataset.position))).toEqual([[21.4, 39.8], [21.5, 39.9]]);
+  expect(mockMap.fitBounds).toHaveBeenCalled();
 });
 
 test("creates a Google Maps link from exact saved coordinates, not the camera center", () => {
@@ -276,20 +311,25 @@ test("creates a Google Maps link from exact saved coordinates, not the camera ce
   expect(link.getAttribute("rel")).toContain("noopener");
 });
 
-test("public hotel markers expose individual Google Maps links", () => {
+test("hover and click display hotel cards and details", () => {
+  const onDetails = jest.fn();
   render(
     <HotelMap
       isArabic={false}
+      onDetails={onDetails}
       hotels={[
         { id: "a", nameEn: "Hotel A", coordinates: { lat: 21.4, lng: 39.8 } },
         { id: "b", nameEn: "Hotel B", coordinates: { lat: 21.5, lng: 39.9 } },
       ]}
     />,
   );
-  const links = screen.getAllByRole("link", { name: "Open in Google Maps" });
-  expect(links).toHaveLength(2);
-  expect(links[0].getAttribute("href")).toContain("query=21.4%2C39.8");
-  expect(links[1].getAttribute("href")).toContain("query=21.5%2C39.9");
+  const markers = screen.getAllByTestId("leaflet-marker");
+  fireEvent.mouseEnter(markers[0]);
+  expect(screen.getAllByText("Hotel A").length).toBeGreaterThan(0);
+  fireEvent.click(markers[1]);
+  expect(screen.getAllByText("Hotel B").length).toBeGreaterThan(0);
+  fireEvent.click(screen.getAllByRole("button", { name: "View details" })[1]);
+  expect(onDetails).toHaveBeenCalledWith(expect.objectContaining({ id: "b" }));
 });
 
 test("copies the saved location link when native sharing is unavailable", async () => {
@@ -320,7 +360,7 @@ test("copies the saved location link when native sharing is unavailable", async 
         "https://www.google.com/maps/search/?api=1&query=21.4232245%2C39.8190541",
       ),
     );
-    expect(screen.getByRole("status").textContent).toContain(
+    expect((await screen.findByRole("status")).textContent).toContain(
       "تم نسخ رابط الموقع",
     );
   } finally {

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert } from "react-bootstrap";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate, useParams } from "react-router-dom";
@@ -14,6 +14,8 @@ import BookingProgressTimeline, {
   customPackageSteps,
 } from "../../../Components/shared/booking/BookingProgressTimeline";
 import BookingPartyDetailsForm from "../../../Components/shared/booking/BookingPartyDetailsForm";
+import DraftBookingSummaryCard from "../../../Components/shared/draft-bookings/DraftBookingSummaryCard";
+import { apiResumeDraftBooking } from "../../../services/api/public/bookingApi";
 import BookingWizardNavigation from "../../../Components/shared/booking-wizard/BookingWizardNavigation";
 import {
   ensurePublicDraftBooking,
@@ -36,6 +38,8 @@ export default function PublicBookingPartyPage() {
   const loading = useSelector(selectPublicDraftLoading);
   const submitLoading = useSelector(selectPublicBookingSubmitLoading);
   const error = useSelector(selectPublicDraftError);
+  const repricedDraft = useRef(null);
+  const [pricingRefreshError, setPricingRefreshError] = useState(false);
 
   const party = useDraftBookingPartyForm({
     draftId,
@@ -48,6 +52,15 @@ export default function PublicBookingPartyPage() {
     if (draftId) dispatch(ensurePublicDraftBooking(draftId));
   }, [dispatch, draftId]);
 
+  useEffect(() => {
+    if (!draftId || String(draftBooking?._id || "") !== String(draftId) || Number(draftBooking?.pricing?.version) === 2 || repricedDraft.current === draftId) return;
+    repricedDraft.current = draftId;
+    setPricingRefreshError(false);
+    apiResumeDraftBooking(draftId).then(() => dispatch(ensurePublicDraftBooking(draftId, { force: true }))).then((result) => {
+      if (result?.meta?.requestStatus === "rejected") setPricingRefreshError(true);
+    }).catch(() => setPricingRefreshError(true));
+  }, [dispatch, draftId, draftBooking]);
+
   const handleBack = () => {
     if (party.isExternalFlight) {
       navigate("/services/flights");
@@ -59,12 +72,12 @@ export default function PublicBookingPartyPage() {
       TRANSPORT: "/services/transports",
       VISA: "/services/visas",
       ZIYARAT: "/services/ziyarats",
-      EXTRA_SERVICE: "/services/extras",
+      EXTRA_SERVICE: "/cart",
     };
     if (serviceRoutes[party.serviceType]) {
       const route = serviceRoutes[party.serviceType];
       navigate(
-        party.serviceType === "ACCOMMODATION"
+        ["ACCOMMODATION", "EXTRA_SERVICE"].includes(party.serviceType)
           ? `${route}?draftId=${encodeURIComponent(draftId)}`
           : route,
       );
@@ -143,15 +156,15 @@ export default function PublicBookingPartyPage() {
             <p className="mb-1 fw-semibold">
               {t(
                 "readyPackageCapacityReached",
-                "لا يمكن إضافة معتمر جديد لأن السعة المتاحة للبرنامج وصلت إلى الحد الأقصى.",
+                isArabic ? "لا يمكن إضافة معتمر جديد لأن السعة المتاحة للبرنامج وصلت إلى الحد الأقصى." : "No additional pilgrim can be added because the program has reached its available capacity.",
               )}
             </p>
             <p className="mb-0 small">
-              {t("availableCapacity", "السعة المتاحة")}: {party.availableSeats}
+              {t("availableCapacity", isArabic ? "السعة المتاحة" : "Available capacity")}: {party.availableSeats}
               {" — "}
               {party.bookingType === "UMRAH"
-                ? t("currentTravelersCount", "عدد المعتمرين الحالي")
-                : t("currentTravelersCount", "عدد المسافرين الحالي")}: {party.travelersCount}
+                ? t("currentTravelersCount", isArabic ? "عدد المعتمرين الحالي" : "Current pilgrims")
+                : t("currentTravelersCount", isArabic ? "عدد المسافرين الحالي" : "Current travelers")}: {party.travelersCount}
             </p>
           </Alert>
         )}
@@ -169,6 +182,11 @@ export default function PublicBookingPartyPage() {
           />
         </div>
       </PublicSectionCard>
+
+      {String(draftBooking?._id || "") === String(draftId || "") && <div className="mt-6">
+        {pricingRefreshError && <div role="alert">{isArabic ? "تعذر تحديث الأسعار. أعد تحميل الصفحة للمحاولة مجددًا." : "Unable to refresh prices. Reload the page to try again."}</div>}
+        <DraftBookingSummaryCard title={isArabic ? "ملخص الحجز" : "Booking Summary"} pricing={draftBooking.pricing || null} draftBooking={draftBooking} isArabic={isArabic} />
+      </div>}
 
       <ConfirmDialog
         show={party.showSaveConfirmation}

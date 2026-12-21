@@ -4,6 +4,7 @@ import {
   apiGetCoreAnalytics,
   apiGetExtendedAnalytics,
   apiGetReportsOverview,
+  apiGetPaymentsReport,
   apiGetSalesAttributionDetails,
 } from "../../../services/api/admin/reports";
 
@@ -11,6 +12,7 @@ let mockLanguage = "en";
 jest.mock("react-i18next", () => ({ useTranslation: () => ({ i18n: { language: mockLanguage } }) }));
 jest.mock("../../../services/api/admin/reports", () => ({
   apiGetReportsOverview: jest.fn(),
+  apiGetPaymentsReport: jest.fn(),
   apiGetCoreAnalytics: jest.fn(),
   apiGetExtendedAnalytics: jest.fn(),
   apiGetSalesAttributionDetails: jest.fn(),
@@ -37,6 +39,7 @@ jest.mock("../../../Components/admin/reports/ReportKpiCard", () => ({ label, val
 beforeEach(() => {
   mockLanguage = "en";
   apiGetReportsOverview.mockReset();
+  apiGetPaymentsReport.mockReset();
   apiGetCoreAnalytics.mockReset();
   apiGetExtendedAnalytics.mockReset();
   apiGetSalesAttributionDetails.mockReset();
@@ -90,6 +93,18 @@ const mockOverview = () => ({ data: { data: {
   bankTransfers: { pendingReview: 0 },
   reports: { bookings: operationalBookings, payments: { byMethod: [], transactions: {} }, programs: [] },
 } } });
+
+test("admin can display a booking reconciliation without assuming settlement currency", async () => {
+  apiGetReportsOverview.mockResolvedValue(mockOverview());
+  apiGetPaymentsReport.mockResolvedValue({ data: { data: { status: "REVIEW_REQUIRED", serviceCurrencies: ["SAR", "USD"], paymentCurrency: "SAR", captured: 475, refunded: 100, pendingRefund: 0, findings: [{ code: "PROVIDER_SETTLEMENT_EVIDENCE_MISSING" }] } } });
+  render(<AdminReportsPage />);
+  const input = screen.getByLabelText("Booking ID");
+  fireEvent.change(input, { target: { value: "507f1f77bcf86cd799439011" } });
+  fireEvent.submit(input.closest("form"));
+  expect(await screen.findByText("PROVIDER_SETTLEMENT_EVIDENCE_MISSING")).not.toBeNull();
+  expect(screen.getByText(/Unavailable from authenticated evidence/)).not.toBeNull();
+  expect(apiGetPaymentsReport).toHaveBeenCalledWith({ reconciliationBookingId: "507f1f77bcf86cd799439011" });
+});
 
 test("consumes currency-aware financial metrics and shows historical quality", async () => {
   apiGetReportsOverview.mockResolvedValue(mockOverview());

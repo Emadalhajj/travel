@@ -20,29 +20,6 @@ const normalizeDate = (d) => {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 };
 
-const datesOverlap = (a, b) => {
-  // weekend + weekend
-  if (a.periodType === "weekend" && b.periodType === "weekend") {
-    return a.days.some((day) => b.days?.includes(day));
-  }
-
-  // weekend + seasonal/holiday/custom → لا تداخل (weekend دائم)
-  if (a.periodType === "weekend" || b.periodType === "weekend") {
-    return false;
-  }
-
-  // ✅ التداخل الحقيقي فقط: < (بدون =)
-  const startA = normalizeDate(a.startDate)?.getTime();
-  const endA = normalizeDate(a.endDate)?.getTime();
-  const startB = normalizeDate(b.startDate)?.getTime();
-  const endB = normalizeDate(b.endDate)?.getTime();
-
-  if (!startA || !endA || !startB || !endB) return false;
-
-  // ✅ تداخل = startA < endB && startB < endA
-  // ✅ تلامس = endA === startB || endB === startA → false (لا تداخل)
-  return startA < endB && startB < endA;
-};
 // ==================== Validation Functions ====================
 
 export const validatePricingPeriods = (periods, useArabic = true) => {
@@ -83,19 +60,6 @@ export const validatePricingPeriods = (periods, useArabic = true) => {
       }
     }
 
-    // ✅ التحقق من التداخل مع كل الفترات الأخرى
-    for (let j = i + 1; j < periods.length; j++) {
-      const other = periods[j];
-
-      if (!datesOverlap(period, other)) continue;
-
-      // ❌ رفض: تداخل حقيقي فقط
-      errors.push(
-        useArabic
-          ? `خطأ: فترة "${period.nameAr}" (${period.periodType}) و "${other.nameAr}" (${other.periodType}) متداخلتان`
-          : `Error: Period "${period.nameEn}" (${period.periodType}) and "${other.nameEn}" (${other.periodType}) overlap`,
-      );
-    }
   }
 
   return errors;
@@ -278,7 +242,7 @@ export const createRoomTypeSchema = ({ req, isArabic } = {}) => {
         nameAr: Joi.string().allow("", null).optional(),
         nameEn: Joi.string().allow("", null).optional(),
         startDate: Joi.date().required(),
-        endDate: Joi.date().required(),
+        endDate: Joi.date().min(Joi.ref("startDate")).required(),
         isActive: Joi.boolean().default(true),
         notes: Joi.string().allow("", null).optional(),
       }),
@@ -296,7 +260,14 @@ export const createRoomTypeSchema = ({ req, isArabic } = {}) => {
 export const updateRoomTypeSchema = (context) => {
   const baseSchema = createRoomTypeSchema(context);
 
-  return baseSchema.fork(Object.keys(baseSchema.describe().keys), (schema) =>
+  return baseSchema.fork([...Object.keys(baseSchema.describe().keys), "pricing.basePrice"], (schema) =>
     schema.optional(),
-  );
+  ).prefs({ noDefaults: true }).custom((value, helpers) => {
+    if (value.pricingPolicy && helpers.original.pricingPolicy) {
+      for (const key of Object.keys(value.pricingPolicy)) {
+        if (helpers.original.pricingPolicy[key] === undefined) delete value.pricingPolicy[key];
+      }
+    }
+    return value;
+  });
 };

@@ -110,3 +110,23 @@ test("booking room snapshot prefers trusted draft accommodation values", () => {
   assert.equal(bookingItems.room.children, 1);
 });
 
+test("booking room prices and quantity come from the authoritative accommodation quote", () => {
+  const result = buildBookingItemsFromDraft({
+    bookingContext: "SERVICE", serviceType: "ACCOMMODATION",
+    hotel: { roomTypeId: ROOM_TYPE_ID, roomsCount: 2 },
+    pricing: { lines: [{ sourceType: "ROOM_TYPE", sourceId: ROOM_TYPE_ID, unitPrice: 1600, subtotal: 3200 }] },
+    data: { selectedProducts: [{ type: "room", productId: ROOM_TYPE_ID, quantity: 99, unitPrice: 1 }] },
+  });
+  assert.equal(result.room.quantity, 2);
+  assert.equal(result.room.unitPrice, 1600);
+  assert.equal(result.room.price, 3200);
+});
+
+test("booking accommodation rejects a missing authoritative room quote", () => {
+  assert.throws(() => buildBookingItemsFromDraft({
+    bookingContext: "SERVICE", serviceType: "ACCOMMODATION",
+    hotel: { roomTypeId: ROOM_TYPE_ID, roomsCount: 1 },
+    data: { selectedProducts: [{ type: "room", productId: ROOM_TYPE_ID, price: 1 }] },
+  }), ({ code }) => code === "PRICING_LINES_REQUIRED");
+});
+

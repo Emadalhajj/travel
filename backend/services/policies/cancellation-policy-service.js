@@ -131,13 +131,14 @@ export const resolveDraftCancellationPolicies = async (source, {
   policyResolver = resolveEffectiveCancellationPolicy,
   allowLegacyFallback = true,
   at = new Date(),
+  session = null,
 } = {}) => {
   const draft = plain(source);
   const legacy = resolveLegacyDraftCancellationPolicies(draft);
   const sectionCode = resolveDraftPaymentSectionCode(draft);
   const countryCode = draft.countryCode || draft.data?.countryCode || draft.customer?.countryCode || "";
   const supplierId = draft.supplierId || draft.data?.supplierId || null;
-  const resolvedComponents = await Promise.all(legacy.componentCancellationPolicies.map(async (component) => {
+  const resolveComponent = async (component) => {
     const policy = await policyResolver({
       sectionCode,
       serviceType: component.policy.serviceType,
@@ -145,6 +146,7 @@ export const resolveDraftCancellationPolicies = async (source, {
       supplierId,
       productId: component.sourceId || null,
       at,
+      ...(session ? { session } : {}),
     });
     if (!policy) {
       if (!allowLegacyFallback) throw new AppError("CANCELLATION_POLICY_NOT_FOUND", 409, "cancellationPolicy");
@@ -152,7 +154,13 @@ export const resolveDraftCancellationPolicies = async (source, {
     }
     return { ...component, serviceType: policy.serviceType,
       policy: dynamicSnapshot({ policy, anchorAt: component.policy.anchorAt }) };
-  }));
+  };
+  const resolvedComponents = session
+    ? await legacy.componentCancellationPolicies.reduce(async (previous, component) => [
+      ...await previous,
+      await resolveComponent(component),
+    ], Promise.resolve([]))
+    : await Promise.all(legacy.componentCancellationPolicies.map(resolveComponent));
   return {
     cancellationPolicySnapshot: resolvedComponents.length === 1 ? resolvedComponents[0].policy : null,
     componentCancellationPolicies: resolvedComponents,

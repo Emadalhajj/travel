@@ -38,9 +38,9 @@ export const fetchRoomTypes = createAsyncThunk(
 
 export const fetchRoomByHotelId = createAsyncThunk(
   "roomTypes/fetchByHotelId",
-  async (id, { rejectWithValue }) => {
+  async (input, { rejectWithValue }) => {
     try {
-      const res = await apiGetRoomTypesByHotelId(id);
+      const res = await apiGetRoomTypesByHotelId(typeof input === "object" ? input.id : input, typeof input === "object" ? input.params : undefined);
       return res.data.data;
     } catch (err) {
       return handleApiError(err, rejectWithValue);

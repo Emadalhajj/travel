@@ -7,6 +7,8 @@ import {
   buildAuthoritativeDraftQuote,
   pricingQuoteChanged,
 } from "../../services/pricing/draft-pricing-service.js";
+import { getPriceForDate } from "../../services/pricing/priceEngine.js";
+import { validatePricingPeriods } from "../../services/validators/roomType-validation.js";
 
 const roomTypeId = new mongoose.Types.ObjectId();
 const draft = (overrides = {}) => ({
@@ -74,6 +76,44 @@ test("builds one-night and equal multi-night authoritative subtotals", async () 
   assert.equal(fiveNights.unitPrice, 1500);
   assert.equal(fiveNights.breakdown.nightlyRates.length, 5);
   assert.equal(fiveNights.breakdown.nightlyRates.at(-1).date, "2030-10-05");
+});
+
+test("four nights apply weekend rates only to configured days", async () => {
+  const product = room({ pricing: { pricingPeriods: [{ periodType: "weekend", days: ["friday", "saturday", "sunday"], isActive: true, price: 500, priority: 1 }] } });
+  const input = await buildAccommodationPricingInput(draft({ checkIn: "2030-10-03", checkOut: "2030-10-07" }), { RoomTypeModel: modelFor(product) });
+  assert.deepEqual(input.breakdown.nightlyRates.map(({ rate }) => rate), [300, 500, 500, 500]);
+  const fourNights = await buildAccommodationPricingInput(draft({ checkIn: "2030-10-02", checkOut: "2030-10-06" }), { RoomTypeModel: modelFor(product) });
+  assert.deepEqual(fourNights.breakdown.nightlyRates.map(({ rate }) => rate), [300, 300, 500, 500]);
+  assert.equal(fourNights.unitPrice, 1600);
+  assert.equal(fourNights.breakdown.checkOut, "2030-10-06");
+  await withRoomType(product, async () => {
+    const quote = await buildAuthoritativeDraftQuote({ draft: draft({ checkIn: "2030-10-02", checkOut: "2030-10-06" }) });
+    assert.equal(quote.subtotal, 1600);
+    assert.equal(quote.total, 1600);
+  });
+});
+
+test("overlapping pricing periods choose priority, then type, creation time and configured order", () => {
+  const weekend = { periodType: "weekend", days: ["friday"], isActive: true, price: 500 };
+  const holiday = { periodType: "holiday", startDate: "2030-10-01", endDate: "2030-10-08", isActive: true, price: 700 };
+  assert.deepEqual(validatePricingPeriods([weekend, holiday]), []);
+  assert.equal(getPriceForDate("2030-10-04", { basePrice: 300, pricingPeriods: [weekend, holiday] }).price, 700);
+  assert.equal(getPriceForDate("2030-10-04", { basePrice: 300, pricingPeriods: [{ ...weekend, priority: 3 }, holiday] }).price, 500);
+  const first = { ...holiday, createdAt: "2030-01-01", price: 800 };
+  const second = { ...holiday, createdAt: "2030-01-02", price: 900 };
+  assert.equal(getPriceForDate("2030-10-04", { basePrice: 300, pricingPeriods: [first, second] }).price, 900);
+  assert.equal(getPriceForDate("2030-10-04", { basePrice: 300, pricingPeriods: [first, { ...first, price: 950 }] }).price, 800);
+});
+
+test("weekday restrictions, active status and date bounds select the highest applicable priority", () => {
+  const periods = [
+    { periodType: "weekend", days: ["thursday", "friday"], startDate: "2030-10-03", endDate: "2030-10-04", isActive: true, priority: 5, price: 500 },
+    { periodType: "seasonal", days: ["friday"], startDate: "2030-10-01", endDate: "2030-10-06", isActive: true, priority: 10, price: 450 },
+    { periodType: "holiday", startDate: "2030-10-01", endDate: "2030-10-06", isActive: false, priority: 99, price: 800 },
+  ];
+  assert.equal(getPriceForDate("2030-10-03", { basePrice: 300, pricingPeriods: periods }).price, 500);
+  assert.equal(getPriceForDate("2030-10-04", { basePrice: 300, pricingPeriods: periods }).price, 450);
+  assert.equal(getPriceForDate("2030-10-05", { basePrice: 300, pricingPeriods: periods }).price, 300);
 });
 
 test("resolves every night across pricing periods and multiplies rooms", async () => {

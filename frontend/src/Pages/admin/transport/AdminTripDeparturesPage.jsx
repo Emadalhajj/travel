@@ -37,6 +37,17 @@ import { buildTripSegments, formatTripRoute, getTripLabel } from "../../../const
 const statusOptions = ["DRAFT", "SCHEDULED", "CANCELLED", "COMPLETED"].map((value) => ({ value, labelAr: value, labelEn: value }));
 const toLocalDateTime = (value) => value ? new Date(value).toISOString().slice(0, 16) : "";
 
+export const departureOperationErrorMessage = (error, lang) => {
+  if (typeof error === "string") return error;
+  if (error && typeof error === "object" && !error.response && !error.message) {
+    const fieldMessage = Object.values(error).find((value) => typeof value === "string" && value.trim());
+    if (fieldMessage) return fieldMessage;
+  }
+  const message = handleApiError(error, (value) => value, lang);
+  if (typeof message === "string") return message;
+  return Object.values(message || {}).find((value) => typeof value === "string" && value.trim()) || (lang === "ar" ? "تعذر تنفيذ العملية" : "Unable to complete the operation");
+};
+
 export default function AdminTripDeparturesPage() {
   const { tripId } = useParams();
   const dispatch = useDispatch();
@@ -172,7 +183,7 @@ export default function AdminTripDeparturesPage() {
       toast.success(lang === "ar" ? "تمت العملية بنجاح" : "Operation completed");
       dispatch(fetchTripDepartures(query));
     } catch (requestError) {
-      toast.error(handleApiError(requestError, (message) => message, lang));
+      toast.error(departureOperationErrorMessage(requestError, lang));
     } finally { setOperation(null); }
   };
   const toggle = async (item) => {

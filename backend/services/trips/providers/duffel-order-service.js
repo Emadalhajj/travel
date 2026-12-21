@@ -67,7 +67,9 @@ export const buildDuffelOrderRequest = ({
     const offerAmount = Number(offer.pricing?.total);
     const currency = String(payment?.currency || "").toUpperCase();
     const offerCurrency = String(offer.pricing?.currency || "").toUpperCase();
-    if (amount !== offerAmount || currency !== offerCurrency) {
+    if (!Number.isFinite(amount) || amount <= 0 ||
+        !Number.isFinite(offerAmount) || offerAmount <= 0 ||
+        !/^[A-Z]{3}$/.test(currency) || amount !== offerAmount || currency !== offerCurrency) {
       throw new AppError("EXTERNAL_FLIGHT_ORDER_PAYMENT_MISMATCH", 400, "payment");
     }
     if (!payment?.type) {

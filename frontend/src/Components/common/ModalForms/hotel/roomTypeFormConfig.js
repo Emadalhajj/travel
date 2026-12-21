@@ -24,6 +24,25 @@ export const BED_TYPE_OPTIONS = [
   { value: "suite", labelAr: "جناح", labelEn: "Suite" },
 ];
 
+const ADULTS_BY_BED_TYPE = {
+  single: 1, twin: 2, double: 2, triple: 3, quad: 4,
+  quintuple: 5, Hexagonal: 6, Seven: 7,
+};
+
+const todayDate = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+};
+const validatePricingDate = (name) => (value, period, isArabic) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ""));
+  if (!match) return isArabic ? "أدخل تاريخًا صحيحًا" : "Enter a valid date";
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  if (date.getFullYear() !== Number(match[1]) || date.getMonth() !== Number(match[2]) - 1 || date.getDate() !== Number(match[3])) return isArabic ? "أدخل تاريخًا صحيحًا" : "Enter a valid date";
+  if (value < todayDate()) return isArabic ? "لا يمكن اختيار تاريخ سابق" : "Past dates are not allowed";
+  if (name === "endDate" && period.startDate && value <= period.startDate) return isArabic ? "يجب أن يكون تاريخ النهاية بعد البداية" : "End date must be after start date";
+  return true;
+};
+
 export const roomTypeFormConfig = (hotels = [] ) => ({
 
   commonFields: [
@@ -96,16 +115,19 @@ export const roomTypeFormConfig = (hotels = [] ) => ({
 
     // ==================== السعة ====================
       {
-      name: "capacity.maxAdults",
-      labelAr: "البالغين (الحد الأقصى)",
-      labelEn: "Max Adults",
-      type: "number",
+      name: "bedType",
+      labelAr: "نوع السرير",
+      labelEn: "Bed Type",
+      type: "select",
       col: 6,
       required: true,
       order: 3,
-      defaultValue: 2,
-      min: 1,
-      max:12
+      defaultValue: "quad",
+      options: BED_TYPE_OPTIONS,
+      onValueChange: ({ value, next }) =>
+        ADULTS_BY_BED_TYPE[value]
+          ? { ...next, capacity: { ...next.capacity, maxAdults: ADULTS_BY_BED_TYPE[value] } }
+          : next,
     },
     {
       name: "capacity.maxChildren",
@@ -155,15 +177,16 @@ export const roomTypeFormConfig = (hotels = [] ) => ({
       min: 1,
     },
     {
-      name: "bedType",
-      labelAr: "نوع السرير",
-      labelEn: "Bed Type",
-      type: "select",
+      name: "capacity.maxAdults",
+      labelAr: "البالغين (الحد الأقصى)",
+      labelEn: "Max Adults",
+      type: "number",
       col: 6,
       required: true,
       order: 4,
-      defaultValue: "quad",
-      options: BED_TYPE_OPTIONS,
+      defaultValue: 4,
+      min: 1,
+      max: 12,
     },
 
     // ==================== عدد الغرف المتاحة ====================
@@ -227,6 +250,8 @@ export const roomTypeFormConfig = (hotels = [] ) => ({
       name: "pricing.discountPercent",
       labelAr: "خصم عام %",
       labelEn: "General Discount %",
+      helpTextAr: "قيمة قديمة للعرض؛ التسعير المعتمد يستخدم الخصم الإداري أدناه والكوبون المؤهل إن وُجد.",
+      helpTextEn: "Legacy display value; authoritative pricing uses the admin discount below and any eligible coupon.",
       type: "number",
       col: 4,
       order: 6,
@@ -234,13 +259,20 @@ export const roomTypeFormConfig = (hotels = [] ) => ({
       min: 0,
       max: 100,
       helperText: "يُطبق على السعر الأساسي فقط",
+      visibleWhen: () => false,
     },
-    ...createPricingPolicyFields({ order: 7 }),
+    ...createPricingPolicyFields({ order: 7 }).map((field) =>
+      field.name.startsWith("pricingPolicy.discount.")
+        ? { ...field, visibleWhen: () => false }
+        : field,
+    ),
     // ==================== فترات التسعير الخاصة ====================
     {
       name: "pricing.pricingPeriods",
       labelAr: "🏷️ فترات التسعير الخاصة",
       labelEn: "Special Pricing Periods",
+      helpTextAr: "عند تداخل الفترات يُطبق السعر ذو الأولوية الأعلى. عند التساوي تُفضّل العطلة ثم الموسمي ثم نهاية الأسبوع ثم المخصص، وبعدها الأحدث إنشاءً.",
+      helpTextEn: "When periods overlap, the highest priority applies. Ties favor holiday, seasonal, weekend, then custom periods, followed by the most recently created.",
       type: "array",
       col: 12,
       order: 7,
@@ -250,6 +282,7 @@ export const roomTypeFormConfig = (hotels = [] ) => ({
         {
           name: "nameAr",
           label: "اسم الفترة (عربي)",
+          language: "ar",
           type: "text",
           col: 6,
           required: true,
@@ -257,6 +290,7 @@ export const roomTypeFormConfig = (hotels = [] ) => ({
         {
           name: "nameEn",
           label: "اسم الفترة (إنجليزي)",
+          language: "en",
           type: "text",
           col: 6,
           required: true,
@@ -297,11 +331,14 @@ export const roomTypeFormConfig = (hotels = [] ) => ({
         },
         {
           name: "days",
-          label: "الأيام (لنهاية الأسبوع)",
+          label: "أيام الفترة (اختياري للأنواع الأخرى)",
           type: "checkbox-group",
           col: 12,
-          condition: { field: "periodType", value: "weekend" },
           options: [
+            { key: "monday", labelAr: "الاثنين", labelEn: "Monday" },
+            { key: "tuesday", labelAr: "الثلاثاء", labelEn: "Tuesday" },
+            { key: "wednesday", labelAr: "الأربعاء", labelEn: "Wednesday" },
+            { key: "thursday", labelAr: "الخميس", labelEn: "Thursday" },
             { key: "friday", labelAr: "الجمعة", labelEn: "Friday" },
             { key: "saturday", labelAr: "السبت", labelEn: "Saturday" },
             { key: "sunday", labelAr: "الأحد", labelEn: "Sunday" },
@@ -311,6 +348,11 @@ export const roomTypeFormConfig = (hotels = [] ) => ({
           name: "startDate",
           label: "تاريخ البداية",
           type: "date",
+          useCalendarField: true,
+          validateInArray: true,
+          required: true,
+          min: todayDate,
+          validate: validatePricingDate("startDate"),
           col: 6,
           condition: { field: "periodType", value: ["seasonal", "holiday", "custom"] },
         },
@@ -318,6 +360,11 @@ export const roomTypeFormConfig = (hotels = [] ) => ({
           name: "endDate",
           label: "تاريخ النهاية",
           type: "date",
+          useCalendarField: true,
+          validateInArray: true,
+          required: true,
+          min: (period) => period.startDate > todayDate() ? period.startDate : todayDate(),
+          validate: validatePricingDate("endDate"),
           col: 6,
           condition: { field: "periodType", value: ["seasonal", "holiday", "custom"] },
         },
@@ -501,64 +548,6 @@ export const roomTypeFormConfig = (hotels = [] ) => ({
       col: 12,
       order: 9,
     },
-
-    // ==================== التوفر ====================
-    {
-  name: "availability.availablePeriods",
-  labelAr: "فترات توفر الغرفة",
-  labelEn: "Room Sellable Periods",
-  type: "array",
-  col: 12,
-  order: 20,
-  defaultValue: [],
-  fields: [
-    {
-      name: "nameAr",
-      labelAr: "اسم الفترة بالعربية",
-      labelEn: "Period Name Arabic",
-      type: "text",
-      col: 6,
-    },
-    {
-      name: "nameEn",
-      labelAr: "اسم الفترة بالإنجليزية",
-      labelEn: "Period Name English",
-      type: "text",
-      col: 6,
-    },
-    {
-      name: "startDate",
-      labelAr: "تاريخ البداية",
-      labelEn: "Start Date",
-      type: "date",
-      col: 6,
-      required: true,
-    },
-    {
-      name: "endDate",
-      labelAr: "تاريخ النهاية",
-      labelEn: "End Date",
-      type: "date",
-      col: 6,
-      required: true,
-    },
-    {
-      name: "isActive",
-      labelAr: "نشطة",
-      labelEn: "Active",
-      type: "checkbox",
-      col: 4,
-      defaultValue: true,
-    },
-    {
-      name: "notes",
-      labelAr: "ملاحظات",
-      labelEn: "Notes",
-      type: "textarea",
-      col: 12,
-    },
-  ],
-},
 
     // ==================== الحالة ====================
     {

@@ -18,6 +18,11 @@ initializePublicPayment.
 const PUBLIC_PAYMENT_BASE_URL =
   "/public/payments";
 
+export const apiGetDraftPaymentStatus = async (draftId) => {
+  const response = await api.get(`${PUBLIC_PAYMENT_BASE_URL}/draft/${encodeURIComponent(draftId)}/status`);
+  return response.data;
+};
+
 export const apiInitializePublicPayment = async (
   payload,
 ) => {

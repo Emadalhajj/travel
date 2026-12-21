@@ -1,5 +1,8 @@
 import mongoose from "mongoose";
-import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from "../../constants/currencies.js";
+import {
+  DEFAULT_CURRENCY,
+  SUPPORTED_CURRENCIES,
+} from "../../constants/currencies.js";
 import { productPricingPolicySchema } from "../shared/product-pricing-policy-schema.js";
 
 const RoomTypeSchema = new mongoose.Schema(

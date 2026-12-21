@@ -1,5 +1,8 @@
 import api from "../api";
 
+export const apiGetAdminDrafts = (params = {}) => api.get("/draft-bookings", { params });
+export const apiSetDraftAdminDiscount = (id, payload) => api.put(`/draft-bookings/${encodeURIComponent(id)}/admin-discount`, payload);
+
 export const apiGetBookingOperations = (params = {}) =>
   api.get("/operations/bookings", { params });
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Form } from "react-bootstrap";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
+import { useDispatch } from "react-redux";
 
 import PageHeader from "../../../Components/layout/PageHeader";
 import PublicSectionCard from "../../../Components/layout/PublicSectionCard";
@@ -18,6 +19,9 @@ import { apiGetBookingOperations } from "../../../services/api/admin/operations"
 import { apiGetReportsOverview } from "../../../services/api/admin/reports";
 import { getFulfillmentStepLabel } from "../../../config/bookingFulfillment";
 import { getAdminDisplayLabel } from "../../../Utils/adminDisplayLabels";
+import UniversalFormModal from "../../../Components/forms/UniversalFormModal";
+import ConfirmDialog from "../../../Components/common/ConfirmModal";
+import { fetchAdminDiscountDrafts, saveDraftAdminDiscount } from "../../../redux/public/bookingSlice";
 
 const initialFilters = {
   search: "",
@@ -36,6 +40,32 @@ export default function AdminOperationsPage() {
   const lang = i18n.language || "ar";
   const isArabic = lang === "ar";
   const navigate = useNavigate();
+  const dispatch = useDispatch();
+  const [discountDrafts, setDiscountDrafts] = useState([]);
+  const [discountPage, setDiscountPage] = useState(1);
+  const [discountPages, setDiscountPages] = useState(1);
+  const [discountTarget, setDiscountTarget] = useState(null);
+  const [discountRemoval, setDiscountRemoval] = useState(null);
+  const [discountSaving, setDiscountSaving] = useState(false);
+  const [discountError, setDiscountError] = useState("");
+  const loadDiscountDrafts = useCallback(async () => {
+    try {
+      const data = await dispatch(fetchAdminDiscountDrafts({ page: discountPage, lang })).unwrap();
+      setDiscountDrafts(data.items || []);
+      setDiscountPages(data.pages || 1);
+      setDiscountError("");
+    } catch (error) { setDiscountError(error?.message || String(error)); }
+  }, [dispatch, discountPage, lang]);
+  useEffect(() => { loadDiscountDrafts(); }, [loadDiscountDrafts]);
+  const saveDiscount = async (payload) => {
+    setDiscountSaving(true); setDiscountError("");
+    try {
+      await dispatch(saveDraftAdminDiscount({ id: discountTarget._id, payload, lang })).unwrap();
+      setDiscountRemoval(null); setDiscountTarget(null);
+      await loadDiscountDrafts();
+    } catch (error) { setDiscountError(error?.message || String(error)); }
+    finally { setDiscountSaving(false); }
+  };
   const [filters, setFilters] = useState(initialFilters);
   const [draftFilters, setDraftFilters] = useState(initialFilters);
   const [items, setItems] = useState([]);
@@ -272,6 +302,31 @@ export default function AdminOperationsPage() {
         text={isArabic ? "جاري تحميل العمليات..." : "Loading operations..."}
       />
       <ErrorOverlay show={Boolean(error)} message={error} />
+
+      <PublicSectionCard title={isArabic ? "خصومات مسودات الحجز" : "Draft booking discounts"}>
+        {discountError && <p role="alert">{discountError}</p>}
+        <UniversalTable lang={lang} data={discountDrafts} emptyMessage={isArabic ? "لا توجد مسودات" : "No drafts"} columns={[
+          { header: isArabic ? "العميل" : "Customer", render: (row) => row.customer?.name || "—" },
+          { header: isArabic ? "قبل الخصومات" : "Before discounts", render: (row) => `${row.pricing?.subtotal ?? 0} ${row.pricing?.currency || "SAR"}` },
+          { header: isArabic ? "الخصم الإداري" : "Admin discount", render: (row) => row.draftAdminDiscount ? `${row.draftAdminDiscount.value}${row.draftAdminDiscount.type === "PERCENTAGE" ? "%" : ` ${row.pricing?.currency || "SAR"}`} — ${row.draftAdminDiscount.reason}` : "—" },
+          { header: isArabic ? "الخصم الفائز" : "Winning discount", render: (row) => row.pricing?.coupon ? `${isArabic ? "كوبون" : "Coupon"}: ${row.pricing.couponDiscountAmount}` : row.pricing?.draftAdminDiscountAmount ? `${isArabic ? "إداري" : "Admin"}: ${row.pricing.draftAdminDiscountAmount}` : "—" },
+          { header: isArabic ? "الكوبون" : "Coupon", render: (row) => row.pricing?.couponCandidate?.code ? `${row.pricing.couponCandidate.code} (${row.pricing.coupon ? (isArabic ? "مطبق" : "Applied") : (isArabic ? "غير مطبق" : "Not applied")})` : (row.pricing?.coupon?.code || "—") },
+          { header: isArabic ? "الضريبة" : "Tax", render: (row) => row.pricing?.taxAmount ?? 0 },
+          { header: isArabic ? "الإجمالي" : "Total", render: (row) => `${row.pricing?.total ?? 0} ${row.pricing?.currency || "SAR"}` },
+          { header: isArabic ? "الإجراء" : "Action", render: (row) => <ActionButton action={row.draftAdminDiscount ? "edit" : "add"} showLabel disabled={row.paymentBlocked} label={row.paymentBlocked ? (isArabic ? "الدفع قيد المعالجة" : "Payment in progress") : (isArabic ? "إدارة الخصم" : "Manage discount")} onClick={() => setDiscountTarget(row)} /> },
+        ]} />
+        <div className="mt-3 flex gap-2"><button type="button" disabled={discountPage <= 1} onClick={() => setDiscountPage((page) => page - 1)}>{isArabic ? "السابق" : "Previous"}</button><span>{discountPage} / {discountPages}</span><button type="button" disabled={discountPage >= discountPages} onClick={() => setDiscountPage((page) => page + 1)}>{isArabic ? "التالي" : "Next"}</button></div>
+      </PublicSectionCard>
+      <UniversalFormModal show={Boolean(discountTarget)} onHide={() => { setDiscountTarget(null); setDiscountError(""); }} loading={discountSaving} afterFormContent={discountError && <p role="alert">{discountError}</p>} titleAr="إدارة الخصم الإداري" titleEn="Manage admin discount" initialData={{ type: discountTarget?.draftAdminDiscount?.type || "FIXED", value: discountTarget?.draftAdminDiscount?.value || "", reason: "" }} config={{ commonFields: [
+        { name: "type", type: "select", required: true, labelAr: "نوع الخصم", labelEn: "Discount type", options: [{ value: "FIXED", labelAr: "مبلغ", labelEn: "Amount" }, { value: "PERCENTAGE", labelAr: "نسبة", labelEn: "Percentage" }, ...(discountTarget?.draftAdminDiscount ? [{ value: "REMOVE", labelAr: "إزالة الخصم", labelEn: "Remove discount" }] : [])] },
+        { name: "value", type: "number", required: true, min: 0.01, max: 100000000, visibleWhen: (state) => state.type !== "REMOVE", labelAr: "القيمة", labelEn: "Value" },
+        { name: "reason", type: "textarea", required: true, labelAr: "السبب", labelEn: "Reason" },
+      ] }} onSave={async (values) => {
+        if (values.type === "PERCENTAGE" && Number(values.value) > 100) { setDiscountError(isArabic ? "النسبة لا تتجاوز 100٪" : "Percentage must not exceed 100%."); return; }
+        const payload = { reason: values.reason, discount: values.type === "REMOVE" ? null : { type: values.type, value: Number(values.value) } };
+        if (values.type === "REMOVE") setDiscountRemoval(payload); else await saveDiscount(payload);
+      }} />
+      <ConfirmDialog show={Boolean(discountRemoval)} onHide={() => setDiscountRemoval(null)} onConfirm={() => saveDiscount(discountRemoval)} loading={discountSaving} title={isArabic ? "إزالة الخصم" : "Remove discount"} message={isArabic ? "هل تريد إزالة الخصم الإداري؟" : "Remove the admin discount?"} />
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <ReportKpiCard

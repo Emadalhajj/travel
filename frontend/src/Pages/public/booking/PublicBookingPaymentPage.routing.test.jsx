@@ -14,6 +14,9 @@ let mockCurrentUser;
 const mockDispatch = jest.fn();
 const mockNavigate = jest.fn();
 const mockAcceptTerms = jest.fn();
+const mockAcceptPrice = jest.fn();
+const mockResumeDraft = jest.fn();
+const mockDraftPaymentStatus = jest.fn();
 const mockInitializePayment = jest.fn((payload) => ({
   type: "payment/initialize",
   isPaymentInitialization: true,
@@ -67,6 +70,8 @@ jest.mock(
 jest.mock("../../../Components/common/CopyableValue", () => () => null);
 jest.mock("../../../redux/public/bookingSlice", () => ({
   ensurePublicDraftBooking: (...args) => mockEnsurePublicDraftBooking(...args),
+  resumePublicDraftBooking: (draftId) => ({ type: "draft/resume", recovery: mockResumeDraft(draftId) }),
+  fetchPublicDraftBookingById: () => ({ type: "draft/fetch" }),
   selectPublicDraftBooking: () => mockDraft,
   selectPublicDraftError: () => null,
   selectPublicDraftLoading: () => false,
@@ -83,9 +88,14 @@ jest.mock("../../../redux/public/publicPaymentSlice", () => ({
 }));
 jest.mock("../../../services/api/public/paymentApi", () => ({
   apiVerifyPublicProviderPayment: jest.fn(),
+  apiGetDraftPaymentStatus: (...args) => mockDraftPaymentStatus(...args),
 }));
 jest.mock("../../../services/api/public/bookingApi", () => ({
+  apiGetDraftBookingById: async () => ({ data: mockDraft }),
+  apiGetAvailablePaymentCurrencies: async () => ({ data: { fxCheckoutEnabled: true, configurationIdsByCurrency: { USD: ["card-configuration"] } } }),
   apiAcceptDraftTerms: (...args) => mockAcceptTerms(...args),
+  apiAcceptDraftPriceChange: (...args) => mockAcceptPrice(...args),
+  apiResumeDraftBooking: (...args) => mockResumeDraft(...args),
   apiApplyDraftCoupon: jest.fn(),
   apiRemoveDraftCoupon: jest.fn(),
 }));
@@ -130,9 +140,12 @@ beforeEach(() => {
   mockCurrentUser = { _id: "customer-1" };
   mockInitializeResult = {};
   mockAcceptTerms.mockResolvedValue({});
+  mockAcceptPrice.mockResolvedValue({});
+  mockResumeDraft.mockResolvedValue({});
+  mockDraftPaymentStatus.mockResolvedValue({ data: null });
   mockLoadStripe.mockResolvedValue({ id: "stripe" });
-  mockDispatch.mockImplementation(() => ({
-    unwrap: async () => ({ data: mockInitializeResult }),
+  mockDispatch.mockImplementation((action) => ({
+    unwrap: async () => action?.type === "draft/resume" ? action.recovery : ({ data: mockInitializeResult }),
   }));
 });
 
@@ -149,6 +162,117 @@ const bankTransferConfiguration = {
     },
   ],
 };
+
+test("payment shows the same backend pricing snapshot as draft review", () => {
+  mockDraft.data = { selectedProducts: [{ productId: "extra-1", nameEn: "Transfer" }] };
+  mockDraft.pricing = { version: 2, currency: "SAR", subtotal: 200, adminDiscountAmount: 20, couponDiscountAmount: 10, taxAmount: 25.5, total: 195.5, lines: [{ sourceType: "EXTRA_SERVICE", sourceId: "extra-1", unitPrice: 100, quantity: 2, subtotal: 200, chargeType: "PER_TRAVELER", currency: "SAR", tax: { enabled: true, rate: 15 } }] };
+  render(<PublicBookingPaymentPage />);
+  const summary = screen.getByTestId("booking-pricing-summary");
+  expect(summary.textContent).toContain("Transfer");
+  expect(summary.textContent).toContain("Quantity: 2");
+  expect(summary.textContent).toContain("VAT 15%");
+  expect(summary.textContent).toContain("195.50");
+  expect(summary.textContent).toContain("20.00");
+  expect(summary.textContent).toContain("10.00");
+  expect(summary.textContent).toContain("25.50");
+});
+
+test("payment uses the accepted FX quote for display and provider eligibility", async () => {
+  mockDraft.__v = 3;
+  mockDraft.pricing.currencyTotals = [{ currency: "SAR", total: 100 }, { currency: "USD", total: 25 }];
+  mockDraft.paymentCurrencyQuote = { paymentCurrency: "USD", totalMinorUnits: "5000", draftVersion: 3, acceptedAt: new Date().toISOString(), acceptedBy: "customer-1", validUntil: new Date(Date.now() + 60000).toISOString(), conversions: [{ fromCurrency: "SAR", toCurrency: "USD", rate: "0.25" }] };
+  mockConfigurations = [{ _id: "card-configuration", configurationType: "PROVIDER", paymentMethodCode: "CARD" }];
+  render(<PublicBookingPaymentPage />);
+  expect(screen.getByText(/Amount to be charged/).textContent).toContain("50.00 USD");
+  await waitFor(() => expect(mockFetchPaymentConfigurations).toHaveBeenCalledWith(expect.objectContaining({ currency: "USD", amount: 50 })));
+});
+
+test("expired FX quote blocks payment and asks for a new quote", async () => {
+  mockDraft.__v = 3;
+  mockDraft.pricing.currencyTotals = [{ currency: "SAR", total: 100 }, { currency: "USD", total: 25 }];
+  mockDraft.paymentCurrencyQuote = { paymentCurrency: "USD", totalMinorUnits: "5000", draftVersion: 3, acceptedAt: new Date(Date.now() - 120000).toISOString(), acceptedBy: "customer-1", validUntil: new Date(Date.now() - 60000).toISOString(), conversions: [] };
+  render(<PublicBookingPaymentPage />);
+  expect(screen.getByRole("alert").textContent).toMatch(/quote expired/i);
+  expect(mockInitializePayment).not.toHaveBeenCalled();
+});
+
+test("saved price change requires backend approval before payment", async () => {
+  mockConfigurations = [{ _id: "cash-configuration", configurationType: "MANUAL", paymentMethodCode: "CASH" }];
+  mockDraft.pricing.total = 150;
+  mockDraft.priceChangeConsent = { previousPricing: { total: 100 }, pricingFingerprint: "version-1", acceptedAt: null };
+  render(<PublicBookingPaymentPage />);
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: /Cash Payment/i }));
+  expect(await screen.findByText(/Previous total: 100 SAR/)).not.toBeNull();
+  expect(screen.getByText(/New total: 150 SAR/)).not.toBeNull();
+  expect(screen.getByText(/Difference: 50 SAR/)).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Continue Payment" }).disabled).toBe(true);
+  expect(mockInitializePayment).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Accept the new price" }));
+  await waitFor(() => expect(mockAcceptPrice).toHaveBeenCalledWith({ draftId: "draft-1", pricingFingerprint: "version-1" }));
+  expect(mockInitializePayment).not.toHaveBeenCalled();
+});
+
+test("failed price acceptance keeps payment blocked", async () => {
+  mockConfigurations = [{ _id: "cash-configuration", configurationType: "MANUAL", paymentMethodCode: "CASH" }];
+  mockDraft.pricing.total = 150;
+  mockDraft.priceChangeConsent = { previousPricing: { total: 100 }, pricingFingerprint: "old-version", acceptedAt: null };
+  mockAcceptPrice.mockRejectedValue({ response: { data: { code: "PRICE_CHANGED" } } });
+  render(<PublicBookingPaymentPage />);
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: /Cash Payment/i }));
+  fireEvent.click(await screen.findByRole("button", { name: "Accept the new price" }));
+  await waitFor(() => expect(mockToastError).toHaveBeenCalled());
+  expect(screen.getByRole("button", { name: "Continue Payment" }).disabled).toBe(true);
+  expect(mockInitializePayment).not.toHaveBeenCalled();
+});
+
+test("direct payment waits for resume revalidation before initialization", async () => {
+  mockConfigurations = [{ _id: "cash-configuration", configurationType: "MANUAL", paymentMethodCode: "CASH" }];
+  let finish;
+  mockResumeDraft.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+  render(<PublicBookingPaymentPage />);
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: /Cash Payment/i }));
+  expect(screen.getByRole("button", { name: "Continue Payment" }).disabled).toBe(true);
+  expect(mockInitializePayment).not.toHaveBeenCalled();
+  finish({});
+  await waitFor(() => expect(screen.getByRole("button", { name: "Continue Payment" }).disabled).toBe(false));
+  expect(mockResumeDraft).toHaveBeenCalledWith("draft-1");
+});
+
+test("failed resume prevents payment initialization", async () => {
+  mockConfigurations = [{ _id: "cash-configuration", configurationType: "MANUAL", paymentMethodCode: "CASH" }];
+  mockResumeDraft.mockRejectedValue(new Error("availability failed"));
+  render(<PublicBookingPaymentPage />);
+  expect(await screen.findByText(/Unable to verify price and availability/i)).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: /Cash Payment/i }));
+  expect(screen.getByRole("button", { name: "Continue Payment" }).disabled).toBe(true);
+  expect(mockInitializePayment).not.toHaveBeenCalled();
+});
+
+test("a blocking payment is explained without initializing another payment", async () => {
+  mockConfigurations = [{ _id: "cash-configuration", configurationType: "MANUAL", paymentMethodCode: "CASH" }];
+  mockResumeDraft.mockRejectedValue({ code: "DRAFT_PAYMENT_IN_PROGRESS" });
+  render(<PublicBookingPaymentPage />);
+  expect(await screen.findByText(/payment is already in progress/i)).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: /Cash Payment/i }));
+  expect(screen.getByRole("button", { name: "Continue Payment" }).disabled).toBe(true);
+  expect(mockInitializePayment).not.toHaveBeenCalled();
+  expect(mockAcceptTerms).not.toHaveBeenCalled();
+});
+
+test.each(["AUTHORIZED", "PAID_PENDING_BOOKING", "PENDING_PROOF", "PENDING_APPROVAL"])("restores an existing %s payment without initialization", async (status) => {
+  mockResumeDraft.mockRejectedValue({ code: "DRAFT_PAYMENT_IN_PROGRESS" });
+  mockDraftPaymentStatus.mockResolvedValue({ data: { transactionId: "existing-transaction", status } });
+  render(<PublicBookingPaymentPage />);
+  await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/booking/payment/draft-1/result?transactionId=existing-transaction&existingPayment=true", { replace: true }));
+  expect(mockDraftPaymentStatus).toHaveBeenCalledWith("draft-1");
+  expect(mockInitializePayment).not.toHaveBeenCalled();
+  expect(mockAcceptTerms).not.toHaveBeenCalled();
+});
 
 test("uses the authenticated eligibility request scope and keeps CREDIT out of the guest request", async () => {
   render(<PublicBookingPaymentPage />);
@@ -194,6 +318,7 @@ test("CREDIT explains the pending approval lifecycle and never treats it as a su
     screen.getByText(/require administrative approval/i),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("checkbox"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Continue Payment" }).disabled).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: "Continue Payment" }));
 
   await waitFor(() =>
@@ -239,6 +364,7 @@ test.each([
 
   fireEvent.click(screen.getByRole("button", { name: /Pay Later/i }));
   fireEvent.click(screen.getByRole("checkbox"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Continue Payment" }).disabled).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: "Continue Payment" }));
 
   await waitFor(() =>
@@ -264,6 +390,7 @@ test("shows a clear error for unsupported initialization actions", async () => {
 
   fireEvent.click(screen.getByRole("button", { name: /Pay Later/i }));
   fireEvent.click(screen.getByRole("checkbox"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Continue Payment" }).disabled).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: "Continue Payment" }));
 
   await waitFor(() =>

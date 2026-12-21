@@ -138,6 +138,25 @@ test("Transport capacity must be a positive integer", () => {
   assert.ok(Transport.schema.path("capacity").options.validate);
 });
 
+test("Transport accepts and stores manually entered localized features", () => {
+  const customFeatures = [{ nameAr: "مقاعد جلدية", nameEn: "Leather seats" }];
+  const result = createTransportSchema.validate({ ...validTransport, customFeatures });
+
+  assert.equal(result.error, undefined);
+  assert.deepEqual(result.value.customFeatures, customFeatures);
+  assert.equal(
+    updateTransportSchema.validate(validTransport).value.customFeatures,
+    undefined,
+  );
+  assert.ok(Transport.schema.path("customFeatures"));
+  assert.ok(
+    createTransportSchema.validate({
+      ...validTransport,
+      customFeatures: [{ nameAr: "Leather seats", nameEn: "مقاعد جلدية" }],
+    }).error,
+  );
+});
+
 test("Transport controller persists before destructive old-media cleanup", () => {
   const source = readFileSync(
     new URL("../../controllers/transport-controller.js", import.meta.url),

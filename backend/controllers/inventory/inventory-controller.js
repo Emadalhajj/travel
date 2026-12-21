@@ -23,12 +23,15 @@ Inventory Controller
 
  
 import asyncHandler from "express-async-handler";
+import { randomUUID } from "node:crypto";
 import Inventory from "../../models/inventory-model.js";
+import RoomType from "../../models/hotels/roomType-model.js";
 import { buildPagination } from "../../utils/Builders/buildPagination.js";
 import AppError from "../../utils/AppError.js";
 import { isArabicRequest } from "../../utils/getRequestLanguage.js";
 import {
   buildContiguousInventoryPeriods,
+  findInventoryProductMatches,
   getDatesBetween,
   normalizeInventoryDate,
   softDeleteAdminInventoryPeriod,
@@ -159,11 +162,13 @@ export const createInventory = asyncHandler(async (req, res) => {
     );
   }
 
+  const periodId = randomUUID();
   const items = await Inventory.insertMany(
     inventoryDates.map((inventoryDate) => ({
       inventoryType,
       itemId,
       date: inventoryDate,
+      periodId,
       total: nextTotal,
       reserved: 0,
       blocked: nextBlocked,
@@ -282,6 +287,10 @@ export const getInventoryPeriods = asyncHandler(async (req, res) => {
   if (req.query.itemId) {
     filter.itemId = req.query.itemId;
   }
+  if (String(req.query.search || "").trim()) {
+    const matches = await findInventoryProductMatches(req.query.search, req.query.inventoryType);
+    filter.$or = matches.length ? matches : [{ _id: { $exists: false } }];
+  }
 
   if (req.query.startDate || req.query.endDate) {
     filter.date = {};
@@ -298,13 +307,28 @@ export const getInventoryPeriods = asyncHandler(async (req, res) => {
   const { page, skip, limit } = buildPagination(req.query);
   const dailyInventory = await Inventory.find(filter)
     .select(
-      "inventoryType itemId date total reserved blocked available notes isActive",
+      "inventoryType itemId date periodId total reserved blocked available notes isActive",
     )
     .sort({ inventoryType: 1, itemId: 1, date: 1 })
     .lean();
   const periods = buildContiguousInventoryPeriods(dailyInventory);
   const total = periods.length;
   const data = periods.slice(skip, skip + limit);
+  const roomIds = data.filter((period) => period.inventoryType === INVENTORY_TYPES.ROOM_TYPE).map((period) => period.itemId);
+  const rooms = await RoomType.find({ _id: { $in: roomIds } })
+    .select("nameAr nameEn hotel").populate("hotel", "nameAr nameEn").lean();
+  const roomsById = new Map(rooms.map((room) => [String(room._id), room]));
+  const localDate = (value) => {
+    const date = new Date(value);
+    return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+  };
+  data.forEach((period) => {
+    period.startDate = localDate(period.startDate);
+    period.endDate = localDate(period.endDate);
+    if (period.inventoryType === INVENTORY_TYPES.ROOM_TYPE) {
+      period.itemId = roomsById.get(String(period.itemId)) || period.itemId;
+    }
+  });
 
   res.status(200).json({
     success: true,

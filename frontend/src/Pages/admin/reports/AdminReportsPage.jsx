@@ -37,6 +37,7 @@ import {
   apiGetCoreAnalytics,
   apiGetExtendedAnalytics,
   apiGetReportsOverview,
+  apiGetPaymentsReport,
   apiGetSalesAttributionDetails,
 } from "../../../services/api/admin/reports";
 
@@ -105,6 +106,21 @@ export default function AdminReportsPage() {
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [reconciliationId, setReconciliationId] = useState("");
+  const [reconciliation, setReconciliation] = useState(null);
+  const [reconciliationLoading, setReconciliationLoading] = useState(false);
+  const [reconciliationError, setReconciliationError] = useState("");
+  const loadReconciliation = async (event) => {
+    event.preventDefault();
+    if (!reconciliationId.trim()) { setReconciliation(null); setReconciliationError(isArabic ? "أدخل معرّف الحجز" : "Enter a booking ID"); return; }
+    setReconciliationLoading(true); setReconciliationError(""); setReconciliation(null);
+    try {
+      const response = await apiGetPaymentsReport({ reconciliationBookingId: reconciliationId.trim() });
+      setReconciliation(response.data?.data || null);
+    } catch (requestError) {
+      setReconciliationError(requestError.response?.data?.message || (isArabic ? "تعذر تحميل المطابقة" : "Unable to load reconciliation"));
+    } finally { setReconciliationLoading(false); }
+  };
   const [activeTab, setActiveTab] = useState(
     requestedSalesAgentId || requestedSalesChannel ? "SALES" : "OVERVIEW",
   );
@@ -407,6 +423,28 @@ export default function AdminReportsPage() {
           text={isArabic ? "جاري تحميل التقارير..." : "Loading reports..."}
         />
         <ErrorOverlay show={Boolean(error)} message={error} />
+
+        <PublicSectionCard>
+          <h2 className="text-lg font-bold">{isArabic ? "مطابقة مالية للحجز" : "Booking financial reconciliation"}</h2>
+          <form onSubmit={loadReconciliation} className="mt-3 flex flex-wrap gap-3">
+            <Form.Control aria-label={isArabic ? "معرّف الحجز" : "Booking ID"} value={reconciliationId} onChange={(event) => setReconciliationId(event.target.value)} required />
+            <ActionButton action="view" type="submit" loading={reconciliationLoading} label={isArabic ? "فحص المطابقة" : "Check reconciliation"} />
+          </form>
+          {reconciliationError && <p role="alert">{reconciliationError}</p>}
+          {reconciliation && <div className="mt-4 space-y-2" aria-live="polite">
+            <p>{isArabic ? "الحالة" : "Status"}: {reconciliation.status === "MATCHED" ? (isArabic ? "متطابق" : "Matched") : (isArabic ? "يتطلب مراجعة" : "Review required")}</p>
+            <p>{isArabic ? "عملات الخدمات" : "Service currencies"}: {(reconciliation.serviceCurrencies || []).join(", ") || "—"}</p>
+            <p>{isArabic ? "عملة التحصيل" : "Payment currency"}: {reconciliation.paymentCurrency || "—"} — {isArabic ? "المحصّل" : "Captured"}: {reconciliation.captured} — {isArabic ? "المسترجع" : "Refunded"}: {reconciliation.refunded} — {isArabic ? "المعلق" : "Pending"}: {reconciliation.pendingRefund}</p>
+            <p>{isArabic ? "عملة تسوية المزود" : "Provider settlement currency"}: {isArabic ? "غير متاحة من دليل موثق" : "Unavailable from authenticated evidence"}</p>
+            {(reconciliation.serviceAllocations || []).map((item) => <p key={`${item.sourceType}-${item.sourceId}`}>
+              {item.sourceType} — {item.sourceId}: {item.serviceAmount} {item.serviceCurrency} / {item.paymentAllocation == null ? (isArabic ? "تخصيص التحصيل غير موثق" : "Payment allocation unavailable") : `${item.paymentAllocation} ${item.paymentCurrency}`}
+            </p>)}
+            {(reconciliation.payments || []).flatMap((payment) => (payment.refundAllocations || []).map((refund) => <p key={`${payment.transactionId}-${refund.operationKey}`}>
+              {isArabic ? "استرجاع مؤكد" : "Confirmed refund"}: {refund.amount} {refund.currency} — {refund.components.map((item) => `${item.sourceType}:${item.sourceId} ${item.amount} ${item.currency}`).join(", ")}
+            </p>))}
+            {(reconciliation.findings || []).map((item, index) => <p key={`${item.code}-${item.transactionId || index}`}>{item.code}{item.transactionId ? ` — ${item.transactionId}` : ""}</p>)}
+          </div>}
+        </PublicSectionCard>
 
         <section className="rounded-3xl border border-white/70 bg-white/65 p-5 shadow-xl shadow-slate-200/40 backdrop-blur-xl sm:p-6">
           <div className="mb-5 flex items-center gap-3 border-b border-slate-200/70 pb-4">

@@ -197,6 +197,31 @@ export const calculatePricingQuote = (lineInputs = [], options = {}) => {
     };
   }
 
+  let draftAdminDiscountAmount = 0;
+  const draftDiscount = options.draftAdminDiscount;
+  if (draftDiscount) {
+    const discount = normalizeDiscount({ enabled: true, type: draftDiscount.type, value: draftDiscount.value }, options.now);
+    const eligible = roundPrice(lines.reduce((sum, item) => sum + item.amountAfterDiscount, 0));
+    const amount = Math.min(eligible, discount.type === PRICING_DISCOUNT_TYPES.PERCENTAGE
+      ? roundPrice(eligible * discount.value / 100) : roundPrice(discount.value));
+    if (amount > couponDiscountAmount) {
+      draftAdminDiscountAmount = amount;
+      coupon = null;
+      couponDiscountAmount = 0;
+      let remaining = amount;
+      let remainingBase = eligible;
+      lines = lines.map((line) => {
+        const allocation = remainingBase > 0 ? Math.min(line.amountAfterDiscount, remaining, roundPrice(remaining * line.amountAfterDiscount / remainingBase)) : 0;
+        remaining = roundPrice(remaining - allocation);
+        remainingBase = roundPrice(remainingBase - line.amountAfterDiscount);
+        const taxableAmount = roundPrice(line.amountAfterDiscount - allocation);
+        const taxAmount = !line.tax.enabled || line.tax.rate === 0 ? 0 : line.tax.inclusive
+          ? roundPrice(taxableAmount - taxableAmount / (1 + line.tax.rate / 100))
+          : roundPrice(taxableAmount * line.tax.rate / 100);
+        return { ...line, couponDiscountAmount: 0, draftAdminDiscountAmount: allocation, taxableAmount, tax: { ...line.tax, amount: taxAmount }, total: line.tax.enabled && !line.tax.inclusive ? roundPrice(taxableAmount + taxAmount) : taxableAmount };
+      });
+    }
+  }
   const sum = (field) => roundPrice(lines.reduce((total, line) => total + line[field], 0));
   const currency = lines[0].currency;
   const quote = {
@@ -204,10 +229,18 @@ export const calculatePricingQuote = (lineInputs = [], options = {}) => {
     currency,
     lines,
     subtotal: sum("subtotal"),
-    adminDiscountAmount: roundPrice(
+    productDiscountAmount: roundPrice(lines.reduce((total, line) => total + line.adminDiscount.amount, 0)),
+    draftAdminDiscountAmount,
+    adminDiscountAmount: roundPrice(draftAdminDiscountAmount +
       lines.reduce((total, line) => total + line.adminDiscount.amount, 0),
     ),
     coupon,
+    couponCandidate: options.couponCandidate ? {
+      couponId: options.couponCandidate._id || options.couponCandidate.couponId || null,
+      code: String(options.couponCandidate.code || "").toUpperCase(),
+      discountType: String(options.couponCandidate.discountType || options.couponCandidate.type || "").toUpperCase(),
+      value: asFiniteNumber(options.couponCandidate.value ?? 0, "coupon.value"),
+    } : coupon,
     couponDiscountAmount,
     taxableAmount: sum("taxableAmount"),
     taxAmount: roundPrice(lines.reduce((total, line) => total + line.tax.amount, 0)),
@@ -217,4 +250,23 @@ export const calculatePricingQuote = (lineInputs = [], options = {}) => {
     throw new AppError("COUPON_ZERO_TOTAL_NOT_SUPPORTED", 409, "couponCode");
   }
   return quote;
+};
+
+// Keep each currency's tax and line totals within the existing quote contract.
+// Booking-wide discounts cannot be allocated across currencies without an
+// explicit currency-specific policy, so fail closed until one is provided.
+export const calculatePricingQuotesByCurrency = (lineInputs = [], options = {}) => {
+  if (!Array.isArray(lineInputs) || lineInputs.length === 0) {
+    throw new AppError("PRICING_LINES_REQUIRED", 400, "lines");
+  }
+  const groups = new Map();
+  for (const line of lineInputs) {
+    const currency = normalizeCurrency(line.currency);
+    if (!groups.has(currency)) groups.set(currency, []);
+    groups.get(currency).push(line);
+  }
+  if (groups.size > 1 && (options.coupon || options.couponCandidate || options.draftAdminDiscount)) {
+    throw new AppError("PRICING_MULTICURRENCY_DISCOUNT_UNSUPPORTED", 409, "pricing");
+  }
+  return [...groups.entries()].map(([, lines]) => calculatePricingQuote(lines, options));
 };

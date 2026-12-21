@@ -13,6 +13,11 @@ import {
   updatePaymentConfiguration,
   updatePaymentConfigurationStatus,
   deletePaymentConfiguration,
+  getPaymentCurrencySettings,
+  updatePaymentCurrencySettings,
+  listPaymentExchangeRates,
+  createPaymentExchangeRate,
+  updatePaymentExchangeRateStatus,
 } from "../../controllers/payment/payment-configuration-controller.js";
 
 /*
@@ -52,6 +57,10 @@ router.use(
     "superAdmin",
   ),
 );
+
+router.route("/currency-settings").get(getPaymentCurrencySettings).put(updatePaymentCurrencySettings);
+router.route("/exchange-rates").get(listPaymentExchangeRates).post(createPaymentExchangeRate);
+router.patch("/exchange-rates/:rateId/status", updatePaymentExchangeRateStatus);
 
 /*
 =====================================================

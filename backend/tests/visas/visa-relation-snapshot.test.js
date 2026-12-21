@@ -213,6 +213,7 @@ test("Booking Visa snapshot ignores client identity, name, price, and quantity",
   });
   assert.deepEqual(snapshot, {
     visaId: "visa-1",
+    executionStatus: "pending",
     visaNameAr: "عمرة",
     visaNameEn: "Umrah",
     quantity: 3,

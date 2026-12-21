@@ -394,7 +394,10 @@ export const classifyHyperPayResultCode = (
     return "PENDING";
   }
 
-  return "FAILED";
+  // Only explicitly documented declines qualify as final. Unknown, timeout,
+  // connector, and malformed codes are never safe evidence for a retry.
+  if (normalizedCode === "800.100.100") return "FINAL_FAILED";
+  return "UNKNOWN";
 };
 
 /*
@@ -674,7 +677,7 @@ export const verifyHyperPayFinancialOperation = async ({
   }
 
   return {
-    operationStatus: status,
+    operationStatus: status === "FINAL_FAILED" ? "FAILED" : status,
     operationReference: data?.id || "",
     providerReference: referencedPaymentId,
     resultCode: data?.result?.code || "",

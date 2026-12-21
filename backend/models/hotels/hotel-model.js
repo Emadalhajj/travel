@@ -48,6 +48,7 @@ const HotelSchema = new mongoose.Schema(
       country: { ar: String, en: String, code: String }, // SA, EG, TR...
       city: { ar: String, en: String },
       area: String, // مثال: الكورنيش، تقسيم، مكة المكرمة
+      areaEn: String,
       address: { ar: String, en: String },
       coordinates: {
         lat: Number,

@@ -30,11 +30,16 @@ test("TripDeparture inventory resolves the existing SINGLE record then patches i
 });
 
 test("period inventory keeps using period upsert", () => {
-  expect(source).toContain("dispatch(upsertInventoryPeriod({");
+  expect(source).toContain("upsertInventoryPeriod({");
   expect(source).toContain("startDate: formState.startDate");
   expect(source).toContain("endDate: formState.endDate");
   expect(lookupSource).toContain('tripDeparture: "/lookups/trip-departures"');
   expect(source).toContain("tripDepartures: lookups.tripDeparture || []");
+});
+
+test("inventory product search is included in the paginated backend query", () => {
+  expect(source).toContain('search: "", inventoryType: "", startDate: "", endDate: ""');
+  expect(source).toContain("buildQuery(filters, { page: pagination.page, limit: pagination.limit })");
 });
 
 test("period delete sends its domain identity and never a synthetic document id", () => {
@@ -60,5 +65,5 @@ test("room inventory handoff opens the existing period form with the selected Ro
 test("period save preserves the backend field error returned by the rejected thunk", () => {
   expect(source).toContain("const fieldErrors = extractFieldErrors(err)");
   expect(source).toContain("Object.values(fieldErrors)[0]");
-  expect(source).toContain("setFormErrors(Object.keys(fieldErrors).length");
+  expect(source).toMatch(/setFormErrors\(\s*Object\.keys\(fieldErrors\)\.length/);
 });

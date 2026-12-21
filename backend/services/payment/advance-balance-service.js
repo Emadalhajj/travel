@@ -6,6 +6,7 @@
  * transaction and use one operationKey as an idempotency fence.
  */
 import mongoose from "mongoose";
+import { visaCartTestEnabled } from "../../config/visa-cart-test-gate.js";
 import AppError from "../../utils/AppError.js";
 import { roundPrice } from "../../utils/roundPrice.js";
 import AdvanceBalanceAccount from "../../models/payments/advance-balance-account-model.js";
@@ -31,6 +32,8 @@ import {
 } from "./paymentTransaction-service.js";
 import { appendConfirmedFinancialEvent } from "./payment-financial-event-service.js";
 import { convertDraftToBooking, runDraftBookingPostCommitSideEffects } from "../draft-bookings/draft-booking-service.js";
+import { buildAuthoritativeDraftQuote, pricingQuoteChanged, quoteFingerprint } from "../pricing/draft-pricing-service.js";
+import { resolveCouponForDraft } from "../pricing/coupon-service.js";
 import { COMMERCIAL_ACCOUNT_TYPES } from "../../constants/payments/credit-eligibility-constants.js";
 import { createAuditLog } from "../audit/audit-log-service.js";
 import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
@@ -408,7 +411,7 @@ export const rejectAdvanceBalanceBankTopUpService = async ({ transactionId, reas
  * No provider, SMTP or PDF operation runs before commit. */
 export const payDraftWithAdvanceBalanceService = async ({
   draftId, userId, configurationId, amount, currency, req = null,
-}) => {
+}, { experimentalVisaCart = visaCartTestEnabled() } = {}) => {
   assertObjectId(draftId, "draftId");
   assertObjectId(userId, "userId");
   let conversion;
@@ -417,6 +420,26 @@ export const payDraftWithAdvanceBalanceService = async ({
   await withAdvanceBalanceTransaction(async (session) => {
     const draft = await DraftBooking.findOne({ _id: draftId, user: userId, status: "draft", isDeleted: false }).session(session);
     if (!draft) throw new AppError("DRAFT_BOOKING_UNAVAILABLE", 404, "draftId");
+    const previous = draft.pricing?.toObject?.() || draft.pricing || {};
+    const couponCode = previous.couponCandidate?.code || previous.coupon?.code;
+    const coupon = couponCode ? await resolveCouponForDraft({ code: couponCode, draft, userId, session }) : null;
+    const quote = await buildAuthoritativeDraftQuote({ draft, coupon, session, experimentalVisaCart });
+    const consent = draft.priceChangeConsent;
+    if ((Number(previous.version) === 2 && pricingQuoteChanged(previous, quote)) ||
+        (consent && (!consent.acceptedAt || String(consent.acceptedBy || "") !== String(userId) ||
+          consent.pricingFingerprint !== quoteFingerprint(quote)))) {
+      const error = new AppError("PRICE_CHANGED", 409, "pricing");
+      error.quote = quote;
+      throw error;
+    }
+    const guardedDraft = await DraftBooking.findOneAndUpdate(
+      { _id: draft._id, user: userId, status: "draft", __v: draft.__v },
+      { $set: { pricing: quote, componentPricingSnapshots: draft.componentPricingSnapshots }, $inc: { __v: 1 } },
+      { new: true, session },
+    );
+    if (!guardedDraft) throw new AppError("DRAFT_CONCURRENT_UPDATE", 409, "draftId");
+    amount = quote.total;
+    currency = quote.currency;
     const configuration = await PaymentConfiguration.findOne({
       _id: configurationId,
       paymentMethodCode: PAYMENT_METHOD_CODES.ADVANCE_BALANCE,

@@ -5,6 +5,8 @@ import test from "node:test";
 import { updateHotelService } from "../../services/hotels/hotel-service.js";
 import { updateRoomTypeService } from "../../services/hotels/room-type-service.js";
 import { previewRoomTypeBookingPrice } from "../../services/hotels/room-type-preview-service.js";
+import { createRoomTypeSchema, updateRoomTypeSchema } from "../../services/validators/roomType-validation.js";
+import { normalizeBoolean } from "../../utils/generic/normalizeBoolean.js";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -102,6 +104,53 @@ test("RoomType save failure preserves old media and successful save cleans after
     },
   });
   assert.equal(saved.images.includes("/uploads/old.jpg"), false);
+});
+
+test("editing a room without availability preserves existing periods", async () => {
+  const room = entity();
+  room.availability = { availablePeriods: [{ nameEn: "Existing", isActive: true }] };
+  await updateRoomTypeService({
+    roomTypeId: room._id,
+    data: { hotel: room.hotel, nameAr: "غرفة", nameEn: "Room" },
+    dependencies: { findRoomType: async () => room, validateDomain: async () => {}, createAudit: async () => {}, deleteImages: async () => {} },
+  });
+  assert.deepEqual(room.availability.availablePeriods, [{ nameEn: "Existing", isActive: true }]);
+});
+
+test("partial room update preserves omitted fields and accepts explicit zero and false", async () => {
+  const room = entity();
+  Object.assign(room, { totalRooms: 8, isActive: true, descriptionEn: "Keep me", pricingPolicy: { tax: { enabled: true, rate: 15, inclusive: true }, couponEligible: true } });
+  const payload = { pricing: { basePrice: 0, discountPercent: 0 }, capacity: { maxChildren: 0 }, isActive: false, pricingPolicy: { tax: { rate: 0 } } };
+  const { error, value } = updateRoomTypeSchema({ isArabic: false }).validate(payload);
+  assert.equal(error, undefined);
+  assert.deepEqual(value, payload);
+  await updateRoomTypeService({ roomTypeId: room._id, data: value, dependencies: {
+    findRoomType: async () => room, validateDomain: async () => {}, createAudit: async () => {},
+  } });
+  assert.equal(room.pricing.basePrice, 0);
+  assert.equal(room.pricing.currency, "SAR");
+  assert.equal(room.pricing.discountPercent, 0);
+  assert.equal(room.totalRooms, 8);
+  assert.equal(room.isActive, false);
+  assert.equal(room.capacity.maxAdults, 2);
+  assert.equal(room.descriptionEn, "Keep me");
+  assert.deepEqual(room.pricingPolicy.tax, { enabled: true, rate: 0, inclusive: true });
+  assert.equal(room.pricingPolicy.couponEligible, true);
+  assert.equal(normalizeBoolean("true"), true);
+  assert.equal(normalizeBoolean("false"), false);
+});
+
+test("room availability dates are validated on create and update; period entries require both dates", async () => {
+  const period = { startDate: "2030-02-03", endDate: "2030-02-02" };
+  const create = { hotel: "507f1f77bcf86cd799439012", nameAr: "غرفة", nameEn: "Room", pricing: { basePrice: 100 }, availability: { availablePeriods: [period] } };
+  assert.ok(createRoomTypeSchema({ isArabic: false }).validate(create).error);
+  assert.ok(updateRoomTypeSchema({ isArabic: false }).validate({ availability: { availablePeriods: [period] } }).error);
+  assert.ok(updateRoomTypeSchema({ isArabic: false }).validate({ availability: { availablePeriods: [{ endDate: "2030-02-02" }] } }).error);
+  assert.equal(updateRoomTypeSchema({ isArabic: false }).validate({ availability: { availablePeriods: [{ startDate: "2030-02-02", endDate: "2030-02-02" }] } }).error, undefined);
+  const room = entity();
+  await assert.rejects(updateRoomTypeService({ roomTypeId: room._id, data: { availability: { availablePeriods: [period] } }, dependencies: {
+    findRoomType: async () => room, validateDomain: async () => {}, createAudit: async () => {},
+  } }), ({ message }) => message === "AVAILABILITY_PERIOD_INVALID");
 });
 
 test("Admin preview delegates roomsCount and stay to the authoritative quote", async () => {

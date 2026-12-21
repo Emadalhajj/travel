@@ -43,6 +43,7 @@ ArrayField.jsx
 import React from "react";
 
 import { Row, Col, Form, Button } from "react-bootstrap";
+import CalendarField from "../../common/CalendarField";
 
 import Select from "react-select";
 
@@ -125,7 +126,16 @@ export default function ArrayField({
     }
 
     setFormState((prev) => set(prev, path, value));
-    clearFieldError({ name: path });
+    if (subField.validateInArray) {
+      const nextItem = { ...items[index], [subField.name]: value };
+      (field.fields || []).filter((entry) => entry.validateInArray).forEach((entry) => {
+        helpers.validateField({ ...entry, name: `${fieldPath}.${index}.${entry.name}`, validate: (v, _state, language) => entry.validate(v, nextItem, language) }, nextItem[entry.name]);
+      });
+    } else if (subField.language) {
+      helpers.validateField({ ...subField, name: path }, value);
+    } else {
+      clearFieldError({ name: path });
+    }
     clearFieldError({ name: `${fieldPath}.${index}` });
   };
 
@@ -282,6 +292,18 @@ export default function ArrayField({
                           </option>
                         ))}
                       </Form.Select>
+                    ) : subField.type === "date" && subField.useCalendarField ? (
+                      <CalendarField
+                        id={subPath}
+                        value={value ?? ""}
+                        onChange={(date) => handleChange(index, subField, date)}
+                        required={subField.required}
+                        min={typeof subField.min === "function" ? subField.min(item) : subField.min}
+                        error={error}
+                        isArabic={isArabic}
+                        showMessage={false}
+                        portalWithinModal
+                      />
                     ) : subField.type === "textarea" ? (
                       <Form.Control
                         as="textarea"

@@ -286,8 +286,9 @@ const createDraft = async ({
   user,
   serviceType = "ACCOMMODATION",
   amount = 100,
-}) =>
-  DraftBooking.create({
+}) => {
+  const roomTypeId = new mongoose.Types.ObjectId();
+  return DraftBooking.create({
     bookingContext: "SERVICE",
     serviceType,
     user: user._id,
@@ -308,8 +309,10 @@ const createDraft = async ({
         passengerCategory: "adult",
       },
     ],
+    ...(serviceType === "ACCOMMODATION" ? { hotel: { roomTypeId, roomsCount: 1 } } : {}),
     pricing: {
       version: 2,
+      ...(serviceType === "ACCOMMODATION" ? { lines: [{ sourceType: "ROOM_TYPE", sourceId: roomTypeId, unitPrice: amount, subtotal: amount, quantity: 1 }] } : {}),
       subtotal: amount,
       taxableAmount: amount,
       total: amount,
@@ -319,6 +322,7 @@ const createDraft = async ({
     data: {},
     status: "draft",
   });
+};
 
 const createCreditRequest = async ({
   user,

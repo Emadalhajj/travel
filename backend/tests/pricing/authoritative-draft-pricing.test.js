@@ -43,6 +43,22 @@ test("client unitPrice, subtotal, tax, discount and total are ignored", async ()
   } finally { restore(); }
 });
 
+test("distinct extra services are priced individually and duplicate selections are rejected", async () => {
+  const ids = [new mongoose.Types.ObjectId(), new mongoose.Types.ObjectId()];
+  const original = ExtraService.findOne;
+  ExtraService.findOne = ({ _id }) => ({ lean: async () => ({ _id, pricing: { basePrice: String(_id) === String(ids[0]) ? 100 : 200, currency: "SAR" }, pricingPolicy: { tax: { enabled: false } } }) });
+  try {
+    const draft = { bookingContext: "CUSTOM_PACKAGE", travelers: [{}, {}], data: { selectedProducts: ids.map((id) => ({ type: "extraService", productId: id })) } };
+    const quote = await buildAuthoritativeDraftQuote({ draft });
+    assert.equal(quote.lines.length, 2);
+    assert.equal(quote.subtotal, 600);
+    draft.data.selectedProducts.push({ category: "extraServices", refId: ids[0] });
+    await assert.rejects(() => buildAuthoritativeDraftQuote({ draft }), ({ code }) => code === "DRAFT_DUPLICATE_EXTRA_SERVICE");
+    draft.trip = { external: { provider: "DUFFEL", offerId: "off_1", pricing: { total: 750, currency: "SAR" } } };
+    await assert.rejects(() => buildAuthoritativeDraftQuote({ draft }), ({ code }) => code === "DRAFT_DUPLICATE_EXTRA_SERVICE");
+  } finally { ExtraService.findOne = original; }
+});
+
 test("ready package uses administrative DB selling price", async () => {
   const id = new mongoose.Types.ObjectId();
   const restore = mockFindOne(UmrahProgram, {
@@ -78,6 +94,15 @@ test("external flight remains provider-authoritative with no local VAT", async (
   assert.equal(quote.total, 750);
   assert.equal(quote.taxAmount, 0);
   assert.equal(quote.lines[0].sourceType, "EXTERNAL_FLIGHT");
+});
+
+test("unsupported combinations are rejected instead of silently dropping products", async () => {
+  const firstId = new mongoose.Types.ObjectId();
+  const secondId = new mongoose.Types.ObjectId();
+  const error = ({ code }) => code === "DRAFT_UNSUPPORTED_COMBINATION";
+  await assert.rejects(() => buildAuthoritativeDraftQuote({ draft: { bookingContext: "CUSTOM_PACKAGE", data: { selectedProducts: [{ type: "visa", productId: firstId }, { type: "visa", productId: secondId }] } } }), error);
+  await assert.rejects(() => buildAuthoritativeDraftQuote({ draft: { trip: { external: { provider: "DUFFEL", offerId: "off_1", pricing: { total: 750, currency: "SAR" } } }, data: { selectedProducts: [{ type: "trip", productId: firstId }] } } }), error);
+  await assert.rejects(() => buildAuthoritativeDraftQuote({ draft: { bookingContext: "SERVICE", serviceType: "ACCOMMODATION", hotel: { roomTypeId: firstId }, data: { selectedProducts: [{ type: "trip", productId: secondId }] } } }), error);
 });
 
 test("unavailable product is rejected instead of trusting its client snapshot", async () => {
@@ -170,6 +195,13 @@ test("price revalidation detects a product price change", () => {
     lines: [{ ...previous.lines[0], unitPrice: 110, subtotal: 110, taxableAmount: 110, total: 115.5 }],
   });
   assert.equal(pricingQuoteChanged(previous, next), true);
+});
+
+test("price revalidation detects a line currency change even if amounts match", () => {
+  const previous = quoteFixture({ lines: [{ ...quoteFixture().lines[0], currency: "SAR" }] });
+  const next = quoteFixture({ lines: [{ ...previous.lines[0], currency: "USD" }] });
+  assert.equal(pricingQuoteChanged(previous, next), true);
+  assert.equal(pricingQuoteChanged(previous, structuredClone(previous)), false);
 });
 
 test("price revalidation detects tax policy changes even when totals match", () => {

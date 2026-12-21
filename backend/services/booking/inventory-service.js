@@ -18,9 +18,17 @@ Inventory Service
 */
 
 import AppError from "../../utils/AppError.js";
+import { randomUUID } from "node:crypto";
 import Inventory from "../../models/inventory-model.js";
+import InventoryHold from "../../models/inventory-hold-model.js";
+import Booking from "../../models/booking/booking-model.js";
+import { INVENTORY_HOLD_STATUSES } from "../../constants/inventory/inventory-hold-statuses.js";
+import { BOOKING_STATUS } from "../../constants/booking/booking-status.js";
 import RoomType from "../../models/hotels/roomType-model.js";
+import Hotel from "../../models/hotels/hotel-model.js";
 import TripDeparture from "../../models/transportition/trip-departure-model.js";
+import Trip from "../../models/transportition/trip-model.js";
+import { ADMIN_LOOKUP_DEFINITIONS } from "../lookups/admin-lookup-service.js";
 import {
   INVENTORY_TYPES,
   INVENTORY_TYPE_VALUES,
@@ -28,11 +36,32 @@ import {
 import { TRIP_DEPARTURE_STATUS } from "../../constants/trips/trip-departure.constants.js";
 import { TRIP_SOURCES } from "../../constants/trips/trip.constants.js";
 
+export const findInventoryProductMatches = async (search, inventoryType, definitions = ADMIN_LOOKUP_DEFINITIONS, tripModel = Trip, hotelModel = Hotel) => {
+  const pattern = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+  const types = { roomType: "room-types", tripDeparture: "trip-departures", transport: "transports", vehicleRental: "vehicle-rentals", extraService: "extra-services", visa: "visas" };
+  const selected = Object.entries(types).filter(([type]) => !inventoryType || type === inventoryType);
+  return Promise.all(selected.map(async ([type, key]) => {
+    let query = { $or: type === "visa" ? [{ "name.ar": pattern }, { "name.en": pattern }] : [{ nameAr: pattern }, { nameEn: pattern }] };
+    if (type === "roomType") {
+      const hotels = await hotelModel.find(query).select("_id").lean();
+      query.$or.push({ hotel: { $in: hotels.map((hotel) => hotel._id) } });
+    }
+    if (type === "tripDeparture") {
+      const trips = await tripModel.find(query).select("_id").lean();
+      query = { tripId: { $in: trips.map((trip) => trip._id) } };
+    }
+    const rows = await definitions[key].model.find(query).select("_id").lean();
+    return { inventoryType: type, itemId: { $in: rows.map((row) => row._id) } };
+  }));
+};
+
 /*
 =====================================================
 Helpers
 =====================================================
 */
+
+const inventoryDateFormatter = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit" });
 
 export const normalizeInventoryDate = (value) => {
   if (!value) return null;
@@ -144,9 +173,14 @@ export const upsertAdminInventoryPeriod = async ({
   blocked = 0,
   notes = "",
   isActive = true,
+  updateOnly = false,
+  originalStartDate,
+  originalEndDate,
   userId = null,
   InventoryModel = Inventory,
   RoomTypeModel = RoomType,
+  InventoryHoldModel = InventoryHold,
+  BookingModel = Booking,
 }) => {
   assertInventoryType(inventoryType);
   if (inventoryType === INVENTORY_TYPES.TRIP_DEPARTURE) {
@@ -168,52 +202,82 @@ export const upsertAdminInventoryPeriod = async ({
     throw new AppError("INVENTORY_PERIOD_INVALID", 400, "dates");
   }
 
-  for (const date of inventoryDates) {
-    const filter = { inventoryType, itemId, date };
-    let updated = await updateAdminInventoryCapacity({
-      InventoryModel,
-      filter,
-      total: nextTotal,
-      blocked: nextBlocked,
-      notes,
-      isActive,
-      userId,
-    });
-
-    if (updated) continue;
-
-    const existing = await InventoryModel.findOne(filter).lean();
-    if (existing) {
-      throw new AppError("INVENTORY_CAPACITY_BELOW_CONSUMED", 409, "total");
+  if (updateOnly) {
+    const originalDates = getDatesBetween({ startDate: originalStartDate, endDate: originalEndDate });
+    if (!originalDates.length || !InventoryModel.db?.startSession) {
+      throw new AppError("INVENTORY_PERIOD_INVALID", 400, "dates");
     }
-
+    const session = await InventoryModel.db.startSession();
     try {
-      await InventoryModel.create({
-        ...filter,
-        total: nextTotal,
-        reserved: 0,
-        blocked: nextBlocked,
-        available: nextTotal - nextBlocked,
-        notes,
-        isActive: isActive !== false,
-        isDeleted: false,
-        createdBy: userId,
+      await session.withTransaction(async () => {
+        const oldKeys = new Set(originalDates.map((date) => date.getTime()));
+        const newKeys = new Set(inventoryDates.map((date) => date.getTime()));
+        const removed = originalDates.filter((date) => !newKeys.has(date.getTime()));
+        const added = inventoryDates.filter((date) => !oldKeys.has(date.getTime()));
+        const original = await InventoryModel.find({ inventoryType, itemId, date: { $in: originalDates }, isDeleted: { $ne: true } }).session(session).lean();
+        if (original.length !== originalDates.length) throw new AppError("INVENTORY_NOT_FOUND", 404, "inventory");
+        const periodIds = new Set(original.map((row) => row.periodId || ""));
+        if (periodIds.size !== 1) throw new AppError("INVENTORY_ALREADY_EXISTS", 409, "dates");
+        const periodId = original[0].periodId || randomUUID();
+        if (added.length && await InventoryModel.exists({ inventoryType, itemId, date: { $in: added } }).session(session)) {
+          throw new AppError("INVENTORY_ALREADY_EXISTS", 409, "dates");
+        }
+        if (removed.length) {
+          const holds = await InventoryHoldModel.exists({
+            status: { $in: [INVENTORY_HOLD_STATUSES.CREATING, INVENTORY_HOLD_STATUSES.HELD, INVENTORY_HOLD_STATUSES.RELEASING, INVENTORY_HOLD_STATUSES.RELEASE_FAILED, INVENTORY_HOLD_STATUSES.COMMITTED] },
+            inventoryReservations: { $elemMatch: { inventoryType, itemId, releasedAt: null, $or: removed.map((date) => ({ $or: [{ date }, { startDate: { $lte: date }, endDate: { $gt: date } }] })) } },
+          }).session(session);
+          const bookingPaths = {
+            roomType: ["roomType", "bookingItems.room.roomTypeId"],
+            transport: ["transport", "bookingItems.transport.transportId"],
+            visa: ["visa", "bookingItems.visa.visaId"],
+            vehicleRental: ["bookingItems.vehicleRental.itemId", "bookingItems.vehicleRental.vehicleRentalId"],
+            extraService: ["bookingItems.extraServices.extraServiceId"],
+          }[inventoryType] || [];
+          const booking = bookingPaths.length && await BookingModel.exists({
+            isDeleted: false,
+            bookingStatus: { $in: [BOOKING_STATUS.DRAFT, BOOKING_STATUS.PENDING, BOOKING_STATUS.CONFIRMED] },
+            $or: bookingPaths.map((path) => ({ [path]: itemId })),
+          }).session(session);
+          if (holds || booking || original.some((row) => removed.some((date) => date.getTime() === normalizeInventoryDate(row.date).getTime()) && Number(row.reserved || 0) > 0)) {
+            throw new AppError("INVENTORY_DELETE_HAS_RESERVATIONS", 409, "inventory");
+          }
+          const deleted = await InventoryModel.updateMany({ inventoryType, itemId, date: { $in: removed }, isDeleted: { $ne: true }, reserved: { $lte: 0 } }, { $set: { isDeleted: true, isActive: false, deletedAt: new Date(), deletedBy: userId, updatedBy: userId } }, { session });
+          if (deleted.modifiedCount !== removed.length) throw new AppError("INVENTORY_DELETE_CONFLICT", 409, "inventory");
+        }
+        for (const date of inventoryDates.filter((day) => oldKeys.has(day.getTime()))) {
+          const pipeline = adminCapacityPipeline({ total: nextTotal, blocked: nextBlocked, notes, isActive, userId });
+          pipeline[0].$set.periodId = periodId;
+          const updated = await InventoryModel.findOneAndUpdate({ inventoryType, itemId, date, isDeleted: { $ne: true }, $expr: { $lte: [{ $add: [{ $ifNull: ["$reserved", 0] }, nextBlocked] }, nextTotal] } }, pipeline, { new: true, session });
+          if (!updated) throw new AppError("INVENTORY_CAPACITY_BELOW_CONSUMED", 409, "total");
+        }
+        if (added.length) await InventoryModel.insertMany(added.map((date) => ({ inventoryType, itemId, date, periodId, total: nextTotal, reserved: 0, blocked: nextBlocked, available: nextTotal - nextBlocked, notes, isActive: isActive !== false, isDeleted: false, createdBy: userId })), { session });
       });
-    } catch (error) {
-      if (error?.code !== 11000) throw error;
-      updated = await updateAdminInventoryCapacity({
-        InventoryModel,
-        filter,
-        total: nextTotal,
-        blocked: nextBlocked,
-        notes,
-        isActive,
-        userId,
-      });
-      if (!updated) {
-        throw new AppError("INVENTORY_CAPACITY_BELOW_CONSUMED", 409, "total");
-      }
+    } finally {
+      await session.endSession();
     }
+    return { count: inventoryDates.length, startDate, endDate };
+  }
+
+  if (!InventoryModel.db?.startSession) throw new AppError("INVENTORY_PERIOD_INVALID", 400, "dates");
+  const session = await InventoryModel.db.startSession();
+  try {
+    await session.withTransaction(async () => {
+      if (await InventoryModel.exists({ inventoryType, itemId, date: { $in: inventoryDates } }).session(session)) {
+        throw new AppError("INVENTORY_ALREADY_EXISTS", 409, "dates");
+      }
+      const periodId = randomUUID();
+      await InventoryModel.insertMany(inventoryDates.map((date) => ({
+        inventoryType, itemId, date, periodId, total: nextTotal, reserved: 0,
+        blocked: nextBlocked, available: nextTotal - nextBlocked, notes,
+        isActive: isActive !== false, isDeleted: false, createdBy: userId,
+      })), { session });
+    });
+  } catch (error) {
+    if (error?.code === 11000) throw new AppError("INVENTORY_ALREADY_EXISTS", 409, "dates");
+    throw error;
+  } finally {
+    await session.endSession();
   }
 
   return { count: inventoryDates.length, startDate, endDate };
@@ -358,6 +422,7 @@ const addInventoryDays = (value, days = 1) => {
 const inventoryPeriodStateKey = (record) => JSON.stringify([
   record.inventoryType,
   String(record.itemId),
+  record.periodId || "",
   Number(record.total || 0),
   Number(record.reserved || 0),
   Number(record.blocked || 0),
@@ -388,7 +453,11 @@ export const buildContiguousInventoryPeriods = (records = []) => {
 
     if (!previous || previous.stateKey !== stateKey || !isNextDay) {
       periods.push({
-        rowKey: [record.inventoryType, record.itemId, date.toISOString()].join("-"),
+        rowKey: JSON.stringify([
+          record.inventoryType,
+          String(record.itemId),
+          date.toISOString(),
+        ]),
         inventoryType: record.inventoryType,
         itemId: record.itemId,
         startDate: date,
@@ -1033,7 +1102,7 @@ export const checkInventoryAvailability = async ({
         "INVENTORY_UNAVAILABLE_ON_DATE",
         400,
         "inventory",
-        { date: date.toISOString().split("T")[0] },
+        { date: inventoryDateFormatter.format(date) },
       );
     }
 
@@ -1101,7 +1170,7 @@ export const reserveInventory = async ({
       });
 
       if (!inventory) {
-        const dateLabel = date.toISOString().split("T")[0];
+        const dateLabel = inventoryDateFormatter.format(date);
         throw new AppError(
           "INVENTORY_UNAVAILABLE_ON_DATE",
           400,

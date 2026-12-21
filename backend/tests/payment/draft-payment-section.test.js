@@ -4,6 +4,11 @@ import assert from "node:assert/strict";
 import { PAYMENT_SECTION_CODES } from "../../constants/payments/payment-section-codes.js";
 import { resolveDraftPaymentSectionCode } from "../../services/payment/initialize-public-payment-service.js";
 
+test("mixed hotel, manual trip and visa use the primary hotel payment section", () => {
+  assert.equal(resolveDraftPaymentSectionCode({ bookingContext: "SERVICE", serviceType: "ACCOMMODATION", hotel: { roomTypeId: "room" }, trip: { source: "MANUAL" }, data: { selectedProducts: [{ type: "visa", productId: "visa" }] } }), "HOTEL_BOOKING");
+  assert.equal(resolveDraftPaymentSectionCode({ bookingContext: "SERVICE", serviceType: "VISA" }), "VISA_BOOKING");
+});
+
 test("standalone flight drafts resolve to FLIGHT_BOOKING", () => {
   assert.equal(
     resolveDraftPaymentSectionCode({

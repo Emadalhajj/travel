@@ -2,10 +2,10 @@
 export const handleApiError = (
   err,
   rejectWithValue,
-  lang = "ar",
+  lang = (typeof localStorage !== "undefined" && localStorage.getItem("lang")) || "ar",
   options = {},
 ) => {
-  const response = err?.response?.data;
+  const response = err?.response?.data || (err?.errors || err?.field || err?.code ? err : null);
 
   const isArabic = lang === "ar";
 
@@ -19,8 +19,9 @@ export const handleApiError = (
     }
 
     if (typeof value === "object") {
-      if (value.messageAr) return value.messageAr;
-      if (value.messageEn) return value.messageEn;
+      if (isArabic && value.messageAr) return value.messageAr;
+      if (!isArabic && value.messageEn) return value.messageEn;
+      if (value.messageAr || value.messageEn) return value.messageAr || value.messageEn;
 
       if (value.message) {
         if (value.kind === "required") {

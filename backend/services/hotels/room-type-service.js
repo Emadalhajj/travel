@@ -43,7 +43,9 @@ const normalizeRoom = (data, current = {}) => ({
       ? { nameAr: normalizeString(amenity.nameAr), nameEn: normalizeString(amenity.nameEn) }
       : normalizeString(amenity),
   ).filter((amenity) => typeof amenity === "string" ? Boolean(amenity) : amenity.nameAr && amenity.nameEn), isActive: normalizeBoolean(data.isActive),
-  availability: { availablePeriods: normalizeArray(data.availability?.availablePeriods).map((p) => ({ ...p, isActive: normalizeBoolean(p.isActive) })) },
+  availability: data.availability === undefined && current.availability
+    ? current.availability
+    : { availablePeriods: normalizeArray(data.availability?.availablePeriods).map((p) => ({ ...p, isActive: normalizeBoolean(p.isActive) })) },
 });
 const validateDomain = async ({ data, excludeId, isArabic }) => {
   const hotel = await Hotel.findOne({ _id: data.hotel, isDeleted: false });
@@ -55,8 +57,17 @@ const validateDomain = async ({ data, excludeId, isArabic }) => {
 };
 const populateActors = (room) => room.populate([{ path: "createdBy", select: "name nameAr nameEn email username" }, { path: "updatedBy", select: "name nameAr nameEn email username" }]);
 
+const assertAvailabilityPeriods = (availability) => {
+  for (const period of availability?.availablePeriods || []) {
+    if (period.startDate && period.endDate && new Date(period.endDate) < new Date(period.startDate)) {
+      throw new AppError("AVAILABILITY_PERIOD_INVALID", 400, "availability.availablePeriods");
+    }
+  }
+};
+
 export const createRoomTypeService = async ({ data, actorId, isArabic = true }) => {
   const normalized = normalizeRoom(data);
+  assertAvailabilityPeriods(normalized.availability);
   await validateDomain({ data: normalized, isArabic });
   const room = await RoomType.create({ ...normalized, images: urls(data.newImages), createdBy: actorId || null });
   await createAuditLog({ req: auditReq(actorId), action: AUDIT_ACTIONS.CREATE, entity: AUDIT_ENTITIES.ROOM_TYPE,
@@ -74,11 +85,34 @@ export const updateRoomTypeService = async ({ roomTypeId, data, actorId, isArabi
   };
   const room = await deps.findRoomType({ _id: roomTypeId, isDeleted: false });
   if (!room) throw new AppError("ROOM_TYPE_NOT_FOUND", 404, "roomType");
-  const normalized = normalizeRoom(data, room);
+  const current = room.toObject();
+  const merged = {
+    ...current,
+    ...data,
+    capacity: data.capacity === undefined ? current.capacity : { ...current.capacity, ...data.capacity },
+    pricing: data.pricing === undefined ? current.pricing : { ...current.pricing, ...data.pricing },
+    availability: data.availability === undefined ? current.availability : { ...current.availability, ...data.availability },
+    pricingPolicy: data.pricingPolicy === undefined ? current.pricingPolicy : {
+      ...current.pricingPolicy,
+      ...data.pricingPolicy,
+      ...(data.pricingPolicy?.tax === undefined ? {} : { tax: { ...current.pricingPolicy?.tax, ...data.pricingPolicy.tax } }),
+      ...(data.pricingPolicy?.discount === undefined ? {} : { discount: { ...current.pricingPolicy?.discount, ...data.pricingPolicy.discount } }),
+    },
+  };
+  const normalized = normalizeRoom(merged, current);
+  assertAvailabilityPeriods(merged.availability);
   await deps.validateDomain({ data: normalized, excludeId: roomTypeId, isArabic });
+  const changes = Object.fromEntries(Object.keys(data).filter((key) => data[key] !== undefined).map((key) => [key, normalized[key]]));
+  for (const key of ["capacity", "pricing", "availability"]) {
+    if (data[key] && typeof data[key] === "object") {
+      changes[key] = { ...current[key], ...Object.fromEntries(Object.keys(data[key])
+        .filter((field) => data[key][field] !== undefined)
+        .map((field) => [field, normalized[key][field]])) };
+    }
+  }
   const before = room.toObject(); const deleted = urls(data.deleteImages);
-  delete normalized.newImages; delete normalized.deleteImages;
-  Object.assign(room, normalized, { images: [...(room.images || []).filter((url) => !deleted.includes(url)), ...urls(data.newImages)], updatedBy: actorId || null });
+  delete changes.newImages; delete changes.deleteImages;
+  Object.assign(room, changes, { images: [...(room.images || []).filter((url) => !deleted.includes(url)), ...urls(data.newImages)], updatedBy: actorId || null });
   await room.save();
   await deps.createAudit({ req: auditReq(actorId), action: AUDIT_ACTIONS.UPDATE, entity: AUDIT_ENTITIES.ROOM_TYPE,
     entityId: room._id, before, after: room.toObject(), metadata: { module: "room_types" } });

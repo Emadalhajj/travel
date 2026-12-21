@@ -385,6 +385,9 @@ export const approveBookingCancellationService = async ({
   const overrideApplied = stored.isCreditSettlement
     ? Math.abs(approvedRetained - calculatedRetained) >= 0.01
     : Math.abs(approved - calculatedAmount) >= 0.01;
+  if (booking.paymentCurrencyQuote?.paymentCurrency && approved > calculatedAmount) {
+    throw new AppError("CANCELLATION_OVERRIDE_INVALID", 400, "approvedRefundAmount");
+  }
   if (overrideApplied && !String(overrideReason || "").trim())
     throw new AppError(
       "CANCELLATION_REVIEW_REASON_REQUIRED",

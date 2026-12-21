@@ -202,20 +202,21 @@ export const resolveEffectiveCancellationPolicy = async ({
   productId = null,
   at = new Date(),
   model = CancellationPolicy,
+  session = null,
 }) => {
   // Unit/service consumers may deliberately run without a database connection;
   // the caller owns the explicit legacy fallback decision in that case.
   if (model.db?.readyState === 0) return null;
-  const policies = await model
-    .find({
+  const query = model.find({
       sectionCode,
       serviceType,
       isActive: true,
       isDeleted: { $ne: true },
       effectiveFrom: { $lte: at },
       $or: [{ effectiveTo: null }, { effectiveTo: { $gt: at } }],
-    })
-    .lean();
+    });
+  if (session) query.session(session);
+  const policies = await query.lean();
   return selectMostSpecificCancellationPolicy({
     policies,
     context: { countryCode, supplierId, productId },

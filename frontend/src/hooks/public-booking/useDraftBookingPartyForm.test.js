@@ -12,6 +12,19 @@ jest.mock("react-redux", () => ({
 
 beforeEach(() => {
   mockCurrentUser.current = null;
+  mockDispatch.mockReset();
+});
+
+test("saves and advances to review without customer nationality", async () => {
+  mockDispatch.mockReturnValue({ unwrap: async () => ({}) });
+  const draftBooking = { _id: "draft-room", bookingContext: "SERVICE", serviceType: "ACCOMMODATION", hotel: { adults: 1, children: 0 }, customer: { name: "Customer", phone: "+966500000000", email: "customer@example.com" }, travelers: [{ fullName: "Traveler", nationality: "SA" }] };
+  const { result } = renderHook(() => useDraftBookingPartyForm({ draftId: draftBooking._id, draftBooking, isArabic: false }));
+  await waitFor(() => expect(result.current.customer.name).toBe("Customer"));
+  let saved;
+  await act(async () => { saved = await result.current.savePartyDetails(); });
+  expect(saved).toBe(true);
+  expect(result.current.errors["customer.nationality"]).toBeUndefined();
+  expect(mockDispatch).toHaveBeenCalledTimes(1);
 });
 
 test("initializes one beneficiary record per extra-service quantity", async () => {

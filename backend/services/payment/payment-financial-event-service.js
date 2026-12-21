@@ -6,6 +6,17 @@ import {
   FINANCIAL_EVIDENCE_SOURCE_VALUES,
 } from "../../constants/payments/payment-financial-events.js";
 
+// Mongo evaluates both assignments against the same pre-update document, so
+// the audit snapshot and current operation transition are inseparable.
+export const buildFinancialOperationTransition = (fields) => [{ $set: {
+  financialOperation: { $mergeObjects: ["$financialOperation", { $literal: fields }] },
+  refundOperationHistory: { $cond: [
+    { $eq: ["$financialOperation.type", "REFUND"] },
+    { $concatArrays: [{ $ifNull: ["$refundOperationHistory", []] }, [{ $mergeObjects: ["$financialOperation", { $literal: fields }] }]] },
+    { $ifNull: ["$refundOperationHistory", []] },
+  ] },
+} }];
+
 const normalizeDate = (value) => {
   const date = value instanceof Date ? value : new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
@@ -42,6 +53,56 @@ export const summarizeConfirmedFinancialEvents = (transactions = []) => {
   };
 };
 
+// Read-only groundwork for a future multi-currency checkout. It deliberately
+// does not initiate payments, release holds, or authorize booking creation.
+export const summarizeCurrencyPayments = ({ currencyTotals = [], transactions = [] }) => {
+  if (!Array.isArray(currencyTotals) || !currencyTotals.length) {
+    throw new AppError("PRICING_LINES_REQUIRED", 400, "currencyTotals");
+  }
+  const currencies = new Set();
+  const seen = new Set();
+  for (const transaction of transactions) {
+    const id = String(transaction._id || "");
+    if (!id || seen.has(id)) throw new AppError("PAYMENT_TRANSACTION_INVALID", 409, "paymentTransaction");
+    seen.add(id);
+    const currency = String(transaction.currency || "").trim().toUpperCase();
+    if ((transaction.financialEvents || []).some((event) => String(event.currency || "").trim().toUpperCase() !== currency)) {
+      throw new AppError("PAYMENT_CURRENCY_MISMATCH", 409, "currency");
+    }
+    if ((transaction.financialEvents || []).some((event) =>
+      !FINANCIAL_EVENT_TYPE_VALUES.includes(event.type) ||
+      !FINANCIAL_EVIDENCE_SOURCE_VALUES.includes(event.evidenceSource) ||
+      !Number.isFinite(Number(event.amount)) || Number(event.amount) <= 0)) {
+      throw new AppError("PAYMENT_TRANSACTION_INVALID", 409, "financialEvents");
+    }
+  }
+  const payments = currencyTotals.map((entry) => {
+    const currency = String(entry.currency || "").trim().toUpperCase();
+    const amount = Number(entry.total);
+    if (!/^[A-Z]{3}$/.test(currency) || currencies.has(currency) || !Number.isFinite(amount) || amount <= 0) {
+      throw new AppError("PAYMENT_AMOUNT_INVALID", 409, "currencyTotals");
+    }
+    currencies.add(currency);
+    const matching = transactions.filter((transaction) => String(transaction.currency || "").trim().toUpperCase() === currency);
+    // Multi-currency settlement has no legacy rows: a status alone is not
+    // evidence of capture. The single-currency compatibility path is unchanged.
+    const { captured, refunded, netPaid } = summarizeConfirmedFinancialEvents(
+      matching.map((transaction) => ({ ...transaction, status: "" })),
+    );
+    const statuses = matching.map((transaction) => String(transaction.status || "").toLowerCase());
+    const remaining = Math.round((Math.max(0, amount - netPaid) + Number.EPSILON) * 100) / 100;
+    const status = netPaid > amount + 0.001 ? "OVERPAID" : remaining === 0 ? "PAID" :
+      refunded > 0 && netPaid === 0 ? "REFUNDED" : statuses.includes("authorized") ? "AUTHORIZED" :
+        statuses.some((value) => ["initiated", "pending", "processing", "pending_proof", "pending_review", "pending_approval", "pending_verification"].includes(value)) ? "PENDING" :
+          statuses.some((value) => ["failed", "rejected", "cancelled", "expired"].includes(value)) ? "FAILED" : "PENDING";
+    return { currency, amount, captured, refunded, netPaid, remaining, status };
+  });
+  if (transactions.some((transaction) => !currencies.has(String(transaction.currency || "").trim().toUpperCase()))) {
+    throw new AppError("PAYMENT_CURRENCY_MISMATCH", 409, "currency");
+  }
+  return { payments, fullyPaid: payments.every((payment) => payment.status === "PAID") };
+};
+
 export const normalizeFinancialEvent = ({
   operationKey,
   type,
@@ -50,6 +111,7 @@ export const normalizeFinancialEvent = ({
   occurredAt,
   evidenceSource,
   providerReference = "",
+  componentAllocations,
 }) => {
   const normalizedAmount = Number(amount);
   const normalizedCurrency = String(currency || "").trim().toUpperCase();
@@ -71,6 +133,30 @@ export const normalizeFinancialEvent = ({
     throw new AppError("FINANCIAL_EVIDENCE_SOURCE_INVALID", 400, "evidenceSource");
   }
 
+  let allocations;
+  if (componentAllocations !== undefined) {
+    if (normalizedType !== FINANCIAL_EVENT_TYPES.REFUND || !Array.isArray(componentAllocations) || !componentAllocations.length) {
+      throw new AppError("CANCELLATION_SNAPSHOT_INCOMPLETE", 409, "refundComponentAllocations");
+    }
+    const seen = new Set();
+    allocations = componentAllocations.map((item) => {
+      const sourceType = String(item.sourceType || "").trim().toUpperCase();
+      const sourceId = String(item.sourceId || "").trim();
+      const currency = String(item.currency || "").trim().toUpperCase();
+      const amount = Number(item.amount);
+      const cents = Math.round(amount * 100);
+      const key = `${sourceType}:${sourceId}`;
+      if (!sourceType || !sourceId || seen.has(key) || currency !== normalizedCurrency || !Number.isSafeInteger(cents) || cents <= 0 || Math.abs(amount - cents / 100) > 1e-8) {
+        throw new AppError("CANCELLATION_SNAPSHOT_INCOMPLETE", 409, "refundComponentAllocations");
+      }
+      seen.add(key);
+      return { sourceType, sourceId, amount: cents / 100, currency };
+    });
+    if (allocations.reduce((sum, item) => sum + Math.round(item.amount * 100), 0) !== Math.round(normalizedAmount * 100)) {
+      throw new AppError("CANCELLATION_SNAPSHOT_INCOMPLETE", 409, "refundComponentAllocations");
+    }
+  }
+
   return {
     operationKey: normalizedKey,
     type: normalizedType,
@@ -79,6 +165,7 @@ export const normalizeFinancialEvent = ({
     occurredAt: normalizedOccurredAt,
     evidenceSource: normalizedSource,
     providerReference: String(providerReference || "").trim(),
+    ...(allocations ? { componentAllocations: allocations } : {}),
   };
 };
 
@@ -174,7 +261,8 @@ export const createFinancialEventServiceLayer = ({
     if (existing) {
       const sameEvidence = existing.type === event.type &&
         Number(existing.amount) === event.amount &&
-        String(existing.currency).toUpperCase() === event.currency;
+        String(existing.currency).toUpperCase() === event.currency &&
+        JSON.stringify((existing.componentAllocations || []).map((item) => ({ sourceType: item.sourceType, sourceId: item.sourceId, amount: item.amount, currency: item.currency }))) === JSON.stringify(event.componentAllocations || []);
       if (!sameEvidence) {
         throw new AppError("FINANCIAL_EVENT_IDEMPOTENCY_CONFLICT", 409, "operationKey");
       }

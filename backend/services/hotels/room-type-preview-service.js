@@ -2,6 +2,7 @@ import RoomType from "../../models/hotels/roomType-model.js";
 import AppError from "../../utils/AppError.js";
 import { buildAuthoritativeDraftQuote } from "../pricing/draft-pricing-service.js";
 import { checkAvailability } from "../booking/availability.js";
+import { normalizeAccommodationSearchInput } from "../availability/accommodation-availability-service.js";
 
 export const previewRoomTypeBookingPrice = async ({
   roomTypeId,
@@ -16,6 +17,7 @@ export const previewRoomTypeBookingPrice = async ({
   if (!roomTypeId || !checkIn || !checkOut) {
     throw new AppError("REQUIRED_FIELDS_MISSING", 400, "roomTypeId");
   }
+  normalizeAccommodationSearchInput({ checkIn, checkOut });
 
   const findRoomType = dependencies.findRoomType || ((filter) => RoomType.findOne(filter));
   const verifyAvailability = dependencies.checkAvailability || checkAvailability;

@@ -2,6 +2,10 @@
 
 This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
 
+## Google Maps
+
+The public hotel map uses OpenStreetMap and displays active registered hotels with valid coordinates; it does not require a Google Maps API key. For the interactive hotel location editor, set `REACT_APP_GOOGLE_MAPS_API_KEY` in the frontend build environment and restart the development server or rebuild the app. This browser key is visible to clients: use a separate key restricted to the allowed website referrers and to the Maps JavaScript API and Geocoding API, and enable billing on the Google Cloud project. The Geocoding API is needed for address search in the hotel location editor; coordinates and full Google Maps links remain supported. Configure production Content Security Policy to allow Google Maps scripts and resources. Do not commit real keys. Without a valid key, the editor map displays an error and hotel results remain usable.
+
 ## Available Scripts
 
 In the project directory, you can run:

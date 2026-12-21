@@ -89,6 +89,18 @@ test("concurrent reservations cannot oversell one inventory day", async () => {
   assert.equal(store.row("2026-09-01").available, 2);
 });
 
+test("unavailable inventory reports the Riyadh calendar date", async () => {
+  const previousTimezone = process.env.TZ;
+  process.env.TZ = "Asia/Riyadh";
+  try {
+    const store = createInventoryStore([{ date: "2030-10-02", total: 0, reserved: 0, blocked: 0, available: 0 }]);
+    await assert.rejects(() => reserveInventory({ Inventory: store.Inventory, inventoryType: "roomType", itemId: "room-1", startDate: "2030-10-02", endDate: "2030-10-03", requested: 1 }), (error) => error.code === "INVENTORY_UNAVAILABLE_ON_DATE" && error.params.date === "2030-10-02");
+  } finally {
+    if (previousTimezone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTimezone;
+  }
+});
+
 test("multi-day reservation rolls back earlier dates when a later date fails", async () => {
   const store = createInventoryStore([
     { date: "2026-09-01", total: 3, reserved: 0, blocked: 0, available: 3 },

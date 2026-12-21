@@ -45,8 +45,21 @@ const emptyProducts = {
   vehicleRentals: [],
 };
 
+const emptyAccommodationFilterOptions = {
+  stars: [],
+  hotelType: [],
+  bedType: [],
+  mealPlan: [],
+  facilities: [],
+  distanceFromHaram: [],
+  area: [],
+};
+
 const AVAILABILITY_DEBOUNCE_MS = 250;
 const AVAILABILITY_REQUEST_TIMEOUT_MS = 20000;
+
+const serializeFilterValues = (value) =>
+  Array.isArray(value) ? (value.length ? JSON.stringify(value) : "") : value;
 
 const buildAvailabilityQuery = ({
   startDate,
@@ -67,6 +80,8 @@ const buildAvailabilityQuery = ({
   bedType,
   mealPlan,
   facilities,
+  distanceFromHaram,
+  area,
   sort,
   page,
   limit,
@@ -88,11 +103,13 @@ const buildAvailabilityQuery = ({
         ...(country ? { country } : {}),
         ...(minPrice ? { minPrice } : {}),
         ...(maxPrice ? { maxPrice } : {}),
-        ...(stars ? { stars } : {}),
-        ...(hotelType ? { hotelType } : {}),
-        ...(bedType ? { bedType } : {}),
-        ...(mealPlan ? { mealPlan } : {}),
-        ...(facilities ? { facilities } : {}),
+        ...(serializeFilterValues(stars) ? { stars: serializeFilterValues(stars) } : {}),
+        ...(serializeFilterValues(hotelType) ? { hotelType: serializeFilterValues(hotelType) } : {}),
+        ...(serializeFilterValues(bedType) ? { bedType: serializeFilterValues(bedType) } : {}),
+        ...(serializeFilterValues(mealPlan) ? { mealPlan: serializeFilterValues(mealPlan) } : {}),
+        ...(serializeFilterValues(facilities) ? { facilities: serializeFilterValues(facilities) } : {}),
+        ...(serializeFilterValues(distanceFromHaram) ? { distanceFromHaram: serializeFilterValues(distanceFromHaram) } : {}),
+        ...(serializeFilterValues(area) ? { area: serializeFilterValues(area) } : {}),
         ...(sort ? { sort } : {}),
         ...(page ? { page } : {}),
         ...(limit ? { limit } : {}),
@@ -102,6 +119,9 @@ const buildAvailabilityQuery = ({
 
 export default function useAvailableProducts() {
   const [availableProducts, setAvailableProducts] = useState(emptyProducts);
+  const [accommodationFilterOptions, setAccommodationFilterOptions] = useState(
+    emptyAccommodationFilterOptions,
+  );
   const [productsPagination, setProductsPagination] = useState({
     page: 1,
     limit: 10,
@@ -141,6 +161,7 @@ export default function useAvailableProducts() {
       scheduledQueryKeyRef.current = "";
       successfulQueryKeyRef.current = "";
       setAvailableProducts(emptyProducts);
+      setAccommodationFilterOptions(emptyAccommodationFilterOptions);
       setProductsError(null);
       setLoadingProducts(false);
       return;
@@ -200,6 +221,9 @@ export default function useAvailableProducts() {
           vehicleRentals: data.vehicleRentals || [],
         });
         if (query.category === "roomTypes") {
+          setAccommodationFilterOptions(
+            res.data?.filterOptions || emptyAccommodationFilterOptions,
+          );
           const pagination = res.data?.pagination || {};
           setProductsPagination({
             page: Number(pagination.page || 1),
@@ -224,6 +248,7 @@ export default function useAvailableProducts() {
                 "حدث خطأ أثناء تحميل المنتجات المتاحة",
         );
         setAvailableProducts(emptyProducts);
+        setAccommodationFilterOptions(emptyAccommodationFilterOptions);
         scheduledQueryKeyRef.current = "";
       } finally {
         if (requestSequence === requestSequenceRef.current) {
@@ -235,6 +260,7 @@ export default function useAvailableProducts() {
 
   return {
     availableProducts,
+    accommodationFilterOptions,
     loadingProducts,
     productsError,
     productsPagination,

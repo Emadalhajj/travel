@@ -86,13 +86,11 @@ const mergeInventoryReservations = (reservations) => {
 ترجمة نقية من شكل DraftBooking إلى متطلبات المخزون.
 لا تحجز موارد ولا تعرف أي شيء عن InventoryHold أو Payment.
 */
-export const buildInventoryRequirementsFromDraft = ({ draft }) => {
+export const buildInventoryRequirementsFromDraft = ({ draft, visaInventory = null }) => {
   const safeDraft = draft || {};
   const travelersCount = Math.max(
     1,
-    Array.isArray(safeDraft.travelers)
-      ? safeDraft.travelers.length
-      : 0,
+    (Array.isArray(safeDraft.travelers) ? safeDraft.travelers.length : 0) || Number(safeDraft.data?.searchCriteria?.travelersCount || 0),
   );
   const bookingItems = buildBookingItemsFromDraft(safeDraft);
   const readyComposition = Array.isArray(safeDraft.readyPackageComposition)
@@ -164,12 +162,12 @@ export const buildInventoryRequirementsFromDraft = ({ draft }) => {
   }
 
   const visa = bookingItems?.visa;
-  if (readyComponent("VISA")?.isAlwaysAvailable !== true) {
+  if (readyComponent("VISA")?.isAlwaysAvailable !== true && visaInventory?.isAlwaysAvailable !== true) {
     addPeriodReservation(inventoryReservations, {
       inventoryType: INVENTORY_TYPES.VISA,
       itemId: visa?.visaId,
-      startDate: safeDraft.program?.startDate,
-      endDate: safeDraft.program?.endDate,
+      startDate: visaInventory?.startDate || safeDraft.program?.startDate,
+      endDate: visaInventory?.endDate || safeDraft.program?.endDate,
       quantity:
         visa?.chargeType === "PER_UNIT"
           ? visa?.quantity

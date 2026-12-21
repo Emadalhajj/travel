@@ -60,7 +60,7 @@ before(async () => {
     } else {
       server = await MongoMemoryReplSet.create({
         replSet: { count: 1, storageEngine: "wiredTiger" },
-        instance: { launchTimeout: 30000 },
+        instanceOpts: [{ launchTimeout: 60000 }],
       });
       await mongoose.connect(server.getUri("credit_account"));
     }

@@ -54,7 +54,8 @@ const mapBackendErrorsToForm = (errors, formConfig) => {
         ? "images"
         : path;
 
-    if (configuredFields.has(formField)) {
+    const configuredPath = formField.replace(/\.\d+(?=\.|$)/g, "");
+    if (configuredFields.has(formField) || configuredFields.has(configuredPath)) {
       mapped[formField] = mapped[formField]
         ? `${mapped[formField]}\n${message}`
         : message;
@@ -165,9 +166,9 @@ export const createHandleSave = ({
         err?.payload?.message ||
         err?.data?.message ||
         err?.response?.data?.message ||
-        "حدث خطأ";
+        (lang === "en" ? "An error occurred" : "حدث خطأ");
 
-      let backendErrors = extractFieldErrors(err, { fallbackMessage: message });
+      let backendErrors = extractFieldErrors(err, { fallbackMessage: message, lang });
       backendErrors = mapBackendErrorsToForm(backendErrors, formConfig);
       const generalMessage = backendErrors._form;
       const generalErrorField = getGeneralErrorField(

@@ -1,5 +1,13 @@
 import { createHandleSave } from "./createHandleSave";
 
+test("maps a nested pricing period error to its indexed field", async () => {
+  const setFormErrors = jest.fn();
+  const dispatch = jest.fn(() => ({ unwrap: () => Promise.reject({ "pricing.pricingPeriods[1].price": "Period 2 — Price is required" }) }));
+  const save = createHandleSave({ dispatch, createAction: jest.fn(), formConfig: { commonFields: [{ name: "pricing.pricingPeriods", type: "array", fields: [{ name: "price" }] }] }, toast: { success: jest.fn() }, setFormErrors, useFormData: false, lang: "en" });
+  await save({}, { formMode: "create" });
+  expect(setFormErrors).toHaveBeenCalledWith({ "pricing.pricingPeriods.1.price": "Period 2 — Price is required" });
+});
+
 test("keeps pricing-period routing inside the save flow", async () => {
   const apiError = {
     message: "Pricing periods are invalid",

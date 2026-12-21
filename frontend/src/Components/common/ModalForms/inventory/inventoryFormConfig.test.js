@@ -1,11 +1,36 @@
 import {
   INVENTORY_TYPE_OPTIONS,
+  getProductOptionLabel,
   inventoryFormConfig,
 } from "./inventoryFormConfig";
 
 const field = (config, name, type) => config.commonFields.find(
   (item) => item.name === name && (!type || item.type === type),
 );
+
+test("room inventory labels include the hotel name in both languages", () => {
+  const roomType = {
+    _id: "room-1",
+    nameAr: "غرفة ديلوكس",
+    nameEn: "Deluxe Room",
+    hotel: { nameAr: "فندق مكة", nameEn: "Makkah Hotel" },
+  };
+  const config = inventoryFormConfig({ roomTypes: [roomType] });
+
+  expect(field(config, "itemId").options({ inventoryType: "roomType" })).toEqual([
+    {
+      value: "room-1",
+      labelAr: "غرفة ديلوكس (فندق مكة)",
+      labelEn: "Deluxe Room (Makkah Hotel)",
+    },
+  ]);
+  expect(getProductOptionLabel(roomType, "roomType", true)).toBe(
+    "غرفة ديلوكس (فندق مكة)",
+  );
+  expect(getProductOptionLabel(roomType, "roomType", false)).toBe(
+    "Deluxe Room (Makkah Hotel)",
+  );
+});
 
 test("Inventory UI uses TripDeparture instead of the legacy Trip type", () => {
   expect(INVENTORY_TYPE_OPTIONS.some(({ value }) => value === "tripDeparture")).toBe(true);
@@ -89,4 +114,12 @@ test("period end date must be after the start date", () => {
   const endDate = field(inventoryFormConfig(), "endDate");
   expect(endDate.min({ startDate: "2031-06-10" })).toBe("2031-06-11");
   expect(endDate.min({ startDate: "" })).toBeUndefined();
+});
+
+test("editing locks the product identity while allowing dates to change", () => {
+  const config = inventoryFormConfig({ readOnlyIdentity: true });
+  expect(field(config, "inventoryType").disabled).toBe(true);
+  expect(field(config, "itemId").disabled).toBe(true);
+  expect(field(config, "startDate").disabled).not.toBe(true);
+  expect(field(config, "endDate").disabled).not.toBe(true);
 });

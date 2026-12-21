@@ -197,6 +197,87 @@ export default function AdminTransportList() {
       label: lang === "ar" ? "الوصف (إنجليزي)" : "Description (English)",
       value: currentTransport?.descriptionEn || unavailable,
     },
+    {
+      label: lang === "ar" ? "نوع وسيلة النقل" : "Transport Type",
+      value: getTransportTypeLabel(currentTransport?.vehicleType),
+    },
+    {
+      label: lang === "ar" ? "السعة" : "Capacity",
+      value:
+        currentTransport?.capacity != null
+          ? lang === "ar"
+            ? `${currentTransport.capacity} راكب`
+            : `${currentTransport.capacity} passengers`
+          : unavailable,
+    },
+    ...Object.entries(currentTransport?.specs || {})
+      .filter(([, value]) => value !== null && value !== undefined && value !== "")
+      .map(([name, value]) => {
+        const definition = Object.values(formConfig.conditionalFields || {})
+          .flat()
+          .find((field) => field.name === name && field.isSpec);
+        const option = definition?.options?.find(
+          (item) => item.value === value || item.key === value,
+        );
+        const displayValue = option
+          ? lang === "ar"
+            ? option.labelAr
+            : option.labelEn
+          : typeof value === "boolean"
+            ? value
+              ? lang === "ar" ? "نعم" : "Yes"
+              : lang === "ar" ? "لا" : "No"
+            : String(value);
+
+        return {
+          label: definition
+            ? lang === "ar"
+              ? definition.labelAr
+              : definition.labelEn
+            : name,
+          value: displayValue,
+        };
+      }),
+    {
+      label: lang === "ar" ? "السمات العامة" : "General Features",
+      value:
+        Object.entries(currentTransport?.features || {})
+          .filter(([, enabled]) => enabled === true)
+          .map(([key]) => {
+            const option = formConfig.commonFields
+              .find((field) => field.name === "features")
+              ?.options?.find((item) => item.key === key);
+            return option
+              ? lang === "ar"
+                ? option.labelAr
+                : option.labelEn
+              : key;
+          })
+          .join("، ") || unavailable,
+    },
+    {
+      label: lang === "ar" ? "السمات أو المرافق الإضافية" : "Additional Features or Amenities",
+      value:
+        currentTransport?.customFeatures
+          ?.map((feature) => feature[lang === "ar" ? "nameAr" : "nameEn"])
+          .filter(Boolean)
+          .join("، ") || unavailable,
+    },
+    {
+      label: lang === "ar" ? "الحالة" : "Status",
+      value:
+        currentTransport?.isActive === false
+          ? lang === "ar" ? "غير نشط" : "Inactive"
+          : lang === "ar" ? "نشط" : "Active",
+    },
+    {
+      label:
+        lang === "ar" ? "التوفر الدائم" : "Always Available",
+      value:
+        currentTransport?.isAlwaysAvailable === false
+          ? lang === "ar" ? "لا" : "No"
+          : lang === "ar" ? "نعم" : "Yes",
+    },
   ];
 
   return (
@@ -260,6 +341,16 @@ export default function AdminTransportList() {
           {
             label: getTransportTypeLabel(transport.vehicleType),
           },
+          ...(transport.capacity != null
+            ? [
+                {
+                  label:
+                    lang === "ar"
+                      ? `السعة: ${transport.capacity} راكب`
+                      : `Capacity: ${transport.capacity} passengers`,
+                },
+              ]
+            : []),
         ]}
         onView={(transport) => {
           openDetails(transport);

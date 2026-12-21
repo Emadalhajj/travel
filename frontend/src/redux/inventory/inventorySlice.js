@@ -168,9 +168,8 @@ const inventorySlice = createSlice({
       .addCase(upsertInventoryPeriod.fulfilled, (state) => {
         state.mutationLoading = false;
       })
-      .addCase(upsertInventoryPeriod.rejected, (state, action) => {
+      .addCase(upsertInventoryPeriod.rejected, (state) => {
         state.mutationLoading = false;
-        state.error = action.payload;
       })
 
       // update
@@ -185,9 +184,8 @@ const inventorySlice = createSlice({
           item._id === action.payload?._id ? action.payload : item,
         );
       })
-      .addCase(updateInventory.rejected, (state, action) => {
+      .addCase(updateInventory.rejected, (state) => {
         state.mutationLoading = false;
-        state.error = action.payload;
       })
 
       // delete

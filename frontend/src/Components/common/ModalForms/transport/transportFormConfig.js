@@ -86,6 +86,15 @@ export const transportFormConfig = {
       ],
     },
     {
+      name: "customFeatures",
+      labelAr: "سمات أو مرافق إضافية",
+      labelEn: "Additional Features or Amenities",
+      type: "checkbox-group",
+      valueMode: "array",
+      allowCustomLocalized: true,
+      col: 12,
+    },
+    {
       name: "images",
       labelAr: "الصور",
       labelEn: "Images",

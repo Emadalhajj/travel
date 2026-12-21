@@ -10,6 +10,8 @@ export const getAdminLookup = async (req, res, next) => {
       search: req.query.search,
       tripType: req.query.tripType,
       limit: req.query.limit,
+      offset: req.query.offset,
+      couponTargets: req.query.couponTargets === "true",
     });
     res.json({ data });
   } catch (error) {

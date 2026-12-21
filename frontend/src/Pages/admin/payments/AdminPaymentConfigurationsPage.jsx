@@ -40,6 +40,7 @@ import {
 import useAdminLookups from "../../../hooks/admin/useAdminLookups";
 import useAuthorization from "../../../hooks/auth/useAuthorization";
 import { formatPrice } from "../../../Utils/roundPrice";
+import { apiGetPaymentCurrencySettings, apiUpdatePaymentCurrencySettings, apiGetPaymentExchangeRates, apiCreatePaymentExchangeRate, apiSetPaymentExchangeRateStatus } from "../../../services/api/admin/paymentConfiguration";
 
 const EMPTY_LOOKUP = [];
 
@@ -275,6 +276,42 @@ export default function AdminPaymentConfigurationsPage({
   const { isSuperAdmin } = useAuthorization();
   const lang = i18n.language || "ar";
   const isArabic = lang === "ar";
+  const [currencySettings, setCurrencySettings] = useState(null);
+  const [currencyError, setCurrencyError] = useState("");
+  const [currencySaving, setCurrencySaving] = useState(false);
+  const [exchangeRates, setExchangeRates] = useState([]);
+  const [exchangeOpen, setExchangeOpen] = useState(false);
+  const [exchangeConfirm, setExchangeConfirm] = useState(null);
+  const [exchangeBusy, setExchangeBusy] = useState(false);
+  const [exchangeError, setExchangeError] = useState("");
+  const refreshExchangeRates = async () => { const response = await apiGetPaymentExchangeRates(); setExchangeRates(response.data); };
+  useEffect(() => {
+    if (creditOnly) return undefined;
+    let active = true;
+    apiGetPaymentCurrencySettings().then((response) => { if (active) setCurrencySettings(response.data); }).catch(() => { if (active) setCurrencyError(isArabic ? "تعذر تحميل عملات الدفع" : "Unable to load payment currencies"); });
+    apiGetPaymentExchangeRates().then((response) => { if (active) setExchangeRates(response.data); }).catch(() => { if (active) setExchangeError(isArabic ? "تعذر تحميل أسعار الصرف" : "Unable to load exchange rates"); });
+    return () => { active = false; };
+  }, [creditOnly, isArabic]);
+  const saveCurrencySettings = async () => {
+    setCurrencySaving(true); setCurrencyError("");
+    try { const response = await apiUpdatePaymentCurrencySettings({ enabledCurrencies: currencySettings.enabledCurrencies, defaultCurrency: currencySettings.defaultCurrency }); setCurrencySettings(response.data); }
+    catch (_error) { setCurrencyError(isArabic ? "تعذر حفظ عملات الدفع؛ تأكد من تفعيل العملة الافتراضية" : "Unable to save payment currencies; enable the default currency"); }
+    finally { setCurrencySaving(false); }
+  };
+  const saveExchangeRate = async (data) => {
+    setExchangeBusy(true); setExchangeError("");
+    try {
+      await apiCreatePaymentExchangeRate({ ...data, validFrom: new Date(data.validFrom).toISOString(), validUntil: new Date(data.validUntil).toISOString() });
+      await refreshExchangeRates(); setExchangeOpen(false);
+    } catch (_error) { setExchangeError(isArabic ? "تعذر الحفظ: تحقق من السعر والعملات والفترة وعدم التداخل." : "Unable to save: check the rate, currencies, period, and overlaps."); }
+    finally { setExchangeBusy(false); }
+  };
+  const confirmExchangeStatus = async () => {
+    setExchangeBusy(true); setExchangeError("");
+    try { await apiSetPaymentExchangeRateStatus(exchangeConfirm.id, !exchangeConfirm.isActive); await refreshExchangeRates(); setExchangeConfirm(null); }
+    catch (_error) { setExchangeError(isArabic ? "تعذر تغيير الحالة؛ تحقق من الصلاحية والتداخل." : "Unable to change status; check expiry and overlaps."); }
+    finally { setExchangeBusy(false); }
+  };
   const configurations = useSelector(selectPaymentConfigurations);
   const pagination = useSelector(selectPaymentConfigurationPagination);
   const loading = useSelector(selectPaymentConfigurationLoading);
@@ -903,6 +940,43 @@ export default function AdminPaymentConfigurationsPage({
           }
         />
       )}
+      {!creditOnly && !currencySettings && currencyError && <p role="alert">{currencyError}</p>}
+      {!creditOnly && currencySettings && <section className="mb-4" aria-label={isArabic ? "عملات الدفع" : "Payment currencies"}>
+        <h2>{isArabic ? "عملات الدفع" : "Payment currencies"}</h2>
+        <p>{isArabic ? "إعدادات الدفع فقط؛ لا تغيّر عملات تسعير الخدمات. التحويل غير مفعّل بعد." : "Payment settings only; service prices are unchanged. Conversion is not enabled yet."}</p>
+        <UniversalTable lang={lang} data={currencySettings.supportedCurrencies.map((currency) => ({ currency }))} columns={[
+          { header: isArabic ? "العملة" : "Currency", accessor: "currency" },
+          { header: isArabic ? "مفعّلة" : "Enabled", render: ({ currency }) => <input type="checkbox" aria-label={`${isArabic ? "تفعيل" : "Enable"} ${currency}`} checked={currencySettings.enabledCurrencies.includes(currency)} disabled={currencySaving || currencySettings.defaultCurrency === currency} onChange={(event) => setCurrencySettings((old) => ({ ...old, enabledCurrencies: event.target.checked ? [...old.enabledCurrencies, currency] : old.enabledCurrencies.filter((item) => item !== currency) }))} /> },
+          { header: isArabic ? "الافتراضية" : "Default", render: ({ currency }) => <input type="radio" name="default-payment-currency" aria-label={`${isArabic ? "افتراضية" : "Default"} ${currency}`} checked={currencySettings.defaultCurrency === currency} disabled={currencySaving || !currencySettings.enabledCurrencies.includes(currency)} onChange={() => setCurrencySettings((old) => ({ ...old, defaultCurrency: currency }))} /> },
+        ]} />
+        {currencyError && <p role="alert">{currencyError}</p>}
+        <ActionButton action="save" showLabel disabled={currencySaving} onClick={saveCurrencySettings} />
+      </section>}
+      {!creditOnly && currencySettings && <section className="mb-4" aria-label={isArabic ? "أسعار الصرف اليدوية" : "Manual exchange rates"}>
+        <h2>{isArabic ? "أسعار الصرف اليدوية" : "Manual exchange rates"}</h2>
+        <p>{isArabic ? "كل سعر لاتجاه محدد وبفترة صلاحية؛ لا يُنشأ السعر العكسي تلقائيًا." : "Each rate applies to one direction and period; no inverse rate is inferred."}</p>
+        <ActionButton action="add" showLabel onClick={() => { setExchangeError(""); setExchangeOpen(true); }} disabled={currencySettings.enabledCurrencies.length < 2} />
+        {exchangeError && <p role="alert">{exchangeError}</p>}
+        <UniversalTable lang={lang} data={exchangeRates} columns={[
+          { header: isArabic ? "من" : "From", accessor: "fromCurrency" },
+          { header: isArabic ? "إلى" : "To", accessor: "toCurrency" },
+          { header: isArabic ? "السعر" : "Rate", accessor: "rate" },
+          { header: isArabic ? "المصدر" : "Source", render: (row) => `${row.source}: ${row.sourceReference}` },
+          { header: isArabic ? "من تاريخ" : "Valid from", render: (row) => new Date(row.validFrom).toLocaleString() },
+          { header: isArabic ? "حتى" : "Valid until", render: (row) => new Date(row.validUntil).toLocaleString() },
+          { header: isArabic ? "الحالة" : "Status", render: (row) => !row.isActive ? (isArabic ? "معطّل" : "Disabled") : new Date(row.validUntil) <= new Date() ? (isArabic ? "منتهي" : "Expired") : (isArabic ? "مفعّل" : "Enabled") },
+          { header: isArabic ? "إجراء" : "Action", render: (row) => <ActionButton action={row.isActive ? "deactivate" : "activate"} onClick={() => setExchangeConfirm(row)} disabled={exchangeBusy} /> },
+        ]} />
+      </section>}
+      <UniversalFormModal show={exchangeOpen} onHide={() => setExchangeOpen(false)} onSave={saveExchangeRate} loading={exchangeBusy} afterFormContent={exchangeError ? <p role="alert">{exchangeError}</p> : null} titleAr="إضافة سعر صرف يدوي" titleEn="Add manual exchange rate" initialData={{}} config={{ commonFields: [
+        { name: "fromCurrency", type: "select", labelAr: "من العملة", labelEn: "From currency", required: true, options: (currencySettings?.enabledCurrencies || []).map((value) => ({ value, labelAr: value, labelEn: value })), col: 6 },
+        { name: "toCurrency", type: "select", labelAr: "إلى العملة", labelEn: "To currency", required: true, options: (currencySettings?.enabledCurrencies || []).map((value) => ({ value, labelAr: value, labelEn: value })), col: 6 },
+        { name: "rate", type: "text", labelAr: "سعر التحويل", labelEn: "Exchange rate", required: true, col: 6 },
+        { name: "sourceReference", type: "text", labelAr: "مرجع المصدر", labelEn: "Source reference", required: true, col: 6 },
+        { name: "validFrom", type: "datetime-local", labelAr: "صالح من", labelEn: "Valid from", required: true, col: 6 },
+        { name: "validUntil", type: "datetime-local", labelAr: "صالح حتى", labelEn: "Valid until", required: true, col: 6 },
+      ] }} />
+      <ConfirmDialog show={Boolean(exchangeConfirm)} onHide={() => setExchangeConfirm(null)} onConfirm={confirmExchangeStatus} loading={exchangeBusy} title={isArabic ? "تغيير حالة سعر الصرف" : "Change exchange rate status"} message={isArabic ? "هل تريد تغيير حالة سعر الصرف؟" : "Change this exchange rate's status?"} confirmText={isArabic ? "تأكيد" : "Confirm"} cancelText={isArabic ? "إلغاء" : "Cancel"} />
       <EntityFilter
         filters={filters}
         setFilters={(next) => {

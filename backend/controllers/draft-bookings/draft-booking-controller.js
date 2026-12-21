@@ -25,6 +25,7 @@ Draft Booking Controller
 import {
   createDraftBooking,
   updateDraftBooking,
+  updateDraftCartService,
   getDraftBookingById,
   getMyDraftBookings,
   getAllDraftBookings,
@@ -35,6 +36,11 @@ import {
   applyDraftCouponService,
   removeDraftCouponService,
   acceptDraftTermsService,
+  acceptDraftPriceChangeService,
+  createDraftPaymentCurrencyQuoteService,
+  acceptDraftPaymentCurrencyQuoteService,
+  resumeDraftBookingService,
+  setDraftAdminDiscountService,
 } from "../../services/draft-bookings/draft-booking-service.js";
 import { buildPublicPolicyContract } from "../../services/policies/cancellation-policy-service.js";
 import AppError from "../../utils/AppError.js";
@@ -172,6 +178,7 @@ export const updateDraft = async (req, res, next) => {
       draftId: req.params.id,
       data: req.body,
       userId: req.user?._id,
+      expectedVersion: req.body.expectedVersion,
     });
 
     res.status(200).json({
@@ -182,6 +189,13 @@ export const updateDraft = async (req, res, next) => {
   } catch (error) {
     next(error);
   }
+};
+
+export const updateDraftCart = async (req, res, next) => {
+  try {
+    const draft = await updateDraftCartService({ ...req.body, draftId: req.params.id, userId: req.user?._id });
+    res.status(200).json({ success: true, data: draft });
+  } catch (error) { next(error); }
 };
 
 export const applyDraftCoupon = async (req, res, next) => {
@@ -201,6 +215,13 @@ export const removeDraftCoupon = async (req, res, next) => {
       draftId: req.params.id,
       userId: req.user?._id,
     });
+    res.json({ success: true, data: { pricing } });
+  } catch (error) { next(error); }
+};
+
+export const setDraftAdminDiscount = async (req, res, next) => {
+  try {
+    const pricing = await setDraftAdminDiscountService({ draftId: req.params.id, discount: req.body?.discount ?? null, reason: req.body?.reason, req });
     res.json({ success: true, data: { pricing } });
   } catch (error) { next(error); }
 };
@@ -231,6 +252,34 @@ export const getDraft = async (req, res, next) => {
   } catch (error) {
     next(error);
   }
+};
+
+export const acceptDraftPriceChange = async (req, res, next) => {
+  try {
+    const draft = await acceptDraftPriceChangeService({ draftId: req.params.id, userId: req.user?._id, accepted: req.body?.accepted, pricingFingerprint: req.body?.pricingFingerprint });
+    res.json({ success: true, data: { pricing: draft.pricing, priceChangeConsent: draft.priceChangeConsent } });
+  } catch (error) { next(error); }
+};
+
+export const createDraftPaymentCurrencyQuote = async (req, res, next) => {
+  try {
+    const draft = await createDraftPaymentCurrencyQuoteService({ draftId: req.params.id, userId: req.user?._id, expectedVersion: req.body?.expectedVersion, paymentCurrency: req.body?.paymentCurrency });
+    res.json({ success: true, data: { paymentCurrencyQuote: draft.paymentCurrencyQuote, version: draft.__v } });
+  } catch (error) { next(error); }
+};
+
+export const acceptDraftPaymentCurrencyQuote = async (req, res, next) => {
+  try {
+    const draft = await acceptDraftPaymentCurrencyQuoteService({ draftId: req.params.id, userId: req.user?._id, expectedVersion: req.body?.expectedVersion, fingerprint: req.body?.fingerprint, accepted: req.body?.accepted });
+    res.json({ success: true, data: { paymentCurrencyQuote: draft.paymentCurrencyQuote, version: draft.__v } });
+  } catch (error) { next(error); }
+};
+
+export const resumeDraft = async (req, res, next) => {
+  try {
+    const draft = await resumeDraftBookingService({ draftId: req.params.id, userId: req.user?._id });
+    res.json({ success: true, data: { ...(draft.toObject?.() || draft), policyContract: await buildPublicPolicyContract(draft) } });
+  } catch (error) { next(error); }
 };
 
 export const acceptDraftTerms = async (req, res, next) => {

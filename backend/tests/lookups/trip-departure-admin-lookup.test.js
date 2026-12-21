@@ -44,7 +44,9 @@ test("TripDeparture admin lookup returns only the field contract", async () => {
   assert.ok(captured.filter.departureAt.$gt instanceof Date);
   assert.deepEqual(captured.populate, { path: "tripId", select: "nameAr nameEn" });
   assert.deepEqual(result, [{
-    value: "departure-1",
+      value: "departure-1",
+      _id: "departure-1",
+      couponEligible: false,
     labelAr: `رحلة مكة — TR-10 — ${departureAt.toISOString()}`,
     labelEn: `Makkah Trip — TR-10 — ${departureAt.toISOString()}`,
     date: departureAt.toISOString(),

@@ -60,6 +60,7 @@ export const draftCreationRateLimiter = createLimiter({
 export const paymentInitializeRateLimiter = createLimiter({
   windowMs: 10 * 60 * 1000,
   limit: 10,
+  environmentKey: "PAYMENT_INITIALIZE_RATE_LIMIT_MAX",
   message: "تم تجاوز حد تهيئة عمليات الدفع مؤقتًا",
 });
 

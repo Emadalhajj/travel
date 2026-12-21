@@ -15,6 +15,41 @@ const line = (overrides = {}) => ({
   ...overrides,
 });
 
+test("eligible coupon can remain a candidate without being applied, and can win on recalculation", () => {
+  const candidate = { couponId: "coupon-1", code: "SAVE10", discountType: "PERCENTAGE", value: 10 };
+  const product = line({ adminDiscount: { enabled: true, type: "PERCENTAGE", value: 10 } });
+  const notApplied = calculatePricingQuote([product], { couponCandidate: candidate });
+  assert.equal(notApplied.coupon, null);
+  assert.equal(notApplied.couponCandidate.code, "SAVE10");
+  assert.equal(notApplied.adminDiscountAmount, 10);
+  assert.equal(notApplied.couponDiscountAmount, 0);
+  assert.equal(notApplied.total, 90);
+  const applied = calculatePricingQuote([product], { coupon: candidate, couponCandidate: candidate });
+  assert.equal(applied.coupon.couponId, "coupon-1");
+  assert.equal(applied.couponCandidate.code, "SAVE10");
+  assert.equal(applied.adminDiscountAmount, 10);
+  assert.equal(applied.couponDiscountAmount, 9);
+  assert.equal(applied.total, 81);
+});
+
+test("draft discount competes with the coupon after the product discount and before tax", () => {
+  const product = line({ unitPrice: 200, adminDiscount: { enabled: true, type: "PERCENTAGE", value: 10 }, tax: { enabled: true, rate: 15, inclusive: false } });
+  const coupon = { couponId: "c1", code: "SAVE", discountType: "FIXED", value: 30 };
+  const options = { coupon, couponCandidate: coupon, draftAdminDiscount: { type: "FIXED", value: 50, reason: "test" } };
+  const quote = calculatePricingQuote([product], options);
+  assert.equal(quote.productDiscountAmount, 20);
+  assert.equal(quote.draftAdminDiscountAmount, 50);
+  assert.equal(quote.coupon, null);
+  assert.equal(quote.couponCandidate.code, "SAVE");
+  assert.equal(quote.taxAmount, 19.5);
+  assert.equal(quote.total, 149.5);
+  const couponWins = calculatePricingQuote([product], { ...options, draftAdminDiscount: { type: "PERCENTAGE", value: 10, reason: "test" } });
+  assert.equal(couponWins.draftAdminDiscountAmount, 0);
+  assert.equal(couponWins.couponDiscountAmount, 30);
+  assert.equal(couponWins.total, 172.5);
+  assert.equal(couponWins.coupon.code, "SAVE");
+});
+
 test("percentage coupon is applied after admin discount and before exclusive tax", () => {
   const quote = calculatePricingQuote([line({
     unitPrice: 1000,

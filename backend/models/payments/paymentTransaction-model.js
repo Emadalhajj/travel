@@ -112,6 +112,13 @@ const paymentProofSchema = new mongoose.Schema(
   },
 );
 
+const refundComponentAllocationSchema = new mongoose.Schema({
+  sourceType: { type: String, required: true, uppercase: true, trim: true },
+  sourceId: { type: String, required: true, trim: true },
+  amount: { type: Number, required: true, min: 0.01 },
+  currency: { type: String, required: true, enum: SUPPORTED_CURRENCIES },
+}, { _id: false, strict: true });
+
 const financialOperationSchema = new mongoose.Schema(
   {
     type: {
@@ -133,6 +140,7 @@ const financialOperationSchema = new mongoose.Schema(
     // Optional only for legacy documents; every new claim writes both fields.
     amount: { type: Number, min: 0 },
     currency: { type: String, enum: SUPPORTED_CURRENCIES },
+    componentAllocations: { type: [refundComponentAllocationSchema], default: undefined },
     startedAt: { type: Date, required: true },
     completedAt: { type: Date, default: null },
     providerOperationReference: { type: String, default: "", trim: true },
@@ -158,6 +166,7 @@ const financialEventSchema = new mongoose.Schema(
       required: true,
     },
     providerReference: { type: String, default: "", trim: true },
+    componentAllocations: { type: [refundComponentAllocationSchema], default: undefined },
   },
   { _id: true, timestamps: { createdAt: true, updatedAt: false } },
 );
@@ -368,6 +377,7 @@ const paymentTransactionSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    paymentGroupKey: { type: String, trim: true, default: null, index: true },
 
     booking: {
       type: mongoose.Schema.Types.ObjectId,
@@ -660,10 +670,23 @@ const paymentTransactionSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Monitoring only; never use this field as collection evidence.
+    providerVerification: {
+      status: { type: String, enum: ["PENDING", "UNKNOWN"], default: null },
+      checkedAt: { type: Date, default: null },
+    },
 
     financialOperation: {
       type: financialOperationSchema,
       default: undefined,
+      select: false,
+    },
+
+    // State transitions, not financial evidence; confirmed refunds remain
+    // exclusively in financialEvents.
+    refundOperationHistory: {
+      type: [financialOperationSchema],
+      default: [],
       select: false,
     },
 

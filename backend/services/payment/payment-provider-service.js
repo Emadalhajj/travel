@@ -25,6 +25,20 @@ Controller أو Frontend.
 
 import mongoose from "mongoose";
 
+// Deployment-controlled attestations must be backed by the merchant's written
+// HyperPay approval. No inference from a provider's general support list.
+export const hasHyperPayFxMerchantApproval = ({ provider, currency, paymentMethodCode, env = process.env }) => {
+  if (provider?.code !== "HYPERPAY" || !provider?.credentials?.entityId) return false;
+  let approvals;
+  try { approvals = JSON.parse(env.HYPERPAY_FX_MERCHANT_APPROVALS || "[]"); } catch { return false; }
+  if (!Array.isArray(approvals)) return false;
+  return approvals.some((entry) => entry && entry.entityId === provider.credentials.entityId &&
+    entry.environment === provider.environment && entry.currency === currency &&
+    entry.paymentMethodCode === paymentMethodCode && typeof entry.evidenceReference === "string" &&
+    entry.evidenceReference.trim().length > 0 && typeof entry.validUntil === "string" &&
+    Number.isFinite(Date.parse(entry.validUntil)) && Date.parse(entry.validUntil) > Date.now());
+};
+
 import PaymentProvider from "../../models/payments/payment-provider-model.js";
 import PaymentConfiguration from "../../models/payments/payment-configuration-model.js";
 

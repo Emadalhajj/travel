@@ -1,7 +1,37 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import DraftBookingCard from "./DraftBookingCard";
+import DraftBookingSummaryCard, { DraftPriceChangeNotice } from "./DraftBookingSummaryCard";
+
+test("review and payment share backend line items, discounts, VAT and total", () => {
+  const draftBooking = { hotel: { roomTypeNameEn: "Deluxe" }, data: { selectedProducts: [{ productId: "extra-1", nameEn: "Transfer" }] }, pricing: { version: 2, currency: "SAR", subtotal: 500, adminDiscountAmount: 50, couponDiscountAmount: 20, taxAmount: 64.5, total: 494.5, lines: [{ sourceType: "ROOM_TYPE", sourceId: "room-1", unitPrice: 300, quantity: 1, subtotal: 300, currency: "SAR", tax: { enabled: true, rate: 15 }, breakdown: { type: "ACCOMMODATION_NIGHTLY", nightlyRates: [{ date: "2030-10-02", rate: 100 }, { date: "2030-10-03", rate: 200 }] } }, { sourceType: "EXTRA_SERVICE", sourceId: "extra-1", unitPrice: 100, quantity: 2, subtotal: 200, currency: "SAR", chargeType: "PER_TRAVELER", tax: { enabled: true, rate: 15 } }] } };
+  render(<><DraftBookingSummaryCard title="Review" draftBooking={draftBooking} pricing={draftBooking.pricing} isArabic={false} /><DraftBookingSummaryCard title="Payment" draftBooking={draftBooking} pricing={draftBooking.pricing} isArabic={false} /></>);
+  const summaries = screen.getAllByTestId("booking-pricing-summary");
+  expect(summaries[0].textContent).toEqual(summaries[1].textContent);
+  for (const summary of summaries) {
+    expect(within(summary).getByText("Deluxe")).toBeTruthy();
+    expect(within(summary).getByText("Transfer")).toBeTruthy();
+    expect(within(summary).getByText(/Quantity: 2/)).toBeTruthy();
+    expect(within(summary).getByText(/per person/)).toBeTruthy();
+    expect(within(summary).getByText(/2030-10-03/)).toBeTruthy();
+    expect(within(summary).getByText("VAT 15%")).toBeTruthy();
+    expect(within(summary).getByText("Product and admin discount")).toBeTruthy();
+    expect(within(summary).getByText("Coupon discount")).toBeTruthy();
+    expect(summary.textContent).toContain("494.50");
+  }
+});
+
+test("shows changed service amounts and requires explicit acceptance", () => {
+  const accept = jest.fn();
+  render(<DraftPriceChangeNotice isArabic={false} onAccept={accept} onEdit={() => {}} consent={{ pricingFingerprint: "current", previousPricing: { total: 100, currency: "SAR", lines: [{ sourceType: "ROOM_TYPE", sourceId: "room-1", total: 100 }] } }} pricing={{ total: 150, currency: "SAR", lines: [{ sourceType: "ROOM_TYPE", sourceId: "room-1", total: 150 }] }} />);
+  expect(screen.getByText(/ROOM_TYPE \(room-1\): 100 → 150 \(50 SAR\)/)).toBeTruthy();
+  expect(screen.getByText(/Previous total: 100 SAR/)).toBeTruthy();
+  expect(screen.getByText(/New total: 150 SAR/)).toBeTruthy();
+  expect(accept).not.toHaveBeenCalled();
+  screen.getByRole("button", { name: "Accept the new price" }).click();
+  expect(accept).toHaveBeenCalledTimes(1);
+});
 
 test("renders the lightweight draft list contract without requiring travelers", () => {
   render(

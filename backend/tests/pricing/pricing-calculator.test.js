@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  calculatePricingQuotesByCurrency,
   calculatePricingLine,
   calculatePricingQuote,
 } from "../../services/pricing/pricing-calculator.js";
@@ -16,6 +17,22 @@ const line = (overrides = {}) => ({
   adminDiscount: { enabled: false, value: 0 },
   tax: { enabled: false, rate: 0, inclusive: false },
   ...overrides,
+});
+
+test("currency-grouped quotes preserve separate totals and tax", () => {
+  const quotes = calculatePricingQuotesByCurrency([
+    line({ currency: "SAR", unitPrice: 100 }),
+    line({ currency: "USD", unitPrice: 50, tax: { enabled: true, rate: 10, inclusive: false } }),
+    line({ currency: "EGP", unitPrice: 200 }),
+    line({ currency: "SAR", unitPrice: 25 }),
+  ]);
+  assert.deepEqual(quotes.map(({ currency, total }) => [currency, total]), [
+    ["SAR", 125], ["USD", 55], ["EGP", 200],
+  ]);
+  assert.throws(() => calculatePricingQuotesByCurrency([
+    line(), line({ currency: "USD" }),
+  ], { draftAdminDiscount: { type: "FIXED", value: 10 } }),
+  ({ code }) => code === "PRICING_MULTICURRENCY_DISCOUNT_UNSUPPORTED");
 });
 
 test("calculates no discount and no tax", () => {

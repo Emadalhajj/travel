@@ -9,14 +9,14 @@ const providerConfiguration = {
   paymentMethodCode: "CARD",
 };
 
-test("resumes matching initiated and processing Stripe payments", () => {
-  for (const status of ["initiated", "processing"]) {
+test("resumes matching initiated and processing provider payments", () => {
+  for (const providerCode of ["STRIPE", "HYPERPAY"]) for (const status of ["initiated", "processing"]) {
     assert.equal(
       shouldResumeProviderPayment({
         existingPayment: {
           status,
           paymentConfigurationId: "configuration-1",
-          providerCode: "STRIPE",
+          providerCode,
           methodCode: "CARD",
         },
         configuration: providerConfiguration,
@@ -68,7 +68,7 @@ test("does not resume settled, manual, or differently configured payments", () =
       existingPayment: {
         status: "processing",
         paymentConfigurationId: "configuration-1",
-        providerCode: "HYPERPAY",
+        providerCode: "UNSUPPORTED",
         methodCode: "CARD",
       },
       configuration: providerConfiguration,

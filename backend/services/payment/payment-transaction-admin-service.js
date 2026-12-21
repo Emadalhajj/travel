@@ -47,11 +47,12 @@ import {
 import {
   findPaymentTransactionService,
   updatePaymentTransactionStatusService,
+  applyPaymentSummaryToBooking,
 } from "./paymentTransaction-service.js";
 import { getPaymentProviderByIdService } from "./payment-provider-service.js";
 import { completeProviderPaymentService } from "./complete-provider-payment-service.js";
 import { recoverCapturedPaymentTransactionService } from "./payment-recovery-service.js";
-import { appendConfirmedFinancialEvent } from "./payment-financial-event-service.js";
+import { appendConfirmedFinancialEvent, normalizeFinancialEvent, buildFinancialOperationTransition } from "./payment-financial-event-service.js";
 import {
   FINANCIAL_EVENT_TYPES,
   FINANCIAL_EVIDENCE_SOURCES,
@@ -69,6 +70,7 @@ import {
 } from "../booking/inventory-hold-service.js";
 import DraftBooking from "../../models/draft-bookings/draft-booking-model.js";
 import { buildInventoryRequirementsFromDraft } from "../draft-bookings/draft-inventory-builder.js";
+import { calculateCancellationEntitlement, allocateApprovedFxRefund } from "../booking/cancellation-entitlement-service.js";
 
 const draftRequiresInventoryHold = async (draftBooking) => {
   const draft = await DraftBooking.findById(draftBooking?._id || draftBooking);
@@ -146,39 +148,52 @@ export const createFinancialOperationClaim =
     type,
     amount = transaction.amount,
     operationKey = "",
+    componentAllocations,
   }) => {
     const key =
       String(operationKey || "").trim() ||
       buildOperationKey(type, transaction._id);
+    const normalizedAllocations = componentAllocations === undefined ? undefined : normalizeFinancialEvent({
+      operationKey: key, type, amount, currency: transaction.currency, occurredAt: new Date(),
+      evidenceSource: FINANCIAL_EVIDENCE_SOURCES.ADMIN, componentAllocations,
+    }).componentAllocations;
+    const operation = {
+      type, key, status: "CLAIMED", previousStatus: transaction.status, amount,
+      currency: transaction.currency, ...(normalizedAllocations ? { componentAllocations: normalizedAllocations } : {}),
+      startedAt: new Date(), completedAt: null, providerOperationReference: "", lastError: "",
+    };
+    const previousOperation = transaction.financialOperation?.toObject?.() || transaction.financialOperation;
+    const alreadyRecorded = (transaction.refundOperationHistory || []).some((item) =>
+      item.key === previousOperation?.key && item.status === previousOperation?.status);
+    const history = [
+      ...(previousOperation?.type === "REFUND" && !alreadyRecorded ? [previousOperation] : []),
+      ...(type === "REFUND" ? [operation] : []),
+    ];
     const claimed = await PaymentTransactionModel.findOneAndUpdate(
       {
         _id: transaction._id,
         isDeleted: false,
         status: transaction.status,
+        ...(previousOperation ? { "financialOperation.key": previousOperation.key, "financialOperation.status": previousOperation.status } : {}),
         $or: [
           { financialOperation: { $exists: false } },
-          { "financialOperation.status": { $in: ["FAILED"] } },
+          { "financialOperation.status": { $in: ["FAILED"] },
+            ...(type === "REFUND" ? { "financialOperation.key": { $ne: key } } : {}) },
           {
             "financialOperation.status": "SUCCEEDED",
             "financialOperation.type": { $ne: type },
           },
+          ...(type === "REFUND" && operationKey ? [{
+            "financialOperation.status": "SUCCEEDED",
+            "financialOperation.key": { $ne: key },
+          }] : []),
         ],
       },
       {
         $set: {
-          financialOperation: {
-            type,
-            key,
-            status: "CLAIMED",
-            previousStatus: transaction.status,
-            amount,
-            currency: transaction.currency,
-            startedAt: new Date(),
-            completedAt: null,
-            providerOperationReference: "",
-            lastError: "",
-          },
+          financialOperation: operation,
         },
+        ...(history.length ? { $push: { refundOperationHistory: { $each: history } } } : {}),
       },
       { new: true, runValidators: true },
     ).select("+financialOperation");
@@ -201,6 +216,11 @@ export const createFinancialOperationClaim =
         409,
         "operationKey",
       );
+    }
+
+    if (current?.financialOperation?.key === key && normalizedAllocations &&
+        JSON.stringify((current.financialOperation.componentAllocations || []).map((item) => ({ sourceType: item.sourceType, sourceId: item.sourceId, amount: item.amount, currency: item.currency }))) !== JSON.stringify(normalizedAllocations)) {
+      throw new AppError("FINANCIAL_EVENT_IDEMPOTENCY_CONFLICT", 409, "operationKey");
     }
 
     if (
@@ -241,24 +261,22 @@ const updateFinancialOperation = async ({
     {
       _id: transactionId,
       "financialOperation.key": key,
+      "financialOperation.status": { $in: ACTIVE_OPERATION_STATUSES },
     },
-    {
-      $set: {
-        "financialOperation.status": status,
-        "financialOperation.completedAt": ["SUCCEEDED", "FAILED"].includes(
+    buildFinancialOperationTransition({
+        status,
+        completedAt: ["SUCCEEDED", "FAILED"].includes(
           status,
         )
           ? new Date()
           : null,
-        "financialOperation.providerOperationReference":
-          providerResult?.operationReference ||
-          providerResult?.providerReference ||
-          "",
-        "financialOperation.lastError": error
+        ...((providerResult?.operationReference || providerResult?.providerReference) ? {
+          providerOperationReference: providerResult.operationReference || providerResult.providerReference,
+        } : {}),
+        lastError: error
           ? String(error?.code || error?.message || error).slice(0, 1000)
           : "",
-      },
-    },
+    }),
     { new: true },
   ).select("+financialOperation");
 
@@ -921,9 +939,29 @@ export const refundPaymentTransactionAdminService = async ({
   const transaction = await PaymentTransaction.findOne({
     _id: transactionId,
     isDeleted: false,
-  }).select("+financialEvents +financialOperation");
+  }).select("+financialEvents +financialOperation +refundOperationHistory");
   if (!transaction)
     throw new AppError("PAYMENT_TRANSACTION_NOT_FOUND", 404, "transactionId");
+
+  // A conclusively failed operation needs a new provider idempotency key.
+  // Deriving it from the prior key makes concurrent retries converge.
+  const previousOperation = transaction.financialOperation;
+  if (operationKey && previousOperation?.type === "REFUND" && previousOperation.status === "FAILED" &&
+      (previousOperation.key === operationKey || previousOperation.key.startsWith(`${operationKey}:retry`))) {
+    operationKey = `${previousOperation.key}:retry`;
+  }
+
+  if (operationKey) {
+    const previous = (transaction.financialEvents || []).find((event) => event.operationKey === operationKey);
+    if (previous) {
+      if (previous.type !== FINANCIAL_EVENT_TYPES.REFUND ||
+          (amount != null && Math.abs(Number(previous.amount) - Number(amount)) >= 0.01)) {
+        throw new AppError("FINANCIAL_EVENT_IDEMPOTENCY_CONFLICT", 409, "operationKey");
+      }
+      if (transaction.booking) await applyPaymentSummaryToBooking({ bookingId: transaction.booking });
+      return transaction;
+    }
+  }
 
   // A child CREDIT collection changes the debt reservation as well as its
   // own financial evidence. The generic refund endpoint has no booking
@@ -967,11 +1005,58 @@ export const refundPaymentTransactionAdminService = async ({
     throw new AppError("PAYMENT_REFUND_NOT_PAID", 409, "status");
   }
 
+  let componentAllocations;
+  if (transaction.booking) {
+    const booking = await Booking.findOne({ _id: transaction.booking, isDeleted: false });
+    if (!booking) throw new AppError("BOOKING_NOT_FOUND", 404, "booking");
+    if (booking.paymentCurrencyQuote?.paymentCurrency) {
+      const decision = booking.cancellationDecision;
+      const expectedKey = `cancellation:${booking._id}:refund:${transaction._id}`;
+      if (!decision || decision.reviewStatus !== "APPROVED" || !decision.eligible ||
+          !(operationKey === expectedKey || operationKey.startsWith(`${expectedKey}:`))) {
+        throw new AppError("CANCELLATION_REVIEW_REQUIRED", 409, "cancellationDecision");
+      }
+      const payments = await PaymentTransaction.find({ booking: booking._id, isDeleted: false })
+        .select("currency +financialEvents +financialOperation");
+      const capturedPayments = payments.filter((item) => (item.financialEvents || []).some((event) => event.type === FINANCIAL_EVENT_TYPES.CAPTURE));
+      if (capturedPayments.length > 1) {
+        throw new AppError("CANCELLATION_MULTIPLE_CAPTURE_REVIEW_REQUIRED", 409, "paymentTransaction");
+      }
+      if (capturedPayments.length !== 1 || String(capturedPayments[0]._id) !== String(transaction._id)) {
+        throw new AppError("CANCELLATION_SNAPSHOT_INCOMPLETE", 409, "paymentTransaction");
+      }
+      const recalculated = calculateCancellationEntitlement({ booking, paymentTransactions: payments,
+        requestedAt: decision.requestedAt, calculatedAt: decision.calculatedAt, origin: decision.origin,
+        reason: decision.reason, noShow: decision.noShow, approvedResolution: decision.approvedResolution });
+      const shape = (items) => items.map((item) => [item.sourceType, item.sourceId, item.currency,
+        item.grossPaid, item.refundableAmount]);
+      if (!recalculated.eligible || recalculated.currency !== decision.currency ||
+          JSON.stringify(shape(recalculated.breakdown)) !== JSON.stringify(shape(decision.breakdown))) {
+        throw new AppError("CANCELLATION_ENTITLEMENT_CHANGED", 409, "cancellationDecision");
+      }
+      const approvedAllocation = allocateApprovedFxRefund({ breakdown: decision.breakdown,
+        amount: decision.approvedRefundAmount, currency: recalculated.currency });
+      const approvedMap = new Map(approvedAllocation.map((row) => [`${row.sourceType}:${row.sourceId}`, Math.round(row.amount * 100)]));
+      const remainingAllocation = recalculated.breakdown.map((item, index) => {
+        const previous = Math.round(Number(decision.breakdown[index].alreadyRefundedAmount) * 100);
+        const current = Math.round(Number(item.alreadyRefundedAmount) * 100);
+        const remaining = (approvedMap.get(`${item.sourceType}:${item.sourceId}`) || 0) - (current - previous);
+        if (!Number.isSafeInteger(previous) || !Number.isSafeInteger(current) || current < previous || remaining < 0) {
+          throw new AppError("CANCELLATION_ENTITLEMENT_CHANGED", 409, "refundComponentAllocations");
+        }
+        return { ...item, remainingRefundableAmount: remaining / 100 };
+      });
+      componentAllocations = allocateApprovedFxRefund({ breakdown: remainingAllocation,
+        amount: requestedAmount, currency: recalculated.currency });
+    }
+  }
+
   const claim = await claimFinancialOperation({
     transaction,
     type: "REFUND",
     amount: requestedAmount,
     operationKey,
+    componentAllocations,
   });
 
   if (claim.providerPending) return claim.transaction;
@@ -1018,6 +1103,13 @@ export const refundPaymentTransactionAdminService = async ({
     });
   }
 
+  if (hasExternalProvider(transaction) && (providerResult?.operationStatus !== "SUCCESS" ||
+      String(providerResult.currency || "").toUpperCase() !== String(transaction.currency).toUpperCase() ||
+      Math.abs(Number(providerResult.amount) - requestedAmount) >= 0.01 || !Number.isFinite(Number(providerResult.amount)))) {
+    await updateFinancialOperation({ transactionId, key: claim.key, status: "UNKNOWN", error: "Unconfirmed or mismatched provider refund" });
+    throw new AppError("PAYMENT_REFUND_CONFIRMATION_INVALID", 409, "providerOperation");
+  }
+
   await appendConfirmedFinancialEvent({
     transactionId,
     operationKey: claim.key,
@@ -1033,6 +1125,7 @@ export const refundPaymentTransactionAdminService = async ({
       providerResult?.operationReference ||
       providerResult?.providerReference ||
       transaction.providerReference,
+    componentAllocations: claim.transaction.financialOperation?.componentAllocations,
   });
 
   const updated = await updatePaymentTransactionStatusService({
@@ -1052,6 +1145,13 @@ export const refundPaymentTransactionAdminService = async ({
       notes: String(reason || "").trim(),
     },
   });
+
+  // A second partial refund keeps the same transaction status, so the status
+  // transition service intentionally performs no booking summary update.
+  if (claim.transaction.status === PAYMENT_TRANSACTION_STATUSES.PARTIALLY_REFUNDED &&
+      updated.status === PAYMENT_TRANSACTION_STATUSES.PARTIALLY_REFUNDED && transaction.booking) {
+    await applyPaymentSummaryToBooking({ bookingId: transaction.booking });
+  }
 
   await updateFinancialOperation({
     transactionId,
@@ -1172,6 +1272,13 @@ export const finalizePendingRefundService = async ({
   }
 
   const key = transaction.financialOperation.key;
+  if (hasExternalProvider(transaction) && (
+    (transaction.financialOperation.providerOperationReference &&
+      String(providerResult?.operationReference || "") !== transaction.financialOperation.providerOperationReference) ||
+    (succeeded && (!providerResult || !Number.isFinite(Number(providerResult.amount)) ||
+      Math.abs(Number(providerResult.amount) - Number(transaction.financialOperation.amount)) >= 0.01 ||
+      String(providerResult.currency || "").toUpperCase() !== String(transaction.financialOperation.currency).toUpperCase()))
+  )) throw new AppError("PAYMENT_REFUND_CONFIRMATION_INVALID", 409, "providerOperation");
   const captured = (transaction.financialEvents || [])
     .filter((event) => event.type === FINANCIAL_EVENT_TYPES.CAPTURE)
     .reduce((sum, event) => sum + Number(event.amount || 0), 0);
@@ -1200,6 +1307,7 @@ export const finalizePendingRefundService = async ({
         providerResult?.operationReference ||
         providerResult?.providerReference ||
         transaction.providerReference,
+      componentAllocations: transaction.financialOperation.componentAllocations,
     });
   }
 

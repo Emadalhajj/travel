@@ -27,3 +27,10 @@ test("public payment router owns the canonical transaction status route", () => 
   assert.equal(statusLayer.route.methods.get, true);
   assert.ok(statusLayer.route.stack.length >= 3);
 });
+
+test("draft payment status requires authentication and rate limiting", () => {
+  const layer = publicPaymentRoutes.stack.find((entry) => entry.route?.path === "/draft/:draftId/status");
+  assert.ok(layer);
+  assert.equal(layer.route.methods.get, true);
+  assert.ok(layer.route.stack.length >= 3);
+});

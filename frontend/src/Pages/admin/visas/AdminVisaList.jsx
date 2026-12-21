@@ -235,7 +235,7 @@ export default function AdminVisaList() {
   ];
 
   return (
-    <div className="container-fluid py-3">
+    <div className="container py-3">
       <PageHeader
         titleAr="إدارة خدمات التأشيرات"
         titleEn="Visa Services Management"

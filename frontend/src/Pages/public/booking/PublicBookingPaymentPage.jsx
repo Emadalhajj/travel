@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 
 import { useDispatch, useSelector } from "react-redux";
 
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 
 import { toast } from "react-toastify";
 import {
@@ -25,9 +26,12 @@ import ErrorOverlay from "../../../Components/common/feedback/ErrorOverlay";
 import PageHeader from "../../../Components/layout/PageHeader";
 import BookingProgressTimeline from "../../../Components/shared/booking/BookingProgressTimeline";
 import CopyableValue from "../../../Components/common/CopyableValue";
+import DraftBookingSummaryCard from "../../../Components/shared/draft-bookings/DraftBookingSummaryCard";
 
 import {
   ensurePublicDraftBooking,
+  fetchPublicDraftBookingById,
+  resumePublicDraftBooking,
   selectPublicDraftBooking,
   selectPublicDraftError,
   selectPublicDraftLoading,
@@ -47,10 +51,14 @@ import {
 
 import { calculateBookingPricing } from "../../../Components/shared/booking-wizard/bookingPricing";
 
-import { apiVerifyPublicProviderPayment } from "../../../services/api/public/paymentApi";
+import { apiGetDraftPaymentStatus, apiVerifyPublicProviderPayment } from "../../../services/api/public/paymentApi";
 import {
   apiApplyDraftCoupon,
   apiRemoveDraftCoupon,
+  apiAcceptDraftTerms,
+  apiAcceptDraftPriceChange,
+  apiGetDraftBookingById,
+  apiGetAvailablePaymentCurrencies,
 } from "../../../services/api/public/bookingApi";
 
 import {
@@ -84,6 +92,8 @@ export default function PublicBookingPaymentPage() {
   const navigate = useNavigate();
 
   const draftBooking = useSelector(selectPublicDraftBooking);
+  const currentUser = useSelector((state) => state.auth?.currentUser);
+  const currentUserId = currentUser?._id || currentUser?.id;
   const loading = useSelector(selectPublicDraftLoading);
   const error = useSelector(selectPublicDraftError);
 
@@ -105,7 +115,8 @@ export default function PublicBookingPaymentPage() {
     (state) => state.publicPayment?.initializationError || null,
   );
 
-  const lang = localStorage.getItem("lang") || "ar";
+  const { i18n } = useTranslation();
+  const lang = i18n.resolvedLanguage || i18n.language || localStorage.getItem("lang") || "ar";
 
   const isArabic = lang === "ar";
 
@@ -122,6 +133,14 @@ export default function PublicBookingPaymentPage() {
     useState("");
   const [couponCode, setCouponCode] = useState("");
   const [couponLoading, setCouponLoading] = useState(false);
+  const [priceChange, setPriceChange] = useState(null);
+  const [acceptingPrice, setAcceptingPrice] = useState(false);
+  const [priceChecking, setPriceChecking] = useState(true);
+  const [priceCheckError, setPriceCheckError] = useState("");
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [termsUnavailable, setTermsUnavailable] = useState(false);
+  const [restoredSelection, setRestoredSelection] = useState(false);
+  const [fxEligibleConfigs, setFxEligibleConfigs] = useState(null);
 
   /*
   =====================================================
@@ -130,12 +149,37 @@ export default function PublicBookingPaymentPage() {
   */
 
   useEffect(() => {
-    if (!draftId) {
+    let cancelled = false;
+    if (!draftId || !currentUserId) {
       return;
     }
-
-    dispatch(ensurePublicDraftBooking(draftId));
-  }, [dispatch, draftId]);
+    setPriceChecking(true);
+    setPriceCheckError("");
+    (async () => {
+      try {
+        const current = await apiGetDraftBookingById(draftId);
+        if (current?.data?.paymentCurrencyQuote) await dispatch(fetchPublicDraftBookingById(draftId)).unwrap();
+        else await dispatch(resumePublicDraftBooking(draftId)).unwrap();
+      }
+      catch (error) {
+        if (error?.code === "DRAFT_PAYMENT_IN_PROGRESS") {
+          if (!cancelled) setPriceCheckError("DRAFT_PAYMENT_IN_PROGRESS");
+          try {
+            const response = await apiGetDraftPaymentStatus(draftId);
+            if (!cancelled && response?.data?.transactionId) {
+              navigate(`/booking/payment/${draftId}/result?transactionId=${encodeURIComponent(response.data.transactionId)}&existingPayment=true`, { replace: true });
+              return;
+            }
+          } catch (_) {}
+        }
+        if (!cancelled) setPriceCheckError(error?.code || "PRICE_CHECK_FAILED");
+      } finally {
+        if (cancelled) return;
+        setPriceChecking(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [dispatch, draftId, currentUserId, navigate]);
 
   /*
   =====================================================
@@ -171,6 +215,27 @@ export default function PublicBookingPaymentPage() {
   }, [draftBooking, travelers, selectedProducts]);
 
   const refreshDraft = () => dispatch(ensurePublicDraftBooking(draftId, { force: true }));
+  useEffect(() => {
+    const consent = draftBooking?.priceChangeConsent;
+    if (consent && !consent.acceptedAt) {
+      setPriceChange({ oldTotal: consent.previousPricing?.total, quote: draftBooking.pricing, fingerprint: consent.pricingFingerprint, previousPricing: consent.previousPricing });
+    }
+  }, [draftBooking]);
+
+  const handleAcceptPrice = async () => {
+    if (!priceChange?.fingerprint || acceptingPrice) return;
+    try {
+      setAcceptingPrice(true);
+      await apiAcceptDraftPriceChange({ draftId, pricingFingerprint: priceChange.fingerprint });
+      const result = await refreshDraft();
+      if (result?.meta?.requestStatus === "rejected") throw new Error(isArabic ? "تعذر تحديث المسودة" : "Unable to refresh the draft");
+      setPriceChange(null);
+      setAutoInitializedConfigurationId("");
+    } catch (error) {
+      await refreshDraft();
+      toast.error(isArabic ? "تعذر اعتماد السعر. راجع السعر الحالي وحاول مجددًا." : "Unable to accept the price. Review the current price and try again.");
+    } finally { setAcceptingPrice(false); }
+  };
   const handleApplyCoupon = async () => {
     if (!couponCode.trim()) return;
     try {
@@ -197,12 +262,25 @@ export default function PublicBookingPaymentPage() {
     () => resolvePaymentSectionCode(draftBooking),
     [draftBooking],
   );
+  const fxQuote = draftBooking?.paymentCurrencyQuote;
+  const fxQuoteValid = Boolean(fxQuote?.acceptedAt && fxQuote?.acceptedBy && fxQuote.draftVersion === draftBooking?.__v && new Date(fxQuote.validUntil).getTime() > Date.now());
+  const requiresFxQuote = (draftBooking?.pricing?.currencyTotals?.length || 0) > 1 || Boolean(fxQuote && fxQuote.paymentCurrency !== draftBooking?.pricing?.currency);
+  useEffect(() => {
+    let cancelled = false;
+    if (!draftId || !requiresFxQuote || !fxQuoteValid) { setFxEligibleConfigs(null); return undefined; }
+    setFxEligibleConfigs(null);
+    apiGetAvailablePaymentCurrencies(draftId).then((response) => {
+      if (!cancelled) setFxEligibleConfigs(response?.data?.fxCheckoutEnabled === true ? (response.data.configurationIdsByCurrency?.[fxQuote.paymentCurrency] || []) : []);
+    }).catch(() => { if (!cancelled) setFxEligibleConfigs([]); });
+    return () => { cancelled = true; };
+  }, [draftId, requiresFxQuote, fxQuoteValid, fxQuote?.paymentCurrency]);
+  const paymentCurrency = fxQuoteValid ? fxQuote.paymentCurrency : (draftBooking?.currency || pricing.currency || "SAR");
   const paymentAmount = useMemo(
     () => resolveAuthoritativePricingTotal({
-      total: pricing.total,
+      total: fxQuoteValid ? Number(fxQuote.totalMinorUnits) / 100 : pricing.total,
       totalPrice: pricing.totalPrice,
     }),
-    [pricing.total, pricing.totalPrice],
+    [pricing.total, pricing.totalPrice, fxQuoteValid, fxQuote?.totalMinorUnits],
   );
 
   /*
@@ -220,12 +298,14 @@ export default function PublicBookingPaymentPage() {
       fetchPublicPaymentConfigurations({
         sectionCode: paymentSectionCode,
 
-        currency: draftBooking.currency || pricing.currency || "SAR",
+        currency: paymentCurrency,
 
         // Pricing V2 authoritative total يسبق مرآة totalPrice القديمة.
         // بعض المسودات تحمل totalPrice=0 للتوافق، واستخدام ?? كان يرسل صفرًا
         // فيستبعد إعداد الدفع بسبب minimumAmount.
         amount: paymentAmount,
+        authenticated: Boolean(currentUser?._id),
+        userScope: currentUser?._id || "guest",
       }),
     );
   }, [
@@ -234,7 +314,9 @@ export default function PublicBookingPaymentPage() {
     draftBooking?.currency,
     paymentSectionCode,
     pricing.currency,
+    paymentCurrency,
     paymentAmount,
+    currentUser?._id,
   ]);
 
   /*
@@ -244,8 +326,8 @@ export default function PublicBookingPaymentPage() {
   */
 
   const paymentGroups = useMemo(
-    () => groupPublicPaymentConfigurations(paymentConfigurations),
-    [paymentConfigurations],
+    () => groupPublicPaymentConfigurations(requiresFxQuote ? paymentConfigurations.filter((item) => fxEligibleConfigs?.includes(String(item._id))) : paymentConfigurations),
+    [paymentConfigurations, requiresFxQuote, fxEligibleConfigs],
   );
 
   const selectedGroup = useMemo(
@@ -261,6 +343,33 @@ export default function PublicBookingPaymentPage() {
       ) || null,
     [paymentConfigurations, selectedConfigurationId],
   );
+
+  useEffect(() => {
+    if (restoredSelection || paymentMethodsLoading || !draftBooking?._id) return;
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get("paymentConfiguration");
+    if (id) {
+      const group = paymentGroups.find((item) => item.code === params.get("paymentGroup") && item.configurations.some((config) => config._id === id));
+      if (group) {
+        setSelectedGroupCode(group.code);
+        setSelectedConfigurationId(id);
+        const config = group.configurations.find((item) => item._id === id);
+        const bank = params.get("bankAccount");
+        if (config.bankAccounts?.some((item) => item._id === bank)) setSelectedBankAccountId(bank);
+      } else {
+        window.history.replaceState({}, "", window.location.pathname);
+        toast.error(isArabic ? "طريقة الدفع المحددة لم تعد متاحة لهذا الحجز." : "Your previously selected payment method is no longer available for this booking.");
+      }
+    }
+    setRestoredSelection(true);
+  }, [restoredSelection, paymentMethodsLoading, draftBooking?._id, paymentGroups, isArabic]);
+
+  useEffect(() => {
+    if (!restoredSelection || !selectedGroupCode || !selectedConfigurationId) return;
+    const params = new URLSearchParams({ paymentGroup: selectedGroupCode, paymentConfiguration: selectedConfigurationId });
+    if (selectedBankAccountId) params.set("bankAccount", selectedBankAccountId);
+    window.history.replaceState({}, "", `${window.location.pathname}?${params}`);
+  }, [restoredSelection, selectedGroupCode, selectedConfigurationId, selectedBankAccountId]);
 
   /*
   =====================================================
@@ -318,6 +427,8 @@ export default function PublicBookingPaymentPage() {
   */
 
   const handleContinuePayment = async () => {
+    if (priceChecking || priceCheckError || priceChange || ((requiresFxQuote || fxQuote) && (!fxQuoteValid || new Date(fxQuote.validUntil).getTime() <= Date.now())) || (requiresFxQuote && !fxEligibleConfigs?.includes(String(selectedConfiguration?._id))) || (draftBooking?.priceChangeConsent && !draftBooking.priceChangeConsent.acceptedAt)) return;
+    if (!termsAccepted || termsUnavailable) return;
     if (!selectedConfiguration) {
       toast.error(
         isArabic ? "يرجى اختيار طريقة الدفع" : "Please select a payment method",
@@ -339,6 +450,8 @@ export default function PublicBookingPaymentPage() {
     }
 
     try {
+      const contract = draftBooking?.policyContract;
+      await apiAcceptDraftTerms({ draftId, accepted: true, locale: lang, termsVersion: contract?.legalDocuments?.terms?.version || "", privacyVersion: contract?.legalDocuments?.privacy?.version || "", cancellationPolicyVersions: contract?.acceptanceVersions?.cancellationPolicies || [] });
       const response = await dispatch(
         initializePublicPayment({
           draftId,
@@ -364,7 +477,7 @@ export default function PublicBookingPaymentPage() {
         navigate(
           `/booking/payment/${draftId}/result?transactionId=${encodeURIComponent(
             result.paymentTransactionId,
-          )}`,
+          )}&existingPayment=true&requestedMethod=${encodeURIComponent(selectedConfiguration.paymentMethodCode)}`,
           { replace: true },
         );
         return;
@@ -439,15 +552,33 @@ export default function PublicBookingPaymentPage() {
 
       if (result.action === "PENDING_APPROVAL") {
         navigate(
-          `/booking/payment/${draftId}/pending/${result.paymentTransactionId}`,
+          `/booking/payment/${draftId}/result?transactionId=${encodeURIComponent(result.paymentTransactionId)}`,
         );
+        return;
       }
+      throw new Error(isArabic ? "نتيجة تهيئة الدفع غير مدعومة. حاول مجددًا أو تحقق من حالة الدفع." : "The payment initialization result is unsupported. Retry or check the payment status.");
     } catch (paymentError) {
-      if (paymentError?.code === "PRICE_CHANGED") {
+      const detail = paymentError?.response?.data || paymentError;
+      if (detail?.code === "PRICE_CHANGED") {
+        setPriceChange({ oldTotal: draftBooking?.pricing?.total, quote: detail.quote });
         await refreshDraft();
+        toast.error(isArabic ? "تغيّر السعر؛ راجع المبلغ المحدّث قبل تأكيد الدفع." : "The price changed; review the updated total before confirming payment.");
+        return;
+      }
+      if (["TERMS_ACCEPTANCE_REQUIRED", "TERMS_ACCEPTANCE_STALE"].includes(detail?.code)) {
+        setTermsAccepted(false);
+        const result = await refreshDraft();
+        if (result?.meta?.requestStatus === "rejected") setTermsUnavailable(true);
+      } else if (!detail?.code && !paymentError?.message?.includes("unsupported")) {
+        setTermsAccepted(false);
+      }
+      if (detail?.code === "CREDIT_NOT_ELIGIBLE") {
+        setSelectedGroupCode(""); setSelectedConfigurationId("");
+        window.history.replaceState({}, "", window.location.pathname);
+        dispatch(fetchPublicPaymentConfigurations({ sectionCode: paymentSectionCode, currency: pricing.currency || "SAR", amount: paymentAmount, authenticated: Boolean(currentUser?._id), userScope: currentUser?._id || "guest" }));
       }
       toast.error(
-        paymentError?.message ||
+        detail?.message ||
           (isArabic ? "تعذر بدء عملية الدفع" : "Unable to initialize payment"),
       );
     }
@@ -469,6 +600,9 @@ export default function PublicBookingPaymentPage() {
       !selectedConfiguration?._id ||
       embeddedPayment ||
       initializationLoading ||
+      !termsAccepted || termsUnavailable ||
+      priceChecking || priceCheckError ||
+      priceChange ||
       autoInitializedConfigurationId === selectedConfiguration._id
     ) {
       return;
@@ -486,6 +620,11 @@ export default function PublicBookingPaymentPage() {
     embeddedPayment,
     initializationLoading,
     autoInitializedConfigurationId,
+    priceChange,
+    priceChecking,
+    priceCheckError,
+    termsAccepted,
+    termsUnavailable,
   ]);
 
   if (loading) {
@@ -508,7 +647,22 @@ export default function PublicBookingPaymentPage() {
         />
 
         <BookingProgressTimeline currentStep="payment" isArabic={isArabic} />
+        {fxQuote && <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4" role="status">
+          <p>{isArabic ? "إجمالي التحصيل" : "Amount to be charged"}: {String(fxQuote.totalMinorUnits).padStart(3, "0").replace(/(\d{2})$/, ".$1")} {fxQuote.paymentCurrency}</p>
+          <p>{isArabic ? "صالح حتى" : "Valid until"}: {new Date(fxQuote.validUntil).toLocaleString(isArabic ? "ar" : "en")}</p>
+          {(fxQuote.conversions || []).map((entry, index) => <p key={`${entry.fromCurrency}-${entry.toCurrency}-${index}`}>{entry.fromCurrency} → {entry.toCurrency}: {entry.rate}{entry.sourceReference ? ` (${entry.sourceReference})` : ""}</p>)}
+          {!fxQuoteValid && <p role="alert">{isArabic ? "العرض منتهي أو تغيرت المسودة؛ عد للمراجعة للحصول على عرض جديد." : "The quote expired or the draft changed; return to review for a new quote."}</p>}
+        </div>}
+        {priceCheckError && <div role="alert">{priceCheckError === "DRAFT_PAYMENT_IN_PROGRESS" ? (isArabic ? "توجد عملية دفع قيد المعالجة لهذه المسودة. استخدم رابط حالة الدفع السابق أو تواصل مع الدعم؛ لا تبدأ عملية دفع أخرى." : "A payment is already in progress for this draft. Use your existing payment status link or contact support; do not start another payment.") : (isArabic ? "تعذر التحقق من السعر والتوافر. أعد تحميل الصفحة." : "Unable to verify price and availability. Reload the page.")}</div>}
         <ErrorOverlay show={Boolean(error)} message={error} />
+        <PolicyAcceptance draftId={draftId} checked={termsAccepted} onChange={setTermsAccepted} isArabic={isArabic} disabled={termsUnavailable} search={selectedConfigurationId ? `?${new URLSearchParams({ paymentGroup: selectedGroupCode, paymentConfiguration: selectedConfigurationId, ...(selectedBankAccountId ? { bankAccount: selectedBankAccountId } : {}) })}` : ""} onRetry={async () => { const result = await refreshDraft(); if (result?.meta?.requestStatus === "fulfilled") setTermsUnavailable(false); }} />
+        {priceChange && <div role="alert" className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4">
+          <p>{isArabic ? "تغيّر سعر الخدمة. راجع السعر الجديد قبل متابعة الدفع." : "The service price changed. Review the new price before continuing."}</p>
+          <p>{isArabic ? "السعر السابق" : "Previous total"}: {priceChange.oldTotal ?? "—"} {draftBooking?.pricing?.currency || "SAR"}</p>
+          <p>{isArabic ? "السعر الجديد" : "New total"}: {priceChange.quote?.total ?? "—"} {priceChange.quote?.currency || "SAR"}</p>
+          {priceChange.oldTotal != null && priceChange.quote?.total != null && <p>{isArabic ? "الفرق" : "Difference"}: {Number((Number(priceChange.quote.total) - Number(priceChange.oldTotal)).toFixed(2))} {priceChange.quote?.currency || "SAR"}</p>}
+          <button type="button" disabled={!priceChange.fingerprint || acceptingPrice || initializationLoading} onClick={handleAcceptPrice} className="mt-3 rounded-lg bg-emerald-600 px-4 py-2 text-white disabled:opacity-50">{isArabic ? "أوافق على السعر الجديد" : "Accept the new price"}</button>
+        </div>}
 
         <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-12">
           <aside className="lg:col-span-5">
@@ -548,7 +702,7 @@ export default function PublicBookingPaymentPage() {
                 <EmptyPaymentMethods
                   isArabic={isArabic}
                   sectionCode={paymentSectionCode}
-                  currency={pricing.currency || "SAR"}
+                  currency={paymentCurrency}
                 />
               ) : (
                 <>
@@ -566,6 +720,7 @@ export default function PublicBookingPaymentPage() {
 
                   {selectedGroup && (
                     <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50 p-5">
+                      {selectedConfiguration?.paymentMethodCode === "CREDIT" && <p>{isArabic ? "يتطلب الدفع الآجل موافقة الإدارة ولا يُعد مدفوعًا حتى الموافقة." : "Pay later requests require administrative approval and are not paid until approved."}</p>}
                       <SelectedPaymentContent
                         group={selectedGroup}
                         configuration={selectedConfiguration}
@@ -593,6 +748,7 @@ export default function PublicBookingPaymentPage() {
                       onClick={handleContinuePayment}
                       disabled={
                         initializationLoading ||
+                        !termsAccepted || termsUnavailable || priceChecking || priceCheckError || Boolean(priceChange) ||
                         !selectedConfigurationId
                       }
                       className="mt-6 w-full rounded-2xl bg-emerald-600 px-6 py-4 text-lg font-extrabold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
@@ -672,6 +828,17 @@ function PaymentGroupCard({ group, selected, isArabic, onSelect }) {
 Selected Payment Content
 =====================================================
 */
+
+export function PolicyAcceptance({ draftId, checked, onChange, isArabic, disabled = false, search = "", onRetry }) {
+  const path = `/booking/payment/${draftId}/legal-terms${search}`;
+  return <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
+    <label><input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} /> {isArabic ? "أوافق على الشروط والسياسات" : "I accept the terms and policies"}</label>{" "}
+    <Link to={`${path}#terms`}>{isArabic ? "الشروط والأحكام" : "Terms & Conditions"}</Link>{" · "}
+    <Link to={`${path}#cancellation`}>{isArabic ? "سياسة الإلغاء" : "Cancellation policy"}</Link>{" · "}
+    <Link to={`${path}#privacy`}>{isArabic ? "سياسة الخصوصية" : "Privacy Policy"}</Link>
+    {disabled && <div role="alert"><p>{isArabic ? "تغيرت الشروط أو تعذر تحديثها، يرجى إعادة المحاولة." : "The terms changed or could not be refreshed. Please retry."}</p><button type="button" onClick={onRetry}>{isArabic ? "تحديث الشروط" : "Refresh terms"}</button></div>}
+  </div>;
+}
 
 function SelectedPaymentContent({
   group,
@@ -774,7 +941,7 @@ function SelectedPaymentContent({
         )}
 
         {embeddedPayment && stripePromise && (
-          <div className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white p-4">
+          <div aria-label={isArabic ? "الدفع الآمن" : "Secure Payment"} className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white p-4">
             <EmbeddedCheckoutProvider
               stripe={stripePromise}
               options={{
@@ -991,70 +1158,13 @@ function BookingSummary({
   onRemoveCoupon,
 }) {
   return (
-    <div className="sticky top-8 rounded-3xl border border-slate-200 bg-white p-7 shadow-sm">
-      <h2 className="mb-6 text-2xl font-extrabold text-slate-900">
-        {isArabic ? "ملخص الحجز" : "Booking Summary"}
-      </h2>
-
-      <div className="space-y-5">
-        <SummaryItem
-          label={isArabic ? "البرنامج" : "Program"}
-          value={programName}
-        />
-
-        <SummaryItem
-          label={isArabic ? "تاريخ البداية" : "Start Date"}
-          value={formatDate(draftBooking?.program?.startDate, isArabic)}
-        />
-
-        <SummaryItem
-          label={isArabic ? "تاريخ النهاية" : "End Date"}
-          value={formatDate(draftBooking?.program?.endDate, isArabic)}
-        />
-
-        <SummaryItem
-          label={isArabic ? "عدد المعتمرين" : "Travelers"}
-          value={travelers.length}
-        />
-
-        <div className="border-y border-slate-200 py-5">
-          <SummaryRow
-            label={isArabic ? "خصم المنتج" : "Product discount"}
-            value={formatMoney(pricing.adminDiscountAmount || pricing.discount, pricing.currency)}
-          />
-          <SummaryRow
-            label={isArabic ? "خصم الكوبون" : "Coupon discount"}
-            value={formatMoney(pricing.couponDiscountAmount, pricing.currency)}
-          />
-          <SummaryRow
-            label={isArabic ? "الإجمالي قبل الضريبة" : "Subtotal"}
-            value={formatMoney(pricing.subtotal, pricing.currency)}
-          />
-
-          <SummaryRow
-            label={
-              Number(pricing.version) === 2
-                ? (isArabic ? "الضريبة" : "Tax")
-                : isArabic
-                  ? `ضريبة القيمة المضافة ${pricing.taxRate}%`
-                  : `VAT ${pricing.taxRate}%`
-            }
-            value={formatMoney(
-              pricing.tax || pricing.taxAmount,
-              pricing.currency,
-            )}
-          />
-
-          <SummaryRow
-            label={isArabic ? "الإجمالي شامل الضريبة" : "Total"}
-            value={formatMoney(
-              pricing.total || pricing.totalPrice,
-              pricing.currency,
-            )}
-            strong
-          />
-        </div>
-
+    <DraftBookingSummaryCard title={isArabic ? "ملخص الحجز" : "Booking Summary"} pricing={draftBooking?.pricing || null} draftBooking={draftBooking} isArabic={isArabic} rows={[
+      { label: isArabic ? "البرنامج" : "Program", value: programName },
+      { label: isArabic ? "تاريخ البداية" : "Start Date", value: formatDate(draftBooking?.program?.startDate, isArabic) },
+      { label: isArabic ? "تاريخ النهاية" : "End Date", value: formatDate(draftBooking?.program?.endDate, isArabic) },
+      { label: isArabic ? "عدد المسافرين" : "Travelers", value: travelers.length },
+    ]}>
+      <div className="mt-5 space-y-5">
         <div className="rounded-2xl border border-slate-200 p-4">
           <label className="mb-2 block text-sm font-bold text-slate-700">
             {isArabic ? "رمز الكوبون" : "Coupon code"}
@@ -1085,7 +1195,7 @@ function BookingSummary({
             : "The final amount is confirmed by the server when payment begins."}
         </p>
       </div>
-    </div>
+    </DraftBookingSummaryCard>
   );
 }
 
@@ -1242,33 +1352,6 @@ Summary Helpers
 =====================================================
 */
 
-function SummaryItem({ label, value }) {
-  return (
-    <div>
-      <p className="text-sm text-slate-500">{label}</p>
-
-      <p className="mt-1 font-bold text-slate-900">{value || "-"}</p>
-    </div>
-  );
-}
-
-function SummaryRow({ label, value, strong }) {
-  return (
-    <div className="mb-3 flex items-center justify-between gap-4">
-      <span className="text-sm text-slate-500">{label}</span>
-      <span
-        className={
-          strong
-            ? "text-lg font-black text-slate-900"
-            : "font-semibold text-slate-700"
-        }
-      >
-        {value}
-      </span>
-    </div>
-  );
-}
-
 /*
 =====================================================
 Formatting
@@ -1309,16 +1392,6 @@ function formatDate(value, isArabic) {
     month: "short",
     day: "numeric",
   }).format(date);
-}
-
-function formatMoney(value, currency = "SAR") {
-  const amount = Number(value || 0);
-
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: currency || "SAR",
-    maximumFractionDigits: 2,
-  }).format(Number.isFinite(amount) ? amount : 0);
 }
 
 // import { useEffect, useMemo, useState } from "react";

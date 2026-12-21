@@ -39,7 +39,7 @@ export default function PublicFiltersDrawer({ title, children }) {
           "border-e border-line bg-surface p-app-4 shadow-app-lg",
           "transition-transform duration-200",
           "lg:sticky lg:top-24 lg:block lg:max-h-[calc(100vh-7rem)] lg:w-auto",
-          "lg:translate-x-0 lg:rounded-app-lg lg:border lg:shadow-app",
+          "lg:translate-x-0 lg:rtl:translate-x-0 lg:rounded-app-lg lg:border lg:shadow-app",
           isOpen
             ? "block translate-x-0"
             : "hidden -translate-x-full rtl:translate-x-full",

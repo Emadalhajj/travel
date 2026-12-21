@@ -61,6 +61,11 @@ Normalize For Form
 
 export const normalizeForForm = (data, config) => {
   const fieldMap = buildFieldMap(config);
+  const arrayCheckboxPaths = new Set([
+    ...(config?.commonFields || []),
+    ...Object.values(config?.conditionalFields || {}).flat(),
+  ].filter((field) => field?.type === "checkbox-group" && field.valueMode === "array")
+    .map((field) => field.path || field.name));
 
   /*
   path يحتوي المسار الكامل للحقل.
@@ -125,7 +130,7 @@ export const normalizeForForm = (data, config) => {
       الرئيسي أو داخل مسار متداخل.
       */
 
-      if (fieldMap[path] === "checkbox-group") {
+      if (fieldMap[path] === "checkbox-group" && !arrayCheckboxPaths.has(path)) {
         return arrayToCheckboxObject(value);
       }
 

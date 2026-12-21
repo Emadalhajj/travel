@@ -1,11 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import DraftBookingRoute from "../../routes/draft-bookings/draft-booking-route.js";
+import SecurityEvent from "../../models/audit/security-event-model.js";
 
 import { couponValidation } from "../../services/validators/pricing/coupon-validation.js";
 import { validateCouponTargets } from "../../services/pricing/coupon-admin-service.js";
 
 const validId = "507f1f77bcf86cd799439011";
 const otherId = "507f191e810c19729de860ea";
+
+test("draft admin discount route permits administrators and rejects customers", async () => {
+  const route = DraftBookingRoute.stack.find((layer) => layer.route?.path === "/draft-bookings/:id/admin-discount").route;
+  assert.equal(route.methods.put, true);
+  const middleware = route.stack[1].handle;
+  const originalCreate = SecurityEvent.create;
+  SecurityEvent.create = async () => ({});
+  try {
+    for (const role of ["admin", "superAdmin", "user"]) {
+      let passed = false, status = 0;
+      const response = { status(code) { status = code; return this; }, json() { return this; } };
+      await middleware({ user: { role }, headers: {} }, response, () => { passed = true; });
+      assert.equal(passed, role !== "user");
+      if (role === "user") assert.equal(status, 403);
+    }
+  } finally { SecurityEvent.create = originalCreate; }
+});
 
 const payload = (overrides = {}) => ({
   code: "SAVE",

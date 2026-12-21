@@ -43,7 +43,9 @@ const withFetchMock = async (responseData, callback) => {
 test("classifies successful, pending and failed HyperPay codes", () => {
   assert.equal(classifyHyperPayResultCode("000.000.000"), "SUCCESS");
   assert.equal(classifyHyperPayResultCode("000.200.000"), "PENDING");
-  assert.equal(classifyHyperPayResultCode("800.100.100"), "FAILED");
+  assert.equal(classifyHyperPayResultCode("800.100.100"), "FINAL_FAILED");
+  assert.equal(classifyHyperPayResultCode("999.999.999"), "UNKNOWN");
+  assert.equal(classifyHyperPayResultCode(""), "UNKNOWN");
 });
 
 test("checkout requests PA authorization", async () => {

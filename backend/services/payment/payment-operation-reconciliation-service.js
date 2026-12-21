@@ -13,7 +13,7 @@ import { getPaymentProviderByIdService } from "./payment-provider-service.js";
 import { verifyProviderFinancialOperation } from "./providers/payment-provider-factory.js";
 import { updatePaymentTransactionStatusService } from "./paymentTransaction-service.js";
 import { completeProviderPaymentService } from "./complete-provider-payment-service.js";
-import { appendConfirmedFinancialEvent } from "./payment-financial-event-service.js";
+import { appendConfirmedFinancialEvent, buildFinancialOperationTransition } from "./payment-financial-event-service.js";
 import {
   FINANCIAL_EVENT_TYPES,
   FINANCIAL_EVIDENCE_SOURCES,
@@ -76,22 +76,22 @@ const updateOperation = ({ transactionId, key, leaseId, status, result, error })
       _id: transactionId,
       "financialOperation.key": key,
       "financialOperation.reconciliationLeaseId": leaseId,
+      "financialOperation.status": { $in: ACTIVE_STATUSES },
     },
-    {
-      $set: {
-        "financialOperation.status": status,
-        "financialOperation.completedAt": ["SUCCEEDED", "FAILED"].includes(status)
+    buildFinancialOperationTransition({
+        status,
+        completedAt: ["SUCCEEDED", "FAILED"].includes(status)
           ? new Date()
           : null,
-        "financialOperation.providerOperationReference":
-          result?.operationReference || result?.providerReference || "",
-        "financialOperation.lastError": String(
+        ...((result?.operationReference || result?.providerReference) ? {
+          providerOperationReference: result.operationReference || result.providerReference,
+        } : {}),
+        lastError: String(
           error?.code || error?.message || error || "",
         ).slice(0, 1000),
-        "financialOperation.reconciliationLeaseId": "",
-        "financialOperation.reconciliationLeaseExpiresAt": null,
-      },
-    },
+        reconciliationLeaseId: "",
+        reconciliationLeaseExpiresAt: null,
+    }),
     { new: true },
   ).select("+financialOperation");
 
@@ -139,7 +139,7 @@ export const createPaymentOperationReconciliationServiceLayer = ({
       });
       const outcome = String(result?.operationStatus || "UNKNOWN").toUpperCase();
 
-      if (outcome === "UNKNOWN") {
+      if (!["SUCCESS", "FAILED", "PENDING"].includes(outcome)) {
         await setOperation({
           transactionId: claimed._id,
           key: operation.key,
@@ -214,6 +214,7 @@ export const createPaymentOperationReconciliationServiceLayer = ({
           occurredAt: result.timestamp,
           evidenceSource: FINANCIAL_EVIDENCE_SOURCES.RECONCILIATION,
           providerReference: result.operationReference || result.providerReference || claimed.providerReference,
+          ...(operation.type === "REFUND" ? { componentAllocations: operation.componentAllocations } : {}),
         });
       }
 

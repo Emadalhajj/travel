@@ -32,6 +32,9 @@ Models
 
 import DraftBooking from "../../models/draft-bookings/draft-booking-model.js";
 import mongoose from "mongoose";
+import { createHash } from "node:crypto";
+import PaymentCurrencySettings from "../../models/payments/payment-currency-settings-model.js";
+import { visaCartTestEnabled, visaCartNewAdmissionEnabled, visaCartAdmissionMatches } from "../../config/visa-cart-test-gate.js";
 import Booking from "../../models/booking/booking-model.js";
 import BookingLog from "../../models/bookingLog-model.js";
 import PaymentTransaction from "../../models/payments/paymentTransaction-model.js";
@@ -47,6 +50,7 @@ import Transport from "../../models/transportition/transport-model.js";
 import Visa from "../../models/visa-model.js";
 import ExtraService from "../../models/extra-services/extra-service-model.js";
 import Inventory from "../../models/inventory-model.js";
+import InventoryHold from "../../models/inventory-hold-model.js";
 import { Counter } from "../../models/counterModel.js";
 import AppError from "../../utils/AppError.js";
 import { buildPagination } from "../../utils/Builders/buildPagination.js";
@@ -58,9 +62,10 @@ import {
 } from "../../constants/booking/service-types.js";
 import { calculateStayNights } from "../../utils/dates/calculateStayNights.js";
 import { assertAccommodationSelectionAvailable } from "../availability/accommodation-availability-service.js";
-import { buildAuthoritativeDraftQuote } from "../pricing/draft-pricing-service.js";
+import { assertUniqueDraftExtraServices, buildAuthoritativeDraftQuote, calculatePaymentCurrencyQuote, pricingQuoteChanged, quoteFingerprint } from "../pricing/draft-pricing-service.js";
 import { calculateRequiredVehicles } from "../vehicle-rentals/vehicle-rental-contract.js";
-import { assertDraftVisaInventoryContract } from "../visas/visa-inventory-contract-service.js";
+import { assertDraftVisaInventoryContract, selectedVisaOf } from "../visas/visa-inventory-contract-service.js";
+import { buildInventoryRequirementsFromDraft } from "./draft-inventory-builder.js";
 import { resolveReadyPackageDraftContract } from "../umrah-programs/ready-package-composition-service.js";
 import {
   applyDraftPolicySnapshots,
@@ -81,11 +86,13 @@ import {
   attachBookingToPaymentTransactionService,
   createPaymentTransactionService,
   findPaymentTransactionService,
+  findBlockingPublicPaymentForDraftService,
 } from "../payment/paymentTransaction-service.js";
 
 import {
   PAYMENT_TRANSACTION_STATUSES,
 } from "../../constants/payments/payment-transaction-statuses.js";
+import { summarizeConfirmedFinancialEvents } from "../payment/payment-financial-event-service.js";
 import { PAYMENT_METHOD_CODES } from "../../constants/payments/payment-method-codes.js";
 import {
   CREDIT_AMOUNT_TOLERANCE,
@@ -112,6 +119,7 @@ import {
   buildExternalFlightSnapshot,
   revalidateExternalFlightOffer,
 } from "../trips/external-flight-revalidation-service.js";
+import { preparePublicExternalFlightOffer } from "../trips/public-external-flight-service.js";
 
 import {
   BOOKING_STATUS,
@@ -213,7 +221,7 @@ const getRequestedDraftTrip = (data = {}) => {
   };
 };
 
-const resolveDraftTripSnapshot = async (requestedTrip, requestedSeats = 1) => {
+const resolveDraftTripSnapshot = async (requestedTrip, requestedSeats = 1, { session = null } = {}) => {
   if (!requestedTrip) return null;
 
   if (!requestedTrip.departureId || !requestedTrip.tripId) {
@@ -224,15 +232,15 @@ const resolveDraftTripSnapshot = async (requestedTrip, requestedSeats = 1) => {
     );
   }
 
-  const departure = await TripDeparture.findOne({
+  const departureQuery = TripDeparture.findOne({
     _id: requestedTrip.departureId,
     status: TRIP_DEPARTURE_STATUS.SCHEDULED,
     isActive: true,
     isDeleted: false,
     departureAt: { $gt: new Date() },
-  })
-    .select("tripId departureAt arrivalAt source providerId providerSnapshot pricing")
-    .lean();
+  }).select("tripId departureAt arrivalAt source providerId providerSnapshot pricing");
+  if (session) departureQuery.session(session);
+  const departure = await departureQuery.lean();
 
   if (!departure) {
     throw new AppError(
@@ -248,6 +256,7 @@ const resolveDraftTripSnapshot = async (requestedTrip, requestedSeats = 1) => {
   }
 
   const isExternal = departure.source === TRIP_SOURCES.API;
+  if (isExternal && session) throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "trip.departureId");
   let external = null;
 
   if (isExternal) {
@@ -269,16 +278,16 @@ const resolveDraftTripSnapshot = async (requestedTrip, requestedSeats = 1) => {
     });
     external = buildExternalFlightSnapshot({ provider, offer: revalidated.offer });
   } else {
-    const inventory = await Inventory.findOne({
+    const inventoryQuery = Inventory.findOne({
       inventoryType: INVENTORY_TYPES.TRIP_DEPARTURE,
       itemId: departure._id,
       date: normalizeInventoryDate(departure.departureAt),
       isActive: true,
       isDeleted: { $ne: true },
       available: { $gte: getPositiveInteger(requestedSeats, 1) },
-    })
-      .select("_id")
-      .lean();
+    }).select("_id");
+    if (session) inventoryQuery.session(session);
+    const inventory = await inventoryQuery.lean();
 
     if (!inventory) {
       throw new AppError(
@@ -290,13 +299,13 @@ const resolveDraftTripSnapshot = async (requestedTrip, requestedSeats = 1) => {
     }
   }
 
-  const trip = await Trip.findOne({
+  const tripQuery = Trip.findOne({
     _id: departure.tripId,
     isActive: true,
     isDeleted: false,
-  })
-    .select("nameAr nameEn type scope subtype source fromCity toCity")
-    .lean();
+  }).select("nameAr nameEn type scope subtype source fromCity toCity");
+  if (session) tripQuery.session(session);
+  const trip = await tripQuery.lean();
 
   if (!trip) {
     throw new AppError(
@@ -446,7 +455,7 @@ const getSelectedRoomTypeId = (source = {}) => {
   return source.hotel?.roomTypeId || room?.roomTypeId || room?.refId || room?.productId || room?._id || null;
 };
 
-const resolveAccommodationSnapshot = async (source = {}) => {
+const resolveAccommodationSnapshot = async (source = {}, { session = null } = {}) => {
   if (
     source.bookingContext !== "SERVICE" ||
     !isAccommodationServiceType(source.serviceType)
@@ -461,7 +470,7 @@ const resolveAccommodationSnapshot = async (source = {}) => {
     throw new AppError("ROOM_TYPE_NOT_FOUND", 400, "hotel.roomTypeId");
   }
 
-  const roomType = await RoomType.findOne({
+  const roomQuery = RoomType.findOne({
     _id: roomTypeId,
     isActive: true,
     isDeleted: { $ne: true },
@@ -471,8 +480,9 @@ const resolveAccommodationSnapshot = async (source = {}) => {
       match: { isActive: true, isDeleted: { $ne: true } },
       select: "nameAr nameEn",
     })
-    .select("hotel nameAr nameEn mealPlan")
-    .lean();
+    .select("hotel nameAr nameEn mealPlan");
+  if (session) roomQuery.session(session);
+  const roomType = await roomQuery.lean();
 
   if (!roomType?.hotel) {
     throw new AppError("ROOM_TYPE_NOT_FOUND", 404, "hotel.roomTypeId");
@@ -514,7 +524,7 @@ const resolveAccommodationSnapshot = async (source = {}) => {
     nights,
     mealPlan: roomType.mealPlan || "",
   };
-  await assertAccommodationSelectionAvailable(snapshot);
+  await assertAccommodationSelectionAvailable({ ...snapshot, ...(session ? { session } : {}) });
   return snapshot;
 };
 
@@ -601,7 +611,7 @@ const normalizeAndValidateResponsibleAdults = (travelers = []) => {
   return normalizedTravelers;
 };
 
-const validateRequiredDraftDocuments = ({ travelers = [], hosts = [] }) => {
+export const validateRequiredDraftDocuments = ({ travelers = [], hosts = [], requireVisaPhoto = false }) => {
   for (const [index, traveler] of (Array.isArray(travelers) ? travelers : []).entries()) {
     if (!String(traveler?.passportImage || "").trim()) {
       throw new AppError(
@@ -610,6 +620,9 @@ const validateRequiredDraftDocuments = ({ travelers = [], hosts = [] }) => {
         `travelers.${index}.passportImage`,
         { index: index + 1 },
       );
+    }
+    if (requireVisaPhoto && !String(traveler?.personalPhoto || "").trim()) {
+      throw new AppError("TRAVELER_PERSONAL_PHOTO_REQUIRED", 400, `travelers.${index}.personalPhoto`, { index: index + 1 });
     }
   }
 
@@ -976,6 +989,17 @@ export const buildBookingItemsFromDraft = (
       ),
     );
 
+  const accommodationRoom = draft.bookingContext === "SERVICE" &&
+    (isAccommodationServiceType(draft.serviceType) ||
+      (draft.serviceType === "FLIGHT" && draft.trip?.external?.offerId)) &&
+    Boolean(draft.hotel?.roomTypeId);
+  const roomPricingLine = (draft.pricing?.lines || []).find((line) =>
+    line.sourceType === "ROOM_TYPE" && String(line.sourceId || "") === String(draft.hotel?.roomTypeId || ""),
+  );
+  if (accommodationRoom && !roomPricingLine) {
+    throw new AppError("PRICING_LINES_REQUIRED", 409, "pricing");
+  }
+
   const visaProduct =
     selectedProducts.find(
       (item) =>
@@ -1017,6 +1041,7 @@ export const buildBookingItemsFromDraft = (
     (!hasDepartureIdentity
       ? tripProduct?.refId || tripProduct?.productId || null
       : null);
+  const tripPricingLine = (draft.pricing?.lines || []).find((line) => line.sourceType === "TRIP_DEPARTURE" && String(line.sourceId || "") === String(departureId || ""));
 
   const transportProduct =
     selectedProducts.find((item) =>
@@ -1037,7 +1062,8 @@ export const buildBookingItemsFromDraft = (
 
   const roomQuantity =
     getPositiveInteger(
-      roomProduct?.quantity ??
+      (accommodationRoom ? draft.hotel?.roomsCount : undefined) ??
+        roomProduct?.quantity ??
         roomProduct?.roomsCount ??
         roomProduct?.unitsCount ??
         draft.hotel?.quantity ??
@@ -1105,16 +1131,16 @@ export const buildBookingItemsFromDraft = (
       mealPlan: draft.hotel?.mealPlan || roomProduct?.mealPlan || "",
       quantity: roomQuantity,
       chargeType:
-        String(
+        accommodationRoom ? "PER_UNIT" : String(
           roomProduct?.chargeType ||
           "PER_UNIT",
         ).toUpperCase(),
       unitPrice:
-        getProductUnitPrice(
+        accommodationRoom ? Number(roomPricingLine?.unitPrice ?? 0) : getProductUnitPrice(
           roomProduct || {},
         ),
       price:
-        roundMoney(
+        accommodationRoom ? Number(roomPricingLine?.subtotal ?? 0) : roundMoney(
           getProductUnitPrice(
             roomProduct || {},
           ) * roomQuantity,
@@ -1191,22 +1217,22 @@ export const buildBookingItemsFromDraft = (
         null,
       quantity:
         getPositiveInteger(
-          draftTrip?.quantity ?? tripProduct?.quantity ?? 1,
+          tripPricingLine?.quantity ?? draftTrip?.quantity ?? tripProduct?.quantity ?? 1,
           1,
         ),
       chargeType:
         String(
-          draftTrip?.chargeType || tripProduct?.chargeType ||
+          tripPricingLine?.chargeType || draftTrip?.chargeType || tripProduct?.chargeType ||
           "PER_TRAVELER",
         ).toUpperCase(),
       unitPrice:
-        getFirstPositiveNumber(
+        tripPricingLine ? Number(tripPricingLine.unitPrice) : getFirstPositiveNumber(
           draftTrip?.unitPrice,
           tripProduct?.pricingSnapshot?.unitPrice,
           getProductUnitPrice(tripProduct || {}),
         ),
       price:
-        getFirstPositiveNumber(
+        tripPricingLine ? Number(tripPricingLine.subtotal) : getFirstPositiveNumber(
           draftTrip?.unitPrice,
           getProductUnitPrice(tripProduct || {}),
         ),
@@ -1382,6 +1408,7 @@ export const resolveAuthoritativeBookingVisaSnapshot = async ({
 
   return {
     visaId: visa._id,
+    executionStatus: "pending",
     visaNameAr: visa.name?.ar || "",
     visaNameEn: visa.name?.en || "",
     quantity: Number(quantity),
@@ -1448,7 +1475,7 @@ const handoffDraftDocumentsToBooking = async ({ draft, booking, session = null }
 يبقى Backend هو صاحب القرار النهائي ولا يعتمد على إخفاء الحقل في الواجهة.
 */
 export const draftRequiresTravelers = (draft = {}) =>
-  !(
+  Boolean(selectedVisaOf(draft)) || !(
     String(draft.bookingContext || "").toUpperCase() === "SERVICE" &&
     String(draft.serviceType || "").toUpperCase() === "EXTRA_SERVICE"
   );
@@ -1828,6 +1855,7 @@ export const createDraftBooking = async ({ data = {}, userId, actor = null }) =>
   const salesAttribution = buildSalesAttributionSnapshot({ actor, bookingOwnerUserId: userId });
   normalized.travelers = normalizeAndValidateResponsibleAdults(normalized.travelers);
   await applyAuthoritativeReadyPackageContract(normalized);
+  assertUniqueDraftExtraServices(normalized);
   normalized.hotel = await resolveAccommodationSnapshot(normalized);
   if (
     normalized.bookingContext === "SERVICE" &&
@@ -1895,7 +1923,246 @@ export const createDraftBooking = async ({ data = {}, userId, actor = null }) =>
 
   return draft;
 };
-export const updateDraftBooking = async ({ draftId, data, userId, req = null }) => {
+export const assertDraftHasNoBlockingPayment = async (draftId) => {
+  if (await findBlockingPublicPaymentForDraftService({ draftBookingId: draftId })) {
+    throw new AppError("DRAFT_PAYMENT_IN_PROGRESS", 409, "draftId");
+  }
+};
+
+const throwDraftSaveConflict = async (error, draftId, previousPricing) => {
+  if (!(error instanceof mongoose.Error.VersionError)) throw error;
+  const latest = await DraftBooking.findOne({ _id: draftId, isDeleted: false }).select("pricing priceChangeConsent").lean();
+  const consent = latest?.priceChangeConsent;
+  if (latest?.pricing && previousPricing && pricingQuoteChanged(previousPricing, latest.pricing) && consent &&
+      (!consent.acceptedAt || !consent.acceptedBy || consent.pricingFingerprint !== quoteFingerprint(latest.pricing))) {
+    const priceError = new AppError("PRICE_CHANGED", 409, "pricing");
+    priceError.quote = latest.pricing;
+    throw priceError;
+  }
+  throw new AppError("DRAFT_CONCURRENT_UPDATE", 409, "draftId");
+};
+
+export const updateDraftCartService = async ({ draftId, userId, expectedVersion, items, travelersCount, startDate, endDate, removeComponents = [] }, { flightOfferDependencies = {}, experimentalVisaCart = visaCartTestEnabled() } = {}) => {
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0) throw new AppError("DRAFT_CONCURRENT_UPDATE", 409, "draftId");
+  if (!Array.isArray(removeComponents) || removeComponents.some((type) => !["ROOM_TYPE", "TRIP_DEPARTURE", "FLIGHT_OFFER"].includes(type)) || new Set(removeComponents).size !== removeComponents.length) throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "removeComponents");
+  const visaItem = Array.isArray(items) ? items.find((item) => item?.type === "VISA") : null;
+  const guardDraft = await DraftBooking.findOne({ _id: draftId, user: userId, status: DRAFT_BOOKING_STATUS.DRAFT, isDeleted: false, finalBooking: null }).select("data visaCartAdmission __v").lean();
+  if (guardDraft && guardDraft.__v !== expectedVersion) throw new AppError("DRAFT_CONCURRENT_UPDATE", 409, "draftId");
+  const priorAdmission = visaCartAdmissionMatches(guardDraft);
+  const rolloutAdmission = visaCartNewAdmissionEnabled(userId);
+  if (visaItem && !experimentalVisaCart && !rolloutAdmission && !(priorAdmission && String(guardDraft.visaCartAdmission) === String(visaItem.productId))) throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "items");
+  experimentalVisaCart = experimentalVisaCart || rolloutAdmission || priorAdmission;
+  const isFlightOffer = (item) => item?.type === "FLIGHT_OFFER";
+  if (!Array.isArray(items) || items.length > 50 || items.some((item) => {
+    if (!item || !["EXTRA_SERVICE", "ROOM_TYPE", "TRIP_DEPARTURE", "FLIGHT_OFFER", ...(experimentalVisaCart ? ["VISA"] : [])].includes(item.type)) return true;
+    if (isFlightOffer(item)) {
+      return typeof item.offerId !== "string" ||
+        !item.offerId.trim() ||
+        item.offerId.length > 300 ||
+        !item.expected ||
+        typeof item.expected !== "object" ||
+        Array.isArray(item.expected) ||
+        !String(item.expected.route?.origin || "").trim() ||
+        !String(item.expected.route?.destination || "").trim() ||
+        !Number.isFinite(Number(item.expected.pricing?.total)) ||
+        Number(item.expected.pricing.total) <= 0 ||
+        !String(item.expected.pricing?.currency || "").trim() ||
+        !Number.isSafeInteger(Number(item.expected.passengers?.total)) ||
+        Number(item.expected.passengers.total) < 1;
+    }
+    return !mongoose.isValidObjectId(item.productId);
+  }) || items.filter((item) => item.type === "ROOM_TYPE").length > 1 || items.filter((item) => item.type === "TRIP_DEPARTURE").length > 1 || items.filter((item) => item.type === "VISA").length > 1 || items.filter(isFlightOffer).length > 1 || (items.some((item) => item.type === "VISA") && items.some(isFlightOffer))) {
+    throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "items");
+  }
+  const requestedFlight = items.find(isFlightOffer);
+  const selectedProducts = items.filter((item) => item.type === "EXTRA_SERVICE" || item.type === "VISA").map(({ type, productId }) => ({ type: type === "VISA" ? "visa" : "extraService", productId: String(productId) }));
+  assertUniqueDraftExtraServices({ data: { selectedProducts } });
+  if (!Number.isSafeInteger(travelersCount) || travelersCount < 1) throw new AppError("INVALID_POSITIVE_INTEGER", 400, "travelersCount", { field: "travelersCount" });
+  let existingFlight = null;
+  if (!requestedFlight && !removeComponents.includes("FLIGHT_OFFER")) {
+    const existingDraft = await DraftBooking.findOne({
+      _id: draftId,
+      user: userId,
+      bookingContext: "SERVICE",
+      status: DRAFT_BOOKING_STATUS.DRAFT,
+      isDeleted: false,
+      finalBooking: null,
+    }).select("trip.external __v").lean();
+    if (existingDraft && existingDraft.__v !== expectedVersion) {
+      throw new AppError("DRAFT_CONCURRENT_UPDATE", 409, "draftId");
+    }
+    existingFlight = existingDraft?.trip?.external || null;
+  }
+  const flightToPrepare = requestedFlight || (existingFlight?.offerId
+    ? {
+        offerId: existingFlight.offerId,
+        expected: {
+          pricing: existingFlight.pricing,
+          route: existingFlight.route,
+          passengers: existingFlight.passengers,
+        },
+      }
+    : null);
+  let preparedFlight = null;
+  if (flightToPrepare) {
+    preparedFlight = await preparePublicExternalFlightOffer(
+      { offerId: flightToPrepare.offerId, expected: flightToPrepare.expected },
+      flightOfferDependencies,
+    );
+    if (preparedFlight.snapshot.passengers.total !== travelersCount) {
+      throw new AppError("EXTERNAL_FLIGHT_UNAVAILABLE", 409, "trip.external.passengers");
+    }
+  }
+  const validDate = (value) => {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(`${value}T00:00:00Z`);
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  };
+  if ((startDate || endDate) && (!validDate(startDate) || !validDate(endDate) || endDate <= startDate)) throw new AppError("EXTRA_SERVICE_INVENTORY_PERIOD_REQUIRED", 400, "startDate");
+  const session = await mongoose.startSession();
+  let result;
+  try {
+    await session.withTransaction(async () => {
+      const draft = await DraftBooking.findOne({ _id: draftId, user: userId, status: DRAFT_BOOKING_STATUS.DRAFT, isDeleted: false, finalBooking: null }).session(session);
+      if (!draft) throw new AppError("DRAFT_BOOKING_UNAVAILABLE", 404, "draftId");
+      if (draft.__v !== expectedVersion) throw new AppError("DRAFT_CONCURRENT_UPDATE", 409, "draftId");
+      if (visaItem && !rolloutAdmission && !visaCartTestEnabled() && !(visaCartAdmissionMatches(draft) && String(draft.visaCartAdmission) === String(visaItem.productId)) && !experimentalVisaCart) throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "items");
+      if (await findBlockingPublicPaymentForDraftService({ draftBookingId: draft._id, session })) throw new AppError("DRAFT_PAYMENT_IN_PROGRESS", 409, "draftId");
+      if (removeComponents.length && await InventoryHold.exists({ draftBooking: draft._id, isActive: true }).session(session)) throw new AppError("DRAFT_PAYMENT_IN_PROGRESS", 409, "draftId");
+      const previousProducts = draft.data?.selectedProducts || draft.data?.selectedProductsList || [];
+      let externalFlight = draft.bookingContext === "SERVICE" && Boolean(draft.trip?.external?.provider && draft.trip?.external?.offerId);
+      let accommodation = draft.bookingContext === "SERVICE" && Boolean(draft.hotel?.roomTypeId) && (isAccommodationServiceType(draft.serviceType) || externalFlight);
+      let localTrip = draft.bookingContext === "SERVICE" && (["TRIP", "FLIGHT", "ZIYARAT"].includes(draft.serviceType) || accommodation) && draft.trip?.departureId && draft.trip.source === TRIP_SOURCES.MANUAL && !draft.trip.external;
+      const existingSupported = Array.isArray(previousProducts) && previousProducts.every((item) => {
+        const type = String(item.category || item.type || "").replace(/[^a-z]/gi, "").toLowerCase();
+        return ["extras", "extraservice", "extraservices"].includes(type) || (experimentalVisaCart && ["visa", "visas"].includes(type)) || (accommodation && ["room", "rooms", "roomtype", "roomtypes", "hotel", "hotels"].includes(type) && String(item.roomTypeId || item.refId || item.productId || item._id || "") === String(draft.hotel.roomTypeId)) || (localTrip && ["trip", "trips", "flight", "flights", "ticket", "ziyarat", "ziyarats"].includes(type) && String(item.departureId || item.refId || item.productId || item._id || "") === String(draft.trip.departureId));
+      });
+      const requestedRoom = items.find((item) => item.type === "ROOM_TYPE");
+      const requestedTrip = items.find((item) => item.type === "TRIP_DEPARTURE");
+      if ((externalFlight || preparedFlight) && selectedProducts.some((item) => item.type === "visa")) throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "items");
+      if (!existingSupported || draft.data?.selectedPackage || draft.program?.programId || (!accommodation && draft.hotel?.roomTypeId) || (draft.trip && !localTrip && !externalFlight) || draft.transport || draft.vehicleRental || draft.bookingContext === "READY_PACKAGE" || (draft.serviceType && draft.serviceType !== "EXTRA_SERVICE" && !accommodation && !localTrip && !externalFlight) || (requestedRoom && accommodation && String(requestedRoom.productId) !== String(draft.hotel.roomTypeId) && !removeComponents.includes("ROOM_TYPE")) || (requestedRoom && !accommodation && !requestedRoom.hotel) || (requestedTrip && (externalFlight || (localTrip && String(requestedTrip.productId) !== String(draft.trip.departureId) && !removeComponents.includes("TRIP_DEPARTURE")))) || (requestedFlight && localTrip) || (requestedFlight && externalFlight && String(requestedFlight.offerId) !== String(draft.trip.external.offerId) && !removeComponents.includes("FLIGHT_OFFER")) || (removeComponents.includes("FLIGHT_OFFER") && !externalFlight) || (removeComponents.includes("TRIP_DEPARTURE") && externalFlight) || (removeComponents.includes("ROOM_TYPE") && !accommodation) || (removeComponents.includes("TRIP_DEPARTURE") && !localTrip) || (removeComponents.includes("ROOM_TYPE") && requestedRoom && !requestedRoom.hotel)) throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "items");
+      if (draft.travelers?.length && draft.travelers.length !== travelersCount) throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "travelersCount");
+      const previous = draft.pricing?.toObject?.() || draft.pricing || {};
+      if (previous.couponCandidate || previous.coupon) throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 409, "couponCode");
+      draft.bookingContext = "SERVICE";
+      if (removeComponents.includes("ROOM_TYPE")) { draft.hotel = undefined; accommodation = false; }
+      if (removeComponents.includes("TRIP_DEPARTURE")) { draft.trip = null; localTrip = false; }
+      if (removeComponents.includes("FLIGHT_OFFER")) { draft.trip = null; externalFlight = false; }
+      if (removeComponents.length) {
+        draft.termsAcceptance = { accepted: false };
+        draft.currentStep = "customer_info";
+      }
+      if (requestedTrip && !localTrip) {
+        if (!mongoose.isValidObjectId(requestedTrip.tripId)) throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "items");
+        const departure = await TripDeparture.findOne({ _id: requestedTrip.productId, source: TRIP_SOURCES.MANUAL, isActive: true, isDeleted: false }).session(session).lean();
+        if (!departure) throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "items");
+        draft.trip = await resolveDraftTripSnapshot({ departureId: requestedTrip.productId, tripId: requestedTrip.tripId }, travelersCount, { session });
+        if (!accommodation && !requestedRoom) draft.serviceType = "TRIP";
+        localTrip = true;
+      }
+      if (requestedRoom && !accommodation) {
+        draft.hotel = await resolveAccommodationSnapshot({ bookingContext: "SERVICE", serviceType: "ACCOMMODATION", hotel: { ...(requestedRoom.hotel || {}), roomTypeId: requestedRoom.productId }, data: { searchCriteria: { travelersCount } } }, { session });
+        draft.serviceType = "ACCOMMODATION";
+        accommodation = draft.hotel.roomTypeId;
+      }
+      if (preparedFlight) {
+        const preparedCategories = preparedFlight.travelers.map((traveler) => traveler.passengerCategory);
+        if (draft.travelers?.length) {
+          const currentTravelers = draft.travelers.map((traveler) => traveler.toObject?.() || traveler);
+          if (currentTravelers.some((traveler, index) => traveler.passengerCategory && traveler.passengerCategory !== preparedCategories[index])) {
+            throw new AppError("EXTERNAL_FLIGHT_PASSENGER_CATEGORY_MISMATCH", 400, "travelers");
+          }
+          draft.travelers = currentTravelers.map((traveler, index) => ({
+            ...traveler,
+            passengerCategory: preparedCategories[index],
+          }));
+        } else {
+          draft.travelers = preparedFlight.travelers;
+        }
+        draft.trip = preparedFlight.trip;
+        const currentExpiry = draft.expiresAt ? new Date(draft.expiresAt) : null;
+        if (!currentExpiry || preparedFlight.expiresAt < currentExpiry) {
+          draft.expiresAt = preparedFlight.expiresAt;
+        }
+      }
+      const activeFlight = preparedFlight?.snapshot || draft.trip?.external;
+      if (activeFlight && activeFlight.passengers?.total !== travelersCount) {
+        throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "travelersCount");
+      }
+      if (activeFlight && draft.hotel?.roomTypeId) {
+        const hotelGuests = Number(draft.hotel.adults || 0) + Number(draft.hotel.children || 0);
+        if (hotelGuests > 0 && hotelGuests !== activeFlight.passengers.total) {
+          throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "travelersCount");
+        }
+      }
+      if (preparedFlight || externalFlight) draft.serviceType = "FLIGHT";
+      else if (accommodation) draft.serviceType = "ACCOMMODATION";
+      else if (localTrip) draft.serviceType = "TRIP";
+      else draft.serviceType = "EXTRA_SERVICE";
+      const cartProducts = localTrip ? [{ type: "trip", productId: String(draft.trip.departureId) }, ...selectedProducts] : selectedProducts;
+      const searchCriteria = draft.data?.searchCriteria || {};
+      draft.data = { ...(draft.data || {}), selectedProducts: cartProducts, selectedProductsList: undefined, selectedProductsByCategory: undefined, searchCriteria: { ...searchCriteria, travelersCount, startDate: startDate === undefined ? searchCriteria.startDate || null : startDate || null, endDate: endDate === undefined ? searchCriteria.endDate || null : endDate || null } };
+      draft.visaCartAdmission = visaItem ? visaItem.productId : null;
+      if (selectedProducts.some((item) => item.type === "visa")) {
+        if (!accommodation || !localTrip) throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "items");
+        await assertDraftVisaInventoryContract({ draft, session });
+      }
+      if (selectedProducts.length || accommodation || localTrip || externalFlight || preparedFlight) {
+        const quote = await buildAuthoritativeDraftQuote({ draft, session, experimentalVisaCart, allowMixedCurrencies: true });
+        if (quote.lines.some((line) => line.sourceType === "EXTRA_SERVICE" && line.breakdown?.isAlwaysAvailable !== true) && (!startDate || !endDate)) throw new AppError("EXTRA_SERVICE_INVENTORY_PERIOD_REQUIRED", 400, "startDate");
+        if (Number(previous.version) !== 2 || pricingQuoteChanged(previous, quote)) {
+          draft.priceChangeConsent = { previousPricing: draft.priceChangeConsent?.acceptedAt ? previous : (draft.priceChangeConsent?.previousPricing || previous), pricingFingerprint: quoteFingerprint(quote), pricingVersion: Number(quote.version), total: Number(quote.total), acceptedBy: null, acceptedAt: null };
+        }
+        draft.pricing = quote;
+      } else {
+        draft.pricing = {};
+        draft.priceChangeConsent = null;
+        draft.componentPricingSnapshots = [];
+      }
+      await applyDraftPolicySnapshots(draft, { session });
+      result = await draft.save({ session });
+    });
+  } catch (error) {
+    await throwDraftSaveConflict(error, draftId, null);
+  } finally { await session.endSession(); }
+  return result;
+};
+
+export const setDraftAdminDiscountService = async ({ draftId, discount, reason, req }) => {
+  const note = String(reason || discount?.reason || "").trim();
+  if (!note) throw new AppError("ADMIN_DISCOUNT_REASON_REQUIRED", 400, "reason");
+  let next = null;
+  if (discount != null) {
+    const type = String(discount.type || "").toUpperCase();
+    const value = Number(discount.value);
+    if (!["FIXED", "PERCENTAGE"].includes(type) || !Number.isFinite(value) || value <= 0 || (type === "PERCENTAGE" && value > 100)) {
+      throw new AppError("ADMIN_DISCOUNT_INVALID", 400, "discount");
+    }
+    next = { type, value, reason: note };
+  }
+  const session = await mongoose.startSession();
+  let pricing;
+  try {
+    await session.withTransaction(async () => {
+      const draft = await DraftBooking.findOne({ _id: draftId, status: DRAFT_BOOKING_STATUS.DRAFT, finalBooking: null, isDeleted: false }).session(session);
+      if (!draft) throw new AppError("DRAFT_BOOKING_UNAVAILABLE", 409, "draftId");
+      if (await findBlockingPublicPaymentForDraftService({ draftBookingId: draft._id, session })) throw new AppError("DRAFT_PAYMENT_IN_PROGRESS", 409, "draftId");
+      const before = draft.draftAdminDiscount?.toObject?.() || null;
+      draft.draftAdminDiscount = next;
+      const code = draft.pricing?.couponCandidate?.code || draft.pricing?.coupon?.code;
+      const coupon = code ? await resolveCouponForDraft({ code, draft, userId: draft.user, session }) : null;
+      pricing = await buildAuthoritativeDraftQuote({ draft, coupon, session });
+      draft.pricing = pricing;
+      await draft.save({ session });
+      await createAuditLog({ req, action: next ? (before ? AUDIT_ACTIONS.UPDATE : AUDIT_ACTIONS.CREATE) : AUDIT_ACTIONS.DELETE, entity: AUDIT_ENTITIES.DRAFT_BOOKING, entityId: draft._id, before, after: next, metadata: { operation: "draft_admin_discount", reason: note }, session });
+    });
+  } catch (error) {
+    await throwDraftSaveConflict(error, draftId, null);
+  } finally { await session.endSession(); }
+  return pricing;
+};
+
+export const updateDraftBooking = async ({ draftId, data, userId, req = null, expectedVersion = undefined }, { experimentalVisaCart = visaCartTestEnabled() } = {}) => {
   const draft = await DraftBooking.findOne({
     _id: draftId,
     isDeleted: false,
@@ -1913,6 +2180,17 @@ export const updateDraftBooking = async ({ draftId, data, userId, req = null }) 
     throw new AppError("DRAFT_STATUS_UPDATE_FORBIDDEN", 400);
   }
 
+  if (expectedVersion !== undefined && (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0 || expectedVersion !== draft.__v)) {
+    throw new AppError("DRAFT_CONCURRENT_UPDATE", 409, "draftId");
+  }
+
+  if (visaCartAdmissionMatches(draft) && (data.hotel !== undefined || data.trip !== undefined || data.bookingContext !== undefined || data.serviceType !== undefined)) {
+    throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "items");
+  }
+
+  await assertDraftHasNoBlockingPayment(draft._id);
+
+  const previousPricing = draft.pricing?.toObject?.() || draft.pricing || {};
   const previousDocumentPaths = collectDraftDocumentPaths(draft);
 
   if (data.bookingContext !== undefined) {
@@ -1947,15 +2225,16 @@ export const updateDraftBooking = async ({ draftId, data, userId, req = null }) 
   const nextHosts = Array.isArray(data.hosts) ? data.hosts : draft.hosts;
   validateHostAssignments({ hosts: nextHosts, travelers: nextTravelers });
 
+  const requiresVisaDocuments = draft.serviceType === "VISA" || Boolean(selectedVisaOf(draft)) || Boolean(selectedVisaOf({ data: data.data }));
   const requiresUmrahDocuments =
     draft.bookingContext !== "SERVICE" ||
-    draft.serviceType === "VISA";
+    requiresVisaDocuments;
 
   if (
     requiresUmrahDocuments &&
     ["review", "payment", "success"].includes(data.currentStep)
   ) {
-    validateRequiredDraftDocuments({ hosts: nextHosts, travelers: nextTravelers });
+    validateRequiredDraftDocuments({ hosts: nextHosts, travelers: nextTravelers, requireVisaPhoto: requiresVisaDocuments });
   }
 
   if (Array.isArray(data.travelers)) {
@@ -2023,6 +2302,7 @@ export const updateDraftBooking = async ({ draftId, data, userId, req = null }) 
       ...data.data,
     };
   }
+  if (draft.visaCartAdmission && !visaCartAdmissionMatches(draft)) throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "items");
 
   await applyAuthoritativeReadyPackageContract(draft);
   if (draft.bookingContext === "READY_PACKAGE") {
@@ -2037,14 +2317,18 @@ export const updateDraftBooking = async ({ draftId, data, userId, req = null }) 
     if (draft.vehicleRental) draft.transport = null;
   }
 
+  const externalFlightWithHotel =
+    draft.bookingContext === "SERVICE" &&
+    draft.serviceType === "FLIGHT" &&
+    Boolean(draft.trip?.external?.offerId && draft.hotel?.roomTypeId);
   if (
     draft.bookingContext === "SERVICE" &&
-    isAccommodationServiceType(draft.serviceType) &&
+    (isAccommodationServiceType(draft.serviceType) || externalFlightWithHotel) &&
     (data.hotel !== undefined || data.data !== undefined || data.serviceType !== undefined)
   ) {
     draft.hotel = await resolveAccommodationSnapshot({
       bookingContext: draft.bookingContext,
-      serviceType: draft.serviceType,
+      serviceType: externalFlightWithHotel ? "ACCOMMODATION" : draft.serviceType,
       hotel: data.hotel !== undefined ? data.hotel : draft.hotel?.toObject?.() || draft.hotel,
       data: draft.data,
     });
@@ -2060,16 +2344,29 @@ export const updateDraftBooking = async ({ draftId, data, userId, req = null }) 
     draft.trip?.external ||
     draft.data?.selectedPackage ||
     draft.data?.selectedProducts?.length ||
-    draft.data?.selectedProductsList?.length,
+    draft.data?.selectedProductsList?.length ||
+    (isAccommodationServiceType(draft.serviceType) && draft.hotel?.roomTypeId),
   );
   if (hasSelection) {
-    const coupon = draft.pricing?.coupon?.code
-      ? await resolveCouponForDraft({ code: draft.pricing.coupon.code, draft, userId })
+    const couponCode = draft.pricing?.couponCandidate?.code || draft.pricing?.coupon?.code;
+    const coupon = couponCode
+      ? await resolveCouponForDraft({ code: couponCode, draft, userId })
       : null;
-    draft.pricing = await buildAuthoritativeDraftQuote({ draft, coupon });
+    const quote = await buildAuthoritativeDraftQuote({ draft, coupon, experimentalVisaCart, allowMixedCurrencies: true });
+    if (Number(previousPricing.version) !== 2 || pricingQuoteChanged(previousPricing, quote)) {
+      draft.priceChangeConsent = {
+        previousPricing: draft.priceChangeConsent?.acceptedAt ? previousPricing : (draft.priceChangeConsent?.previousPricing || previousPricing),
+        pricingFingerprint: quoteFingerprint(quote),
+        pricingVersion: Number(quote.version),
+        total: Number(quote.total),
+        acceptedBy: null,
+        acceptedAt: null,
+      };
+    }
+    draft.pricing = quote;
     if (
       draft.bookingContext === "SERVICE" &&
-      isAccommodationServiceType(draft.serviceType)
+      (isAccommodationServiceType(draft.serviceType) || externalFlightWithHotel)
     ) {
       draft.data = {
         ...(draft.data || {}),
@@ -2085,7 +2382,11 @@ export const updateDraftBooking = async ({ draftId, data, userId, req = null }) 
   });
 
   await applyDraftPolicySnapshots(draft);
-  await draft.save();
+  try {
+    await draft.save();
+  } catch (error) {
+    await throwDraftSaveConflict(error, draft._id, previousPricing);
+  }
 
   await cleanupRemovedDraftDocuments(removedDocumentPaths);
   await Promise.allSettled(removedDocumentPaths.map((reference) => createAuditLog({
@@ -2099,6 +2400,100 @@ export const updateDraftBooking = async ({ draftId, data, userId, req = null }) 
   })));
 
   return draft;
+};
+
+export const createDraftPaymentCurrencyQuoteService = async ({ draftId, userId, expectedVersion, paymentCurrency }, { experimentalVisaCart = visaCartTestEnabled() } = {}) => {
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0) throw new AppError("DRAFT_CONCURRENT_UPDATE", 409, "expectedVersion");
+  await assertDraftHasNoBlockingPayment(draftId);
+  const session = await mongoose.startSession();
+  let result;
+  try {
+    await session.withTransaction(async () => {
+      const draft = await DraftBooking.findOne({ _id: draftId, user: userId, status: DRAFT_BOOKING_STATUS.DRAFT, isDeleted: false }).session(session);
+      if (!draft) throw new AppError("DRAFT_BOOKING_UNAVAILABLE", 404, "draftId");
+      if (draft.__v !== expectedVersion) throw new AppError("DRAFT_CONCURRENT_UPDATE", 409, "expectedVersion");
+      const originalFingerprint = quoteFingerprint(draft.pricing);
+      const consent = draft.priceChangeConsent;
+      if (consent && (!consent.acceptedAt || !consent.acceptedBy || consent.pricingFingerprint !== originalFingerprint)) throw new AppError("PRICE_CHANGED", 409, "pricing");
+      const couponCode = draft.pricing?.couponCandidate?.code || draft.pricing?.coupon?.code;
+      const coupon = couponCode ? await resolveCouponForDraft({ code: couponCode, draft, userId, session }) : null;
+      const authoritative = await buildAuthoritativeDraftQuote({ draft, coupon, session, experimentalVisaCart, allowMixedCurrencies: true });
+      if (quoteFingerprint(authoritative) !== originalFingerprint) throw new AppError("PRICE_CHANGED", 409, "pricing");
+      const settings = await PaymentCurrencySettings.findById("global").session(session).lean() || { enabledCurrencies: ["SAR"], exchangeRates: [] };
+      const issuedAt = new Date();
+      const calculated = calculatePaymentCurrencyQuote({ pricing: draft.pricing, paymentCurrency, settings, now: issuedAt });
+      const snapshot = { ...calculated, pricingVersion: Number(draft.pricing.version), draftVersion: expectedVersion + 1, issuedAt };
+      snapshot.fingerprint = createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
+      result = await DraftBooking.findOneAndUpdate({ _id: draft._id, user: userId, status: DRAFT_BOOKING_STATUS.DRAFT, __v: expectedVersion }, { $set: { paymentCurrencyQuote: snapshot }, $inc: { __v: 1 } }, { new: true, session, runValidators: true });
+      if (!result) throw new AppError("DRAFT_CONCURRENT_UPDATE", 409, "expectedVersion");
+    });
+  } finally { await session.endSession(); }
+  return result;
+};
+
+export const acceptDraftPaymentCurrencyQuoteService = async ({ draftId, userId, expectedVersion, fingerprint, accepted }, { experimentalVisaCart = visaCartTestEnabled() } = {}) => {
+  if (accepted !== true || typeof fingerprint !== "string" || !Number.isSafeInteger(expectedVersion)) throw new AppError("PRICE_CHANGED", 409, "paymentCurrencyQuote");
+  await assertDraftHasNoBlockingPayment(draftId);
+  const session = await mongoose.startSession();
+  let result;
+  try {
+    await session.withTransaction(async () => {
+      const draft = await DraftBooking.findOne({ _id: draftId, user: userId, status: DRAFT_BOOKING_STATUS.DRAFT, isDeleted: false }).session(session);
+      if (!draft) throw new AppError("DRAFT_BOOKING_UNAVAILABLE", 404, "draftId");
+      const fx = draft.paymentCurrencyQuote;
+      if (draft.__v !== expectedVersion || !fx || fx.draftVersion !== expectedVersion || fx.fingerprint !== fingerprint || fx.validUntil <= new Date() || fx.pricingFingerprint !== quoteFingerprint(draft.pricing) || fx.pricingVersion !== Number(draft.pricing.version)) throw new AppError("PRICE_CHANGED", 409, "paymentCurrencyQuote");
+      const consent = draft.priceChangeConsent;
+      if (consent && (!consent.acceptedAt || !consent.acceptedBy || consent.pricingFingerprint !== fx.pricingFingerprint)) throw new AppError("PRICE_CHANGED", 409, "pricing");
+      const couponCode = draft.pricing?.couponCandidate?.code || draft.pricing?.coupon?.code;
+      const coupon = couponCode ? await resolveCouponForDraft({ code: couponCode, draft, userId, session }) : null;
+      const authoritative = await buildAuthoritativeDraftQuote({ draft, coupon, session, experimentalVisaCart, allowMixedCurrencies: true });
+      if (quoteFingerprint(authoritative) !== fx.pricingFingerprint) throw new AppError("PRICE_CHANGED", 409, "pricing");
+      result = await DraftBooking.findOneAndUpdate({ _id: draft._id, user: userId, status: DRAFT_BOOKING_STATUS.DRAFT, __v: expectedVersion, "paymentCurrencyQuote.fingerprint": fingerprint, "paymentCurrencyQuote.validUntil": { $gt: new Date() } }, { $set: { "paymentCurrencyQuote.acceptedBy": userId, "paymentCurrencyQuote.acceptedAt": new Date(), "paymentCurrencyQuote.draftVersion": expectedVersion + 1 }, $inc: { __v: 1 } }, { new: true, session });
+      if (!result) throw new AppError("PRICE_CHANGED", 409, "paymentCurrencyQuote");
+    });
+  } finally { await session.endSession(); }
+  return result;
+};
+
+export const acceptDraftPriceChangeService = async ({ draftId, userId, accepted, pricingFingerprint }, { experimentalVisaCart = visaCartTestEnabled() } = {}) => {
+  if (accepted !== true || typeof pricingFingerprint !== "string") throw new AppError("PRICE_CHANGED", 409, "pricing");
+  const session = await mongoose.startSession();
+  let result;
+  try {
+    await session.withTransaction(async () => {
+      const draft = await DraftBooking.findOne({ _id: draftId, user: userId, status: DRAFT_BOOKING_STATUS.DRAFT, isDeleted: false }).session(session);
+      if (!draft) throw new AppError("DRAFT_BOOKING_UNAVAILABLE", 404, "draftId");
+      const consent = draft.priceChangeConsent;
+      if (!consent || consent.pricingFingerprint !== pricingFingerprint || quoteFingerprint(draft.pricing) !== pricingFingerprint) {
+        throw new AppError("PRICE_CHANGED", 409, "pricing");
+      }
+      const couponCode = draft.pricing?.couponCandidate?.code || draft.pricing?.coupon?.code;
+      const coupon = couponCode ? await resolveCouponForDraft({ code: couponCode, draft, userId, session }) : null;
+      const quote = await buildAuthoritativeDraftQuote({ draft, coupon, session, experimentalVisaCart, allowMixedCurrencies: true });
+      if (quoteFingerprint(quote) !== pricingFingerprint || Number(consent.pricingVersion) !== Number(quote.version) || Number(consent.total) !== Number(quote.total)) {
+        const error = new AppError("PRICE_CHANGED", 409, "pricing");
+        error.quote = quote;
+        throw error;
+      }
+      result = await DraftBooking.findOneAndUpdate(
+        { _id: draft._id, user: userId, status: DRAFT_BOOKING_STATUS.DRAFT, __v: draft.__v, "priceChangeConsent.pricingFingerprint": pricingFingerprint },
+        { $set: { "priceChangeConsent.acceptedBy": userId, "priceChangeConsent.acceptedAt": new Date() }, $inc: { __v: 1 } },
+        { new: true, session },
+      );
+      if (!result) throw new AppError("PRICE_CHANGED", 409, "pricing");
+    });
+  } finally { await session.endSession(); }
+  return result;
+};
+
+export const resumeDraftBookingService = async ({ draftId, userId }, { experimentalVisaCart = visaCartTestEnabled() } = {}) => {
+  const draft = await DraftBooking.findOne({ _id: draftId, user: userId, isDeleted: false, status: DRAFT_BOOKING_STATUS.DRAFT });
+  if (!draft) throw new AppError("DRAFT_BOOKING_UNAVAILABLE", 404, "draftId");
+  await assertDraftHasNoBlockingPayment(draft._id);
+  if (draft.bookingContext === "SERVICE" && draft.hotel?.roomTypeId && (isAccommodationServiceType(draft.serviceType) || (draft.serviceType === "FLIGHT" && draft.trip?.external?.offerId))) {
+    await assertAccommodationSelectionAvailable(draft.hotel);
+  }
+  return updateDraftBooking({ draftId, userId, data: {} }, { experimentalVisaCart });
 };
 
 export const acceptDraftTermsService = async ({
@@ -2154,7 +2549,19 @@ export const acceptDraftTermsService = async ({
     ipAddress: String(req?.ip || "").slice(0, 128),
     userAgent: String(req?.get?.("user-agent") || "").slice(0, 512),
   };
-  await draft.save();
+  // Accepting legal terms alone does not change the agreed price. Carry the
+  // quote version across this optimistic-concurrency write only when the
+  // snapshot was current beforehand; all other draft edits still invalidate it.
+  if (draft.paymentCurrencyQuote?.draftVersion === draft.__v &&
+      draft.paymentCurrencyQuote.pricingFingerprint === quoteFingerprint(draft.pricing) &&
+      draft.paymentCurrencyQuote.validUntil > new Date()) {
+    draft.paymentCurrencyQuote.draftVersion = draft.__v + 1;
+  }
+  try {
+    await draft.save();
+  } catch (error) {
+    await throwDraftSaveConflict(error, draft._id, draft.pricing);
+  }
   await createAuditLog({
     req,
     action: wasAccepted ? AUDIT_ACTIONS.TERMS_REACCEPTED : AUDIT_ACTIONS.TERMS_ACCEPTED,
@@ -2179,7 +2586,13 @@ export const applyDraftCouponService = async ({ draftId, code, userId }) => {
     isDeleted: false,
   });
   if (!draft) throw new AppError("DRAFT_BOOKING_UNAVAILABLE", 404, "draftId");
-  return applyCouponToDraft({ draft, code, userId });
+  await assertDraftHasNoBlockingPayment(draft._id);
+  const previousPricing = draft.pricing?.toObject?.() || draft.pricing;
+  try {
+    return await applyCouponToDraft({ draft, code, userId });
+  } catch (error) {
+    return throwDraftSaveConflict(error, draft._id, previousPricing);
+  }
 };
 
 export const removeDraftCouponService = async ({ draftId, userId }) => {
@@ -2190,7 +2603,13 @@ export const removeDraftCouponService = async ({ draftId, userId }) => {
     isDeleted: false,
   });
   if (!draft) throw new AppError("DRAFT_BOOKING_UNAVAILABLE", 404, "draftId");
-  return removeCouponFromDraft({ draft });
+  await assertDraftHasNoBlockingPayment(draft._id);
+  const previousPricing = draft.pricing?.toObject?.() || draft.pricing;
+  try {
+    return await removeCouponFromDraft({ draft });
+  } catch (error) {
+    return throwDraftSaveConflict(error, draft._id, previousPricing);
+  }
 };
 
 export const getDraftBookingById = async ({ draftId, userId }) => {
@@ -2418,7 +2837,7 @@ export const getAllDraftBookings = async ({ page = 1, limit = 10, status }) => {
 
   const [items, total] = await Promise.all([
     DraftBooking.find(filter)
-      .select("_id user status currentStep bookingContext serviceType customer.name program.nameAr program.nameEn pricing.total pricing.currency finalBooking expiresAt createdAt updatedAt")
+      .select("_id user status currentStep bookingContext serviceType customer.name program.nameAr program.nameEn pricing draftAdminDiscount finalBooking expiresAt createdAt updatedAt")
       .populate("user", "name email role")
       .populate("finalBooking")
       .sort({ createdAt: -1 })
@@ -2429,7 +2848,7 @@ export const getAllDraftBookings = async ({ page = 1, limit = 10, status }) => {
   ]);
 
   return {
-    items,
+    items: await Promise.all(items.map(async (item) => ({ ...item.toObject(), paymentBlocked: Boolean(await findBlockingPublicPaymentForDraftService({ draftBookingId: item._id })) }))),
     total,
     page: pagination.page,
     pages: Math.ceil(total / pagination.limit),
@@ -2668,6 +3087,11 @@ const convertDraftToBookingInSession = async ({
     }
   }
 
+  // Mixed selling currencies require a single, specifically evidenced FX payment.
+  if (draft.pricing?.currencyTotals?.length > 1 && !paymentData?.paymentTransactionId) {
+    throw new AppError("PRICING_CURRENCY_MISMATCH", 409, "pricing.currencyTotals");
+  }
+
   if (
     ![
       DRAFT_BOOKING_STATUS.DRAFT,
@@ -2708,11 +3132,12 @@ const convertDraftToBookingInSession = async ({
 
   draft.travelers = normalizeAndValidateResponsibleAdults(draft.travelers);
   validateHostAssignments({ hosts: draft.hosts, travelers: draft.travelers });
+  const requiresVisaDocuments = draft.serviceType === "VISA" || Boolean(selectedVisaOf(draft));
   const requiresUmrahDocuments =
     draft.bookingContext !== "SERVICE" ||
-    draft.serviceType === "VISA";
+    requiresVisaDocuments;
   if (requiresUmrahDocuments) {
-    validateRequiredDraftDocuments({ hosts: draft.hosts, travelers: draft.travelers });
+    validateRequiredDraftDocuments({ hosts: draft.hosts, travelers: draft.travelers, requireVisaPhoto: requiresVisaDocuments });
   }
 
   let inventoryHold = null;
@@ -2748,7 +3173,50 @@ const convertDraftToBookingInSession = async ({
   );
 
   const pricing = buildBookingPricingFromDraft(draft);
-  const payment = buildBookingPaymentFromDraft(draft, pricing, paymentData);
+  let verifiedPaymentData = { ...paymentData, paidAmount: 0, currency: pricing.currency };
+  let paymentCurrencyQuote = null;
+  if (paymentData?.paymentTransactionId && !paymentData.approvedCreditTransactionId) {
+    const transaction = await findPaymentTransactionService({
+      transactionId: paymentData.paymentTransactionId, includeFinancialEvents: true, includeMetadata: true, session,
+    });
+    const settledStatuses = [PAYMENT_TRANSACTION_STATUSES.CAPTURED, PAYMENT_TRANSACTION_STATUSES.SUCCESS, PAYMENT_TRANSACTION_STATUSES.PAID_PENDING_BOOKING, "paid"];
+    if (String(transaction.draftBooking || "") !== String(draft._id) ||
+        (transaction.user && String(transaction.user) !== String(draft.user || userId)) ||
+        !settledStatuses.includes(transaction.status)) {
+      throw new AppError("PAYMENT_TRANSACTION_INVALID", 409, "paymentTransaction");
+    }
+    let currency = String(pricing.currency || "").toUpperCase();
+    const isFx = String(transaction.currency || "").toUpperCase() !== currency || (pricing.currencyTotals?.length || 0) > 1;
+    if (isFx) {
+      const fx = transaction.metadata?.paymentCurrencyQuote;
+      const currentFx = draft.paymentCurrencyQuote;
+      if (!fx || !currentFx) throw new AppError((pricing.currencyTotals?.length || 0) > 1 ? "PRICING_CURRENCY_MISMATCH" : "PAYMENT_CURRENCY_MISMATCH", 409, "currency");
+      const captured = (transaction.financialEvents || []).filter((event) => event.type === "CAPTURE" && event.evidenceSource === "PROVIDER");
+      const cents = Number(fx?.totalMinorUnits);
+      const requirements = buildInventoryRequirementsFromDraft({ draft, visaInventory: await assertDraftVisaInventoryContract({ draft, session }) });
+      const requiresHold = Boolean(requirements.programReservation || requirements.inventoryReservations.length);
+      if (transaction.paymentGroupKey || !fx.acceptedAt || String(fx.acceptedBy || "") !== String(draft.user || userId) || fx.fingerprint !== currentFx.fingerprint || fx.paymentCurrency !== currentFx.paymentCurrency || fx.totalMinorUnits !== currentFx.totalMinorUnits || JSON.stringify(fx.conversions) !== JSON.stringify(currentFx.conversions) || new Date(fx.validUntil).getTime() !== new Date(currentFx.validUntil).getTime() || fx.pricingFingerprint !== quoteFingerprint(draft.pricing) || fx.pricingVersion !== Number(draft.pricing?.version) || transaction.metadata?.draftVersion !== draft.__v || fx.draftVersion + 1 !== transaction.metadata?.draftVersion || !Number.isSafeInteger(cents) || cents <= 0 || !captured.length || (transaction.financialEvents || []).some((event) => event.type === "CAPTURE" && event.evidenceSource !== "PROVIDER") || !Number.isFinite(new Date(fx.validUntil).getTime()) || !transaction.providerHandoffStartedAt || new Date(fx.acceptedAt) > new Date(transaction.providerHandoffStartedAt) || new Date(transaction.providerHandoffStartedAt) >= new Date(fx.validUntil) || String(fx.paymentCurrency || "").toUpperCase() !== String(transaction.currency || "").toUpperCase() || Math.round(Number(transaction.amount) * 100) !== cents || (requiresHold && (!inventoryHold || inventoryHold.expiresAt <= new Date()))) {
+        throw new AppError("PAYMENT_TRANSACTION_INVALID", 409, "paymentCurrencyQuote");
+      }
+      const consent = draft.priceChangeConsent;
+      if (consent && (!consent.acceptedAt || String(consent.acceptedBy || "") !== String(draft.user || userId) || consent.pricingFingerprint !== fx.pricingFingerprint)) throw new AppError("PRICE_CHANGED", 409, "pricing");
+      paymentCurrencyQuote = fx;
+      currency = fx.paymentCurrency;
+    }
+    if (String(transaction.currency || "").toUpperCase() !== currency ||
+        (transaction.financialEvents || []).some((event) => String(event.currency || "").toUpperCase() !== currency)) {
+      throw new AppError("PAYMENT_CURRENCY_MISMATCH", 409, "currency");
+    }
+    const { netPaid } = summarizeConfirmedFinancialEvents([transaction]);
+    if (!(netPaid > 0)) throw new AppError("PAYMENT_AMOUNT_INVALID", 409, "amount");
+    const amountDue = paymentCurrencyQuote ? Number(paymentCurrencyQuote.totalMinorUnits) / 100 : Number(pricing.total ?? pricing.totalPrice ?? pricing.totalAmount);
+    if (!Number.isFinite(amountDue) || netPaid > Number(transaction.amount) + 0.001 || netPaid > amountDue + 0.001) {
+      throw new AppError("PAYMENT_AMOUNT_MISMATCH", 409, "amount");
+    }
+    if (paymentCurrencyQuote && Math.round(netPaid * 100) !== Math.round(amountDue * 100)) throw new AppError("PAYMENT_AMOUNT_MISMATCH", 409, "amount");
+    verifiedPaymentData = { ...paymentData, paidAmount: netPaid, currency, paymentMethod: transaction.methodCode };
+  }
+  const payment = buildBookingPaymentFromDraft(draft, paymentCurrencyQuote ? { total: Number(paymentCurrencyQuote.totalMinorUnits) / 100, currency: paymentCurrencyQuote.paymentCurrency } : pricing, verifiedPaymentData);
   let approvedCreditTransaction = null;
   if (paymentData?.approvedCreditTransactionId) {
     approvedCreditTransaction = await PaymentTransaction.findOne({
@@ -2866,6 +3334,7 @@ const convertDraftToBookingInSession = async ({
       bookingItems,
 
       pricing,
+      ...(paymentCurrencyQuote ? { paymentCurrencyQuote } : {}),
       ...bookingPolicyFields,
       componentFulfillmentStates,
 

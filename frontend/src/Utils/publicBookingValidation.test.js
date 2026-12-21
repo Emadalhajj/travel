@@ -13,6 +13,16 @@ const customer = {
   nationality: "SA",
 };
 
+test("customer nationality is optional while accommodation and Umrah travelers still require it", () => {
+  for (const requirements of [BOOKING_REQUIREMENTS.UMRAH, BOOKING_REQUIREMENTS.ACCOMMODATION]) {
+    const errors = validateBookingParty({ customer: { ...customer, nationality: "" }, travelers: [{ fullName: "Guest" }], requirements });
+    expect(errors["customer.nationality"]).toBeUndefined();
+    expect(errors["travelers.0.nationality"]).toBeTruthy();
+    const withoutNationality = { name: customer.name, phone: customer.phone, email: customer.email };
+    expect(validateBookingParty({ customer: withoutNationality, travelers: [], requirements })["customer.nationality"]).toBeUndefined();
+  }
+});
+
 test("basic standalone services do not require Umrah documents or hosts", () => {
   expect(
     validateBookingParty({
@@ -89,6 +99,21 @@ test("accommodation uses the same non-Umrah requirements for canonical and legac
   expect(isRequirementVisible(canonical.hosts)).toBe(false);
   expect(canonical.documents.passport).toBeUndefined();
   expect(canonical.documents.vaccinationCertificate).toBeUndefined();
+});
+
+test("mixed accommodation and visa selections require shared visa traveler data and documents", () => {
+  for (const key of ["selectedProducts", "selectedProductsList"]) {
+    const requirements = getBookingRequirements({ bookingContext: "SERVICE", serviceType: "ACCOMMODATION", data: { [key]: [{ type: "visa", productId: "visa-1" }] } });
+    expect(requirements.travelerFields.passportNumber.required).toBe(true);
+    expect(requirements.travelerFields.birthDate.required).toBe(true);
+    expect(requirements.documents.passport.required).toBe(true);
+    expect(requirements.documents.personalPhoto.required).toBe(true);
+    expect(isRequirementVisible(requirements.hosts)).toBe(false);
+  }
+});
+
+test("non-visa service requirements are not changed", () => {
+  expect(getBookingRequirements({ bookingContext: "SERVICE", serviceType: "ACCOMMODATION", data: { selectedProducts: [{ type: "extraService" }] } })).toBe(BOOKING_REQUIREMENTS.ACCOMMODATION);
 });
 
 test("flight requirements hide customer and lock the provider passenger count", () => {

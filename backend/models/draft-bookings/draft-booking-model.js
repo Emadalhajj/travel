@@ -431,6 +431,45 @@ const draftBookingSchema = new mongoose.Schema(
     هذه ليست فاتورة نهائية، بل تقدير أثناء المسودة.
     */
     pricing: { type: pricingQuoteSchema, default: () => ({}) },
+    paymentCurrencyQuote: { type: new mongoose.Schema({
+      paymentCurrency: { type: String, required: true },
+      totalMinorUnits: { type: String, required: true },
+      conversions: { type: [mongoose.Schema.Types.Mixed], required: true },
+      rounding: { type: String, required: true },
+      validUntil: { type: Date, required: true },
+      issuedAt: { type: Date, required: true },
+      pricingFingerprint: { type: String, required: true },
+      pricingVersion: { type: Number, required: true },
+      draftVersion: { type: Number, required: true },
+      fingerprint: { type: String, required: true },
+      acceptedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+      acceptedAt: { type: Date, default: null },
+    }, { _id: false }), default: null },
+    paymentGroup: { type: new mongoose.Schema({
+      key: { type: String, required: true },
+      expectedVersion: { type: Number, required: true },
+      draftVersion: { type: Number, required: true },
+      pricingFingerprint: { type: String, required: true },
+      currencyTotals: { type: [mongoose.Schema.Types.Mixed], required: true },
+      retryFence: { type: Number, default: 0 },
+    }, { _id: false }), default: null },
+    // Server-owned admission binds continuation to the originally accepted VISA.
+    visaCartAdmission: { type: mongoose.Schema.Types.ObjectId, ref: "Visa", default: null },
+    priceChangeConsent: {
+      type: new mongoose.Schema({
+        previousPricing: { type: mongoose.Schema.Types.Mixed, required: true },
+        pricingFingerprint: { type: String, required: true },
+        pricingVersion: { type: Number, required: true },
+        total: { type: Number, required: true },
+        acceptedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        acceptedAt: { type: Date, default: null },
+      }, { _id: false }),
+      default: null,
+    },
+    draftAdminDiscount: {
+      type: new mongoose.Schema({ type: { type: String, enum: ["FIXED", "PERCENTAGE"], required: true }, value: { type: Number, min: 0, required: true }, reason: { type: String, trim: true, required: true } }, { _id: false }),
+      default: null,
+    },
     componentPricingSnapshots: {
       type: [componentPricingSnapshotSchema],
       default: [],

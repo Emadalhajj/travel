@@ -4,8 +4,10 @@ import { CalendarDays, ChevronLeft, ChevronRight, X } from "lucide-react";
 
 const toDate = (value) => {
   if (!value) return null;
-  const date = new Date(`${String(value).slice(0, 10)}T12:00:00`);
-  return Number.isNaN(date.getTime()) ? null : date;
+  const dateText = String(value).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText)) return null;
+  const date = new Date(`${dateText}T12:00:00`);
+  return Number.isNaN(date.getTime()) || toIsoDate(date) !== dateText ? null : date;
 };
 
 const toIsoDate = (date) => {
@@ -22,6 +24,7 @@ export default function CalendarField({
   min,
   max,
   required = false,
+  disabled = false,
   error = "",
   isArabic = true,
   showMessage = true,
@@ -29,6 +32,7 @@ export default function CalendarField({
   className = "",
   ariaDescribedBy,
   placeholder,
+  portalWithinModal = true,
 }) {
   const selectedDate = includeTime && value ? new Date(value) : toDate(value);
   const today = new Date();
@@ -40,7 +44,7 @@ export default function CalendarField({
   const containerRef = useRef(null);
   const triggerRef = useRef(null);
   const popoverRef = useRef(null);
-  const locale = isArabic ? "ar-SA" : "en-US";
+  const locale = isArabic ? "ar-SA-u-ca-gregory" : "en-US";
 
   useEffect(() => {
     if (!selectedDate) return;
@@ -167,17 +171,12 @@ export default function CalendarField({
   };
 
   const isDisabled = (date) =>
-    (minimum && date < minimum) || (maximum && date > maximum);
+    (minimum && toIsoDate(date) < toIsoDate(minimum)) || (maximum && toIsoDate(date) > toIsoDate(maximum));
   const isSameDay = (first, second) =>
     first && second && toIsoDate(first) === toIsoDate(second);
   const timeValue = String(value || "").slice(11, 16) || "00:00";
   const displayValue = selectedDate
-    ? new Intl.DateTimeFormat(locale, {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-        ...(includeTime ? { hour: "2-digit", minute: "2-digit" } : {}),
-      }).format(selectedDate)
+    ? `${String(selectedDate.getDate()).padStart(2, "0")}/${String(selectedDate.getMonth() + 1).padStart(2, "0")}/${selectedDate.getFullYear()}${includeTime ? ` ${timeValue}` : ""}`
     : isArabic
       ? placeholder || "اختر التاريخ"
       : placeholder || "Choose date";
@@ -189,6 +188,7 @@ export default function CalendarField({
         id={id}
         type="button"
         onClick={() => setIsOpen((open) => !open)}
+        disabled={disabled}
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         aria-describedby={ariaDescribedBy}
@@ -209,7 +209,7 @@ export default function CalendarField({
           ref={popoverRef}
           role="dialog"
           aria-label={isArabic ? "اختيار التاريخ" : "Choose date"}
-          className="fixed left-3 top-3 z-[1080] w-[min(22rem,calc(100vw-2rem))] overflow-visible rounded-2xl border border-slate-200 bg-white p-4 shadow-xl"
+          className="fixed left-3 top-3 z-[1080] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-xl"
           style={{
             ...popoverStyle,
             visibility: popoverStyle ? "visible" : "hidden",
@@ -218,7 +218,7 @@ export default function CalendarField({
           <div className="mb-4 flex items-center gap-2">
             <button
               type="button"
-              onClick={() => moveMonth(isArabic ? 1 : -1)}
+              onClick={() => moveMonth(-1)}
               className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"
               aria-label={isArabic ? "الشهر السابق" : "Previous month"}
             >
@@ -252,7 +252,7 @@ export default function CalendarField({
             </select>
             <button
               type="button"
-              onClick={() => moveMonth(isArabic ? -1 : 1)}
+              onClick={() => moveMonth(1)}
               className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"
               aria-label={isArabic ? "الشهر التالي" : "Next month"}
             >
@@ -342,7 +342,7 @@ export default function CalendarField({
             </button>
           </div>
         </div>,
-        document.body,
+        (portalWithinModal && containerRef.current?.closest(".modal")) || document.body,
       )}
 
       {showMessage && (

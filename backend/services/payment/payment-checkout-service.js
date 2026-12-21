@@ -18,6 +18,8 @@ Payment Checkout Service
 */
 
 import AppError from "../../utils/AppError.js";
+import { hasHyperPayFxMerchantApproval } from "./payment-provider-service.js";
+import { getFxCheckoutConfiguration } from "../../config/environment.js";
 
 import DraftBooking from "../../models/draft-bookings/draft-booking-model.js";
 import PaymentProvider from "../../models/payments/payment-provider-model.js";
@@ -59,6 +61,24 @@ import {
 } from "../../constants/payments/payment-transaction-events.js";
 import { sendPaymentFailedNotification } from "../notifications/payment-notification-service.js";
 import { assertDraftAccommodationAvailable } from "../availability/accommodation-availability-service.js";
+
+export const assertProviderCurrencySupported = ({ provider, currency, requireExplicit = false }) => {
+  const code = String(currency || "").trim().toUpperCase();
+  const supported = Array.isArray(provider?.supportedCurrencies) ? provider.supportedCurrencies : [];
+  if (!code || (supported.length ? !supported.includes(code) : requireExplicit)) {
+    throw new AppError("PAYMENT_PROVIDER_CURRENCY_UNSUPPORTED", 400, "currency", { currency: code });
+  }
+};
+
+// Grouped retries must not reuse a terminal attempt as a fresh checkout.
+// Provider reconciliation must resolve failure/uncertainty before replacement.
+export const assertGroupedCheckoutAttemptResumable = (transaction) => {
+  if (!transaction?.paymentGroupKey) return;
+  const status = String(transaction.status || "").toLowerCase();
+  if (!["initiated", "pending", "processing"].includes(status)) {
+    throw new AppError("PAYMENT_PROVIDER_RESULT_UNCERTAIN", 409, "paymentTransaction");
+  }
+};
 
 const PAYMENT_PROVIDER_CREDENTIAL_SELECT = [
   "+credentials.entityId",
@@ -182,6 +202,8 @@ const buildCheckoutResponse = ({
 
 export const createPaymentCheckoutSessionService = async ({
   draftId,
+  draft: suppliedDraft,
+  transaction: suppliedTransaction,
   paymentConfiguration,
   customer,
   returnUrl,
@@ -203,7 +225,7 @@ export const createPaymentCheckoutSessionService = async ({
     );
   }
 
-  const draft = await DraftBooking.findOne({
+  const draft = suppliedTransaction ? suppliedDraft : await DraftBooking.findOne({
     _id: draftId,
     isDeleted: false,
   });
@@ -225,17 +247,23 @@ export const createPaymentCheckoutSessionService = async ({
   }
 
 
+  if (suppliedTransaction && (String(suppliedTransaction.draftBooking) !== String(draft._id) || String(suppliedTransaction.paymentConfigurationId) !== String(paymentConfiguration._id) || String(suppliedTransaction.methodCode).toUpperCase() !== String(paymentConfiguration.paymentMethodCode).toUpperCase())) {
+    throw new AppError("PAYMENT_TRANSACTION_INVALID", 409, "paymentTransaction");
+  }
+  assertGroupedCheckoutAttemptResumable(suppliedTransaction);
   await assertDraftAccommodationAvailable(draft);
 
+  let pricing;
+  if (!suppliedTransaction) {
   const previousPricing = typeof draft.pricing?.toObject === "function"
     ? draft.pricing.toObject()
     : { ...(draft.pricing || {}) };
   let coupon = null;
   let couponInvalidated = false;
-  if (previousPricing.coupon?.code) {
+  if (previousPricing.couponCandidate?.code || previousPricing.coupon?.code) {
     try {
       coupon = await resolveCouponForDraft({
-        code: previousPricing.coupon.code,
+        code: previousPricing.couponCandidate?.code || previousPricing.coupon.code,
         draft,
         userId: draft.user,
       });
@@ -256,14 +284,7 @@ export const createPaymentCheckoutSessionService = async ({
   }
   draft.pricing = authoritativeQuote;
   await draft.save();
-  const pricing = await buildBookingPricingFromDraft(draft);
-  const amount = Number(
-    pricing.total ?? pricing.totalPrice ?? pricing.totalAmount ?? 0,
-  );
-  const currency = pricing.currency || draft.currency || "SAR";
-
-  if (!Number.isFinite(amount) || amount <= 0) {
-    throw new AppError("PAYMENT_AMOUNT_INVALID", 400, "payment");
+  pricing = await buildBookingPricingFromDraft(draft);
   }
 
   const paymentMethodCode = String(
@@ -309,10 +330,19 @@ export const createPaymentCheckoutSessionService = async ({
     );
   }
 
+  assertProviderCurrencySupported({ provider, currency: suppliedTransaction?.currency || pricing?.currency || draft.currency || "SAR", requireExplicit: Boolean(suppliedTransaction?.paymentGroupKey || (draft.paymentCurrencyQuote && suppliedTransaction?.currency !== draft.pricing?.currency)) });
+  const isFxHandoff = !suppliedTransaction?.paymentGroupKey && draft.paymentCurrencyQuote && suppliedTransaction &&
+    ((draft.pricing?.currencyTotals?.length || 0) > 1 || suppliedTransaction.currency !== draft.pricing?.currency);
+  if (isFxHandoff && !suppliedTransaction.checkoutId &&
+      (provider.environment !== getFxCheckoutConfiguration().providerEnvironment ||
+       !hasHyperPayFxMerchantApproval({ provider, currency: suppliedTransaction.currency, paymentMethodCode }))) {
+    throw new AppError("PAYMENT_PROVIDER_CURRENCY_UNSUPPORTED", 400, "currency");
+  }
+
   const actorId = req?.user?._id || draft.user || null;
   const paymentReference = createPaymentReference(draft._id);
 
-  const transaction = await createPaymentTransactionService({
+  const transaction = suppliedTransaction || await createPaymentTransactionService({
     draftBooking: draft._id,
     user: draft.user || actorId,
     paymentConfigurationId: paymentConfiguration._id,
@@ -320,8 +350,8 @@ export const createPaymentCheckoutSessionService = async ({
     providerId: provider._id,
     providerCode: provider.code,
     providerEnvironment: provider.environment,
-    amount,
-    currency,
+    amount: Number(pricing?.total ?? pricing?.totalPrice ?? pricing?.totalAmount ?? 0),
+    currency: pricing?.currency || draft.currency || "SAR",
     status: PAYMENT_TRANSACTION_STATUSES.INITIATED,
     paymentReference,
     createdBy: actorId,
@@ -329,6 +359,11 @@ export const createPaymentCheckoutSessionService = async ({
     reuseExisting: true,
     eventSource: PAYMENT_TRANSACTION_EVENT_SOURCES.PUBLIC_API,
   });
+  const amount = Number(transaction.amount);
+  const currency = transaction.currency;
+  if (!Number.isFinite(amount) || amount <= 0 || !currency || !transaction.paymentReference) {
+    throw new AppError("PAYMENT_AMOUNT_INVALID", 400, "payment");
+  }
 
   try {
     await claimDraftCoupon({
@@ -374,8 +409,10 @@ export const createPaymentCheckoutSessionService = async ({
   try {
     hold = await ensureDraftInventoryHoldService({
       draft,
-      idempotencyKey: `payment:${transaction._id}`,
-      paymentTransaction: transaction._id,
+      idempotencyKey: transaction.paymentGroupKey ? `payment-group:${transaction.paymentGroupKey}` : `payment:${transaction._id}`,
+      paymentTransaction: transaction.paymentGroupKey ? null : transaction._id,
+      paymentGroupKey: transaction.paymentGroupKey || null,
+      rejectExpiredReuse: Boolean(transaction.paymentGroupKey),
       expiresAt: transaction.expiresAt || null,
       userId: transaction.user || draft.user || req?.user?._id || null,
       req,
@@ -403,15 +440,20 @@ export const createPaymentCheckoutSessionService = async ({
       });
     }
 
+    const quoteExpiry = draft.paymentCurrencyQuote?.validUntil || null;
+    const handoff = await markProviderHandoffStartedService({ transactionId: transaction._id, validUntil: quoteExpiry });
+    if (!handoff) {
+      providerRequestStarted = true;
+      if (quoteExpiry && new Date(quoteExpiry) <= new Date()) throw new AppError("PRICE_CHANGED", 409, "paymentCurrencyQuote");
+      throw new AppError("PAYMENT_PROVIDER_RESULT_UNCERTAIN", 409, "paymentTransaction");
+    }
     providerRequestStarted = true;
-    await markProviderHandoffStartedService({ transactionId: transaction._id });
     const checkout = await createProviderCheckout({
       providerCode: provider.code,
       amount,
       currency,
       paymentMethodCode,
-      merchantTransactionId:
-        transaction.paymentReference || paymentReference,
+      merchantTransactionId: transaction.paymentReference,
       customer: customer || draft.customer || {},
       draftId: draft._id,
       paymentConfigurationId: paymentConfiguration._id,
@@ -429,7 +471,7 @@ export const createPaymentCheckoutSessionService = async ({
       );
     }
 
-    if (hold?._id && checkoutResult.expiresAt) {
+    if (hold?._id && checkoutResult.expiresAt && !transaction.paymentGroupKey) {
       hold = await updateInventoryHoldExpiryService({
         holdId: hold._id,
         expiresAt: checkoutResult.expiresAt,
@@ -501,7 +543,7 @@ export const createPaymentCheckoutSessionService = async ({
       });
     }
 
-    if (!providerRequestStarted) {
+    if (!providerRequestStarted && !transaction.paymentGroupKey) {
       await releaseCheckoutHoldBestEffort({
         hold,
         reason: "Provider checkout creation failed",
@@ -520,6 +562,7 @@ export const createPaymentCheckoutSessionService = async ({
 export const createProviderCheckoutService = async ({
   draft,
   configuration,
+  transaction,
   pricing,
   customer,
   returnUrl,
@@ -537,6 +580,7 @@ export const createProviderCheckoutService = async ({
 
   return createPaymentCheckoutSessionService({
     draftId: draft._id,
+    ...(transaction ? { draft, transaction } : {}),
     paymentConfiguration: configuration,
     customer,
     returnUrl,

@@ -89,6 +89,7 @@ const withStorageRefreshLock = async (callback) => {
   const deadline = Date.now() + REFRESH_LOCK_TTL_MS;
 
   while (Date.now() < deadline) {
+    let callbackStarted = false;
     try {
       const current = JSON.parse(
         storage.getItem(REFRESH_LOCK_STORAGE_KEY) || "null",
@@ -121,6 +122,7 @@ const withStorageRefreshLock = async (callback) => {
             }
           }, REFRESH_LOCK_RENEWAL_MS);
           try {
+            callbackStarted = true;
             return await callback();
           } finally {
             window.clearInterval(renewLease);
@@ -133,7 +135,8 @@ const withStorageRefreshLock = async (callback) => {
           }
         }
       }
-    } catch {
+    } catch (error) {
+      if (callbackStarted) throw error;
       // Restricted storage must not prevent a same-tab refresh.
       return callback();
     }
@@ -286,7 +289,9 @@ api.interceptors.response.use(
           return Promise.reject(refreshError);
         }
         clearAuthMemory();
-        window.location.href = "/authpage";
+        sessionStorage.removeItem("travel.authenticated");
+        const returnTo = `${window.location.pathname}${window.location.search}`;
+        window.location.href = `/authpage?expired=1&returnTo=${encodeURIComponent(returnTo)}`;
       }
     }
     return Promise.reject(error);

@@ -284,6 +284,7 @@ export default function EntityFilter({
   layout = "horizontal",
 }) {
   const { i18n } = useTranslation();
+  const [expandedFilters, setExpandedFilters] = React.useState({});
 
   const lang = i18n.language || "ar";
   const isArabic = lang === "ar";
@@ -319,7 +320,8 @@ export default function EntityFilter({
         };
 
         Object.keys(config).forEach((key) => {
-          resetState[key] = "";
+          resetState[key] =
+            config[key]?.type === "checkboxes" ? [] : "";
         });
 
         return resetState;
@@ -486,6 +488,63 @@ export default function EntityFilter({
                   ariaRequired={field.required}
                   className="entity-filter-control"
                 />
+              ) : field.type === "checkboxes" ? (
+                <div className="flex flex-col gap-2">
+                  {(field.options || [])
+                    .slice(0, expandedFilters[key] ? undefined : 4)
+                    .map((option, index) => {
+                      const value = option.value ?? option.key;
+                      const selectedValues = Array.isArray(filters[key])
+                        ? filters[key]
+                        : [];
+                      const id =
+                        index === 0
+                          ? `filter-${key}`
+                          : `filter-${key}-${index}`;
+
+                      return (
+                        <Form.Check
+                          key={String(value)}
+                          id={id}
+                          type="checkbox"
+                          label={option.label}
+                          checked={selectedValues.includes(value)}
+                          disabled={Boolean(field.disabled)}
+                          onChange={(event) =>
+                            updateFilter(
+                              key,
+                              event.target.checked
+                                ? [...new Set([...selectedValues, value])]
+                                : selectedValues.filter(
+                                    (selected) => selected !== value,
+                                  ),
+                            )
+                          }
+                        />
+                      );
+                    })}
+                  {(field.options || []).length > 4 && (
+                    <button
+                      type="button"
+                      className="self-start border-0 bg-transparent p-0 text-sm font-semibold text-primary"
+                      aria-expanded={Boolean(expandedFilters[key])}
+                      onClick={() =>
+                        setExpandedFilters((current) => ({
+                          ...current,
+                          [key]: !current[key],
+                        }))
+                      }
+                    >
+                      {expandedFilters[key]
+                        ? isArabic
+                          ? "عرض أقل"
+                          : "Show less"
+                        : isArabic
+                          ? "عرض المزيد"
+                          : "Show more"}
+                    </button>
+                  )}
+                </div>
               ) : (
                 /* TEXT / NUMBER / OTHER */
                 <Form.Control

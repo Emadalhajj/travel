@@ -24,6 +24,7 @@ Payment Transaction Service
 import mongoose from "mongoose";
 
 import Booking from "../../models/booking/booking-model.js";
+import DraftBooking from "../../models/draft-bookings/draft-booking-model.js";
 import PaymentMethod from "../../models/payments/payment-method-model.js";
 import PaymentTransaction from "../../models/payments/paymentTransaction-model.js";
 
@@ -246,12 +247,13 @@ Find Blocking Public Payment For Draft
 
 export const findBlockingPublicPaymentForDraftService = async ({
   draftBookingId,
+  session = null,
 }) => {
   if (!mongoose.Types.ObjectId.isValid(draftBookingId)) {
     throw new AppError("INVALID_LOOKUP_ID", 400, "draftId");
   }
 
-  return PaymentTransaction.findOne({
+  const query = PaymentTransaction.findOne({
     draftBooking: draftBookingId,
     status: { $in: BLOCKING_PUBLIC_PAYMENT_STATUSES },
     isDeleted: { $ne: true },
@@ -259,8 +261,9 @@ export const findBlockingPublicPaymentForDraftService = async ({
     .select(
       "status methodCode providerCode paymentConfigurationId bankAccount bankAccountSnapshot booking updatedAt",
     )
-    .sort({ updatedAt: -1 })
-    .lean();
+    .sort({ updatedAt: -1 });
+  if (session) query.session(session);
+  return query.lean();
 };
 
 export const findPublicPaymentReviewTransactionsService = async ({
@@ -497,6 +500,7 @@ export const createPaymentTransactionService = async ({
   createdBy = null,
   idempotencyKey,
   reuseExisting = true,
+  paymentGroupKey = null,
   eventSource = PAYMENT_TRANSACTION_EVENT_SOURCES.SYSTEM,
   req = null,
   session = null,
@@ -554,6 +558,9 @@ export const createPaymentTransactionService = async ({
     });
 
     if (existing) {
+      if (String(existing.currency || "").toUpperCase() !== normalizedCurrency || Number(existing.amount) !== normalizedAmount) {
+        throw new AppError("PAYMENT_AMOUNT_MISMATCH", 409, "paymentTransaction");
+      }
       /*
       إعدادات BANK_TRANSFER القديمة كانت تُنشئ المعاملة كدفع يدوي
       بحالة pending_approval وبدون حساب بنكي. بعد تصحيح الإعداد إلى
@@ -596,6 +603,7 @@ export const createPaymentTransactionService = async ({
     purpose,
     draftBooking,
     booking,
+    paymentGroupKey,
     advanceBalanceAccount: advanceBalanceAccountId,
     user,
     paymentMethod: paymentMethod._id,
@@ -655,6 +663,9 @@ export const createPaymentTransactionService = async ({
       });
 
       if (existing) {
+        if (String(existing.currency || "").toUpperCase() !== normalizedCurrency || Number(existing.amount) !== normalizedAmount) {
+          throw new AppError("PAYMENT_AMOUNT_MISMATCH", 409, "paymentTransaction");
+        }
         return existing;
       }
     }
@@ -1025,12 +1036,15 @@ export const reconcileVerifiedProviderReferenceService = async ({
 export const markProviderHandoffStartedService = ({
   transactionId,
   now = new Date(),
-}) =>
-  PaymentTransaction.findOneAndUpdate(
+  validUntil = null,
+}) => {
+  if (validUntil && (!Number.isFinite(new Date(validUntil).getTime()) || now >= new Date(validUntil))) return Promise.resolve(null);
+  return PaymentTransaction.findOneAndUpdate(
     { _id: transactionId, providerHandoffStartedAt: null },
     { $set: { providerHandoffStartedAt: now } },
     { new: true },
   );
+};
 
 /*
 =====================================================
@@ -1181,7 +1195,7 @@ export const calculateBookingPaymentSummary = async ({
     booking: booking._id,
     isDeleted: false,
   })
-    .select("amount status +financialEvents")
+    .select("amount currency status +financialEvents")
     .lean();
   if (session) query.session(session);
   const transactions = await query;
@@ -1189,7 +1203,16 @@ export const calculateBookingPaymentSummary = async ({
   const { captured, refunded, netPaid } =
     summarizeConfirmedFinancialEvents(transactions);
 
-  const totalPrice =
+  const quote = booking.paymentCurrencyQuote;
+  if (quote?.paymentCurrency && transactions.some((transaction) =>
+    String(transaction.currency || "").toUpperCase() !== String(quote.paymentCurrency).toUpperCase())) {
+    throw new AppError("PAYMENT_CURRENCY_MISMATCH", 409, "currency");
+  }
+  const frozenMinor = String(quote?.totalMinorUnits ?? "");
+  if (quote?.paymentCurrency && (!/^\d+$/.test(frozenMinor) || !Number.isSafeInteger(Number(frozenMinor)))) {
+    throw new AppError("PAYMENT_AMOUNT_INVALID", 409, "paymentCurrencyQuote");
+  }
+  const totalPrice = quote?.paymentCurrency ? Number(frozenMinor) / 100 :
     Number(booking.pricing?.total ?? booking.pricing?.totalPrice) || 0;
   const remainingAmount = Math.max(0, roundPrice(totalPrice - netPaid));
 
@@ -1347,6 +1370,17 @@ export const getPublicPaymentTransactionStatusService = async ({
     failureMessage: transaction.failureReason || "",
     updatedAt: transaction.updatedAt,
   };
+};
+
+export const getPublicDraftPaymentStatusService = async ({ draftId, userId }) => {
+  validateObjectId(draftId, "draftId");
+  const draft = await DraftBooking.exists({ _id: draftId, user: userId, isDeleted: { $ne: true } });
+  if (!draft) throw new AppError("DRAFT_BOOKING_UNAVAILABLE", 404, "draftId");
+  const blocking = await findBlockingPublicPaymentForDraftService({ draftBookingId: draftId });
+  const transaction = blocking || await PaymentTransaction.findOne({ draftBooking: draftId, user: userId, isDeleted: false })
+    .select("_id").sort({ createdAt: -1, _id: -1 }).lean();
+  if (!transaction) return null;
+  return getPublicPaymentTransactionStatusService({ transactionId: transaction._id, userId });
 };
 
 // A booking owner needs a narrow, read-only view of an approved CREDIT debt

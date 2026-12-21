@@ -167,3 +167,59 @@ test("keeps controlled search, select, reset, and apply contracts", async () => 
     '{"search":"","status":"","page":1}',
   );
 });
+
+test("supports multiple checkbox selections and expands options after four", async () => {
+  await i18n.changeLanguage("en");
+
+  function FilterHarness() {
+    const [filters, setFilters] = useState({ stars: [], hotelType: [] });
+
+    return (
+      <>
+        <EntityFilter
+          filters={filters}
+          setFilters={setFilters}
+          layout="vertical"
+          config={{
+            stars: {
+              type: "checkboxes",
+              label: "Accommodation rating",
+              options: ["1", "2", "3", "4", "5"].map((value) => ({
+                value,
+                label: `${value} stars`,
+              })),
+            },
+            hotelType: {
+              type: "checkboxes",
+              label: "Accommodation type",
+              options: [
+                { value: "hotel", label: "Hotel" },
+                { value: "villa", label: "Villa" },
+              ],
+            },
+          }}
+        />
+        <output data-testid="filters">{JSON.stringify(filters)}</output>
+      </>
+    );
+  }
+
+  render(
+    <MemoryRouter>
+      <FilterHarness />
+    </MemoryRouter>,
+  );
+
+  expect(screen.queryByLabelText("5 stars")).toBeNull();
+  fireEvent.click(screen.getByLabelText("3 stars"));
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  fireEvent.click(screen.getByLabelText("5 stars"));
+  fireEvent.click(screen.getByLabelText("Villa"));
+
+  expect(screen.getByTestId("filters").textContent).toBe(
+    '{"stars":["3","5"],"hotelType":["villa"]}',
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+  expect(screen.queryByLabelText("5 stars")).toBeNull();
+});

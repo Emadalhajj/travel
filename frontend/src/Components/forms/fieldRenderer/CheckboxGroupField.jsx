@@ -9,6 +9,7 @@ import { Form, Row, Col } from "react-bootstrap";
 import { useState } from "react";
 
 import { set } from "../utils/objectPath";
+import { validateFormField } from "../utils/formValidation";
 
 const customAmenityKey = (item) =>
   typeof item === "string"
@@ -18,6 +19,7 @@ const customAmenityKey = (item) =>
 export default function CheckboxGroupField(props) {
   const [customAr, setCustomAr] = useState("");
   const [customEn, setCustomEn] = useState("");
+  const [search, setSearch] = useState("");
 
   const { field, setFormState, isArabic, helpers, fieldErrors } = props;
 
@@ -25,7 +27,8 @@ export default function CheckboxGroupField(props) {
     return null;
   }
 
-  const options = field.options || [];
+  const options = (typeof field.options === "function" ? field.options(props.formState) : field.options || [])
+    .filter((option) => !field.searchable || [option.labelAr, option.labelEn].some((label) => String(label || "").toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())));
 
   const fieldPath = helpers.getFieldStatePath(field);
 
@@ -47,11 +50,13 @@ export default function CheckboxGroupField(props) {
   const customItems = selectedValues.filter(
     (item) => item && typeof item === "object" && !Array.isArray(item),
   );
+  const customArError = validateFormField({ name: "nameAr" }, customAr, isArabic);
+  const customEnError = validateFormField({ name: "nameEn" }, customEn, isArabic);
 
   const addCustomAmenity = () => {
     const nameAr = customAr.trim();
     const nameEn = customEn.trim();
-    if (!nameAr || !nameEn) return;
+    if (!nameAr || !nameEn || customArError || customEnError) return;
     const nextItem = { nameAr, nameEn };
     const key = customAmenityKey(nextItem);
     if (
@@ -77,6 +82,7 @@ export default function CheckboxGroupField(props) {
         hasError ? "border-danger" : ""
       }`}
     >
+      {field.searchable && <Form.Control className="mb-3" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={isArabic ? "ابحث عن منتج" : "Search products"} />}
       <Row className="g-2">
         {options.map((opt) => {
           const optionValue = opt.value ?? opt.key;
@@ -126,7 +132,10 @@ export default function CheckboxGroupField(props) {
                   isArabic ? "اسم المرفق بالعربية" : "Amenity name in Arabic"
                 }
                 dir="rtl"
+                isInvalid={Boolean(customArError)}
+                aria-invalid={Boolean(customArError)}
               />
+              {customArError && <div role="alert" className="mt-app-1 text-sm leading-body text-danger">{customArError}</div>}
             </Col>
             <Col md={4}>
               <Form.Control
@@ -138,13 +147,16 @@ export default function CheckboxGroupField(props) {
                     : "Amenity name in English"
                 }
                 dir="ltr"
+                isInvalid={Boolean(customEnError)}
+                aria-invalid={Boolean(customEnError)}
               />
+              {customEnError && <div role="alert" className="mt-app-1 text-sm leading-body text-danger">{customEnError}</div>}
             </Col>
             <Col md={4}>
               <button
                 type="button"
                 className="btn btn-outline-primary w-100"
-                disabled={!customAr.trim() || !customEn.trim()}
+                disabled={!customAr.trim() || !customEn.trim() || Boolean(customArError || customEnError)}
                 onClick={addCustomAmenity}
               >
                 {isArabic ? "إضافة المرفق" : "Add amenity"}

@@ -12,6 +12,7 @@ import {
 } from "../../controllers/payment/public-payment-initialization-controller.js";
 import {
   getPublicPaymentStatus,
+  getPublicDraftPaymentStatus,
 } from "../../controllers/payment/public-payment-status-controller.js";
 import { protect } from "../../middleware/authMiddleware.js";
 import {
@@ -22,6 +23,8 @@ import {
 
 const router =
   express.Router();
+
+router.get("/draft/:draftId/status", protect, paymentStatusRateLimiter, getPublicDraftPaymentStatus);
 
 router.get(
   "/:transactionId/status",

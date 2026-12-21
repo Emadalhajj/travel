@@ -1,13 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
-import {
-  MapContainer,
-  Marker,
-  Popup,
-  TileLayer,
-  useMap,
-  useMapEvents,
-} from "react-leaflet";
+import { MapContainer, Marker, Popup, TileLayer, Tooltip, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import markerIcon from "leaflet/dist/images/marker-icon.png";
 import markerShadow from "leaflet/dist/images/marker-shadow.png";
@@ -21,12 +14,33 @@ import {
 import { formatImagePath } from "../../../Utils/imageUtils";
 
 const EMPTY_HOTELS = [];
-const marker = L.icon({
-  iconUrl: markerIcon,
-  shadowUrl: markerShadow,
-  iconAnchor: [12, 41],
-  popupAnchor: [1, -34],
-});
+const marker = L.icon({ iconUrl: markerIcon, shadowUrl: markerShadow, iconAnchor: [12, 41], popupAnchor: [1, -34] });
+let mapsPromise;
+const loadGoogleMaps = () => {
+  if (window.google?.maps?.Map) return Promise.resolve(window.google.maps);
+  const key = process.env.REACT_APP_GOOGLE_MAPS_API_KEY?.trim();
+  if (!key) return Promise.reject(new Error("MAPS_KEY_MISSING"));
+  if (!mapsPromise) {
+    mapsPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      const callback = "travelGoogleMapsReady";
+      const previousAuthFailure = window.gm_authFailure;
+      const timeout = window.setTimeout(() => { delete window[callback]; script.remove(); reject(new Error("MAPS_LOAD_TIMEOUT")); }, 15000);
+      window.gm_authFailure = () => {
+        previousAuthFailure?.();
+        window.clearTimeout(timeout);
+        window.dispatchEvent(new Event("travel-google-maps-auth-error"));
+        reject(new Error("MAPS_AUTH_FAILED"));
+      };
+      window[callback] = () => { window.clearTimeout(timeout); delete window[callback]; resolve(window.google.maps); };
+      script.async = true;
+      script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&loading=async&callback=${callback}`;
+      script.onerror = () => { window.clearTimeout(timeout); delete window[callback]; script.remove(); reject(new Error("MAPS_LOAD_FAILED")); };
+      document.head.appendChild(script);
+    }).catch((error) => { mapsPromise = null; throw error; });
+  }
+  return mapsPromise;
+};
 
 const valid = (point) => {
   if (
@@ -97,39 +111,6 @@ export const extractGoogleMapCoordinates = (value = "") => {
     return null;
   }
 };
-
-function Bounds({ boundsKey, layoutVersion }) {
-  const map = useMap();
-  const points = useMemo(
-    () =>
-      boundsKey
-        ? boundsKey.split("|").map((pair) => pair.split(",").map(Number))
-        : [],
-    [boundsKey],
-  );
-
-  // Resizing must not reset the user's manually chosen zoom level.
-  useEffect(() => {
-    map.invalidateSize();
-  }, [map, layoutVersion]);
-
-  useEffect(() => {
-    if (points.length === 1) {
-      map.setView(points[0], 18);
-    } else if (points.length > 1) {
-      map.fitBounds(points, { padding: [28, 28], maxZoom: 18 });
-    }
-  }, [map, points]);
-
-  return null;
-}
-
-function Picker({ onPick }) {
-  useMapEvents({
-    click: ({ latlng }) => onPick({ lat: latlng.lat, lng: latlng.lng }),
-  });
-  return null;
-}
 
 // Used both for the admin's selected point and public hotel popups.
 // No extra project component, API endpoint, or dependency is needed.
@@ -207,33 +188,47 @@ function LocationActions({ coordinates, isArabic, name }) {
   );
 }
 
-function MapCanvas({
-  hotels,
-  onPick,
-  selectedCoordinates,
-  isArabic,
-  onDetails,
-  layoutVersion,
-}) {
-  const selected = valid(selectedCoordinates)
-    ? {
-        lat: Number(selectedCoordinates.lat),
-        lng: Number(selectedCoordinates.lng),
-      }
-    : null;
-  const center = selected ||
-    hotels[0]?.coordinates || { lat: 21.3891, lng: 39.8262 };
-  const boundsKey = [
-    ...hotels.map(
-      (hotel) =>
-        `${Number(hotel.coordinates.lat)},${Number(hotel.coordinates.lng)}`,
-    ),
-    ...(selected ? [`${selected.lat},${selected.lng}`] : []),
-  ].join("|");
+function PublicMapBounds({ boundsKey }) {
+  const map = useMap();
+  useEffect(() => {
+    const points = boundsKey ? boundsKey.split("|").map((pair) => pair.split(",").map(Number)) : [];
+    if (points.length === 1) map.setView(points[0], 16);
+    else if (points.length > 1) map.fitBounds(points, { padding: [28, 28], maxZoom: 18 });
+  }, [map, boundsKey]);
+  return null;
+}
 
+function PublicMapCanvas({ hotels, isArabic, onDetails }) {
+  const first = hotels[0]?.coordinates || { lat: 21.3891, lng: 39.8262 };
+  const boundsKey = hotels.map((hotel) => `${Number(hotel.coordinates.lat)},${Number(hotel.coordinates.lng)}`).join("|");
+  return <MapContainer center={[Number(first.lat), Number(first.lng)]} zoom={12} maxZoom={19} className="h-full w-full rounded-xl" dir={isArabic ? "rtl" : "ltr"}>
+    <TileLayer attribution="&copy; OpenStreetMap contributors" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" maxZoom={19} maxNativeZoom={19} />
+    <PublicMapBounds boundsKey={boundsKey} />
+    {hotels.map((hotel) => {
+      const name = (isArabic ? hotel.nameAr : hotel.nameEn) || hotel.nameEn || hotel.nameAr;
+      const card = <div className="min-w-40 max-w-56 space-y-2 whitespace-normal" dir={isArabic ? "rtl" : "ltr"}>
+        {hotel.image && <img src={formatImagePath(hotel.image?.url || hotel.image)} alt={name} className="h-24 w-full rounded object-cover" />}
+        <strong>{name}</strong>
+        {hotel.stars != null && hotel.stars !== "" && <div>{hotel.stars} ★</div>}
+        {(isArabic ? hotel.descriptionAr : hotel.descriptionEn) && <p>{isArabic ? hotel.descriptionAr : hotel.descriptionEn}</p>}
+      </div>;
+      return <Marker key={hotel.id || hotel._id} icon={marker} position={[Number(hotel.coordinates.lat), Number(hotel.coordinates.lng)]}>
+        <Tooltip direction="top" opacity={1}>{card}</Tooltip>
+        <Popup>{card}{onDetails && <button type="button" onClick={() => onDetails(hotel)}>{isArabic ? "عرض التفاصيل" : "View details"}</button>}</Popup>
+      </Marker>;
+    })}
+  </MapContainer>;
+}
+
+function EditableLeafletMap({ hotels, onPick, selectedCoordinates, isArabic, boundsKey }) {
+  const first = valid(selectedCoordinates)
+    ? selectedCoordinates
+    : valid(hotels[0]?.coordinates)
+      ? hotels[0].coordinates
+      : { lat: 21.3891, lng: 39.8262 };
   return (
     <MapContainer
-      center={[Number(center.lat), Number(center.lng)]}
+      center={[Number(first.lat), Number(first.lng)]}
       zoom={12}
       maxZoom={19}
       className="h-full w-full rounded-xl"
@@ -245,48 +240,129 @@ function MapCanvas({
         maxZoom={19}
         maxNativeZoom={19}
       />
-      <Bounds boundsKey={boundsKey} layoutVersion={layoutVersion} />
-      {onPick && <Picker onPick={onPick} />}
-      {selected && (
-        <Marker icon={marker} position={[selected.lat, selected.lng]} />
-      )}
+      <EditableLeafletEvents
+        hotels={hotels}
+        onPick={onPick}
+        selectedCoordinates={selectedCoordinates}
+        boundsKey={boundsKey}
+      />
       {hotels.map((hotel) => (
         <Marker
-          icon={marker}
           key={hotel.id || hotel._id}
-          position={[
-            Number(hotel.coordinates.lat),
-            Number(hotel.coordinates.lng),
-          ]}
-        >
-          <Popup>
-            <div className="min-w-40 space-y-2" dir={isArabic ? "rtl" : "ltr"}>
-              {hotel.image && (
-                <img
-                  src={formatImagePath(hotel.image)}
-                  alt={isArabic ? hotel.nameAr : hotel.nameEn}
-                  className="h-24 w-full rounded object-cover"
-                />
-              )}
-              <strong>{isArabic ? hotel.nameAr : hotel.nameEn}</strong>
-              {hotel.stars !== null &&
-                hotel.stars !== undefined &&
-                hotel.stars !== "" && <div>{hotel.stars} ★</div>}
-              {onDetails && (
-                <button type="button" onClick={() => onDetails(hotel)}>
-                  {isArabic ? "عرض التفاصيل" : "View details"}
-                </button>
-              )}
-              <LocationActions
-                coordinates={hotel.coordinates}
-                isArabic={isArabic}
-                name={isArabic ? hotel.nameAr : hotel.nameEn}
-              />
-            </div>
-          </Popup>
-        </Marker>
+          icon={marker}
+          position={[Number(hotel.coordinates.lat), Number(hotel.coordinates.lng)]}
+        />
       ))}
+      {valid(selectedCoordinates) && (
+        <Marker
+          icon={marker}
+          position={[Number(selectedCoordinates.lat), Number(selectedCoordinates.lng)]}
+        />
+      )}
     </MapContainer>
+  );
+}
+
+function EditableLeafletEvents({ hotels, onPick, selectedCoordinates, boundsKey }) {
+  const map = useMap();
+  useEffect(() => {
+    const handleClick = (event) => {
+      onPick?.({ lat: event.latlng.lat, lng: event.latlng.lng });
+    };
+    map.on("click", handleClick);
+    return () => map.off("click", handleClick);
+  }, [map, onPick]);
+
+  useEffect(() => {
+    const points = [];
+    hotels.forEach((hotel) => {
+      if (valid(hotel.coordinates))
+        points.push([Number(hotel.coordinates.lat), Number(hotel.coordinates.lng)]);
+    });
+    if (valid(selectedCoordinates))
+      points.push([Number(selectedCoordinates.lat), Number(selectedCoordinates.lng)]);
+    if (points.length === 1) map.setView(points[0], 16);
+    else if (points.length > 1) map.fitBounds(points, { padding: [28, 28], maxZoom: 18 });
+  }, [map, hotels, selectedCoordinates, boundsKey]);
+  return null;
+}
+
+function MapCanvas({
+  hotels,
+  onPick,
+  selectedCoordinates,
+  isArabic,
+  onHotelFocus,
+  onSelectHotel,
+  selectedHotelId,
+}) {
+  const container = useRef(null);
+  const mapRef = useRef(null);
+  const [maps, setMaps] = useState(null);
+  const [useLeafletFallback, setUseLeafletFallback] = useState(false);
+  const boundsKey = [...hotels.map((hotel) => `${Number(hotel.coordinates.lat)},${Number(hotel.coordinates.lng)}`), ...(valid(selectedCoordinates) ? [`${Number(selectedCoordinates.lat)},${Number(selectedCoordinates.lng)}`] : [])].join("|");
+
+  useEffect(() => {
+    let active = true;
+    const authFailure = () => { if (active) setUseLeafletFallback(true); };
+    window.addEventListener("travel-google-maps-auth-error", authFailure);
+    loadGoogleMaps()
+      .then((api) => { if (active) setMaps(api); })
+      .catch(() => { if (active) setUseLeafletFallback(true); });
+    return () => { active = false; window.removeEventListener("travel-google-maps-auth-error", authFailure); };
+  }, []);
+
+  useEffect(() => {
+    if (!maps || !container.current || mapRef.current) return;
+    mapRef.current = new maps.Map(container.current, { center: { lat: 21.3891, lng: 39.8262 }, zoom: 12, maxZoom: 19, mapTypeControl: false });
+  }, [maps]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!maps || !map) return undefined;
+    const markers = hotels.map((hotel) => {
+      const hotelMarker = new maps.Marker({ map, position: { lat: Number(hotel.coordinates.lat), lng: Number(hotel.coordinates.lng) }, title: (isArabic ? hotel.nameAr : hotel.nameEn) || hotel.nameEn || hotel.nameAr || "", animation: String(hotel.id || hotel._id) === String(selectedHotelId || "") ? maps.Animation?.DROP : undefined });
+      hotelMarker.addListener("mouseover", () => onHotelFocus(hotel));
+      hotelMarker.addListener("click", () => { onHotelFocus(hotel); onSelectHotel?.(hotel); });
+      return hotelMarker;
+    });
+    if (valid(selectedCoordinates)) markers.push(new maps.Marker({ map, position: { lat: Number(selectedCoordinates.lat), lng: Number(selectedCoordinates.lng) } }));
+    const clickListener = onPick && map.addListener("click", (event) => onPick({ lat: event.latLng.lat(), lng: event.latLng.lng() }));
+    return () => { markers.forEach((item) => { maps.event.clearInstanceListeners(item); item.setMap(null); }); clickListener?.remove(); };
+  }, [maps, hotels, onPick, selectedCoordinates, isArabic, onHotelFocus, onSelectHotel, selectedHotelId]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!maps || !map || !boundsKey) return;
+    const points = boundsKey.split("|").map((pair) => { const [lat, lng] = pair.split(",").map(Number); return { lat, lng }; });
+    if (points.length === 1) { map.setCenter(points[0]); map.setZoom(16); }
+    else { const bounds = new maps.LatLngBounds(); points.forEach((point) => bounds.extend(point)); map.fitBounds(bounds, 28); }
+  }, [maps, boundsKey]);
+
+  if (useLeafletFallback) {
+    return (
+      <EditableLeafletMap
+        hotels={hotels}
+        onPick={onPick}
+        selectedCoordinates={selectedCoordinates}
+        isArabic={isArabic}
+        boundsKey={boundsKey}
+      />
+    );
+  }
+  return (
+    <>
+      <div
+        ref={container}
+        className="h-full w-full rounded-xl"
+        aria-label={isArabic ? "خريطة الفنادق" : "Hotel map"}
+      />
+      {!maps && (
+        <p role="status">
+          {isArabic ? "جارٍ تحميل الخريطة..." : "Loading map..."}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -296,12 +372,16 @@ export default function HotelMap({
   selectedCoordinates,
   isArabic = true,
   onDetails,
+  onSelectHotel,
+  selectedHotelId,
+  fullPage = false,
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState([]);
   const [searching, setSearching] = useState(false);
   const [searchMessage, setSearchMessage] = useState("");
   const [fullscreen, setFullscreen] = useState(false);
+  const [focusedHotel, setFocusedHotel] = useState(null);
   const fullscreenRootRef = useRef(null);
   const searchInputRef = useRef(null);
   const lastSearchAt = useRef(0);
@@ -311,6 +391,12 @@ export default function HotelMap({
     () => hotels.filter((hotel) => valid(hotel.coordinates)),
     [hotels],
   );
+
+  useEffect(() => {
+    if (!selectedHotelId) return;
+    const selectedHotel = mapHotels.find((hotel) => String(hotel.id || hotel._id) === String(selectedHotelId));
+    setFocusedHotel(selectedHotel || null);
+  }, [mapHotels, selectedHotelId]);
 
   useEffect(() => () => activeRequest.current?.abort(), []);
 
@@ -426,20 +512,13 @@ export default function HotelMap({
     setSearchMessage("");
 
     try {
-      const response = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=${encodeURIComponent(value)}`,
-        {
-          headers: { "Accept-Language": isArabic ? "ar" : "en" },
-          signal: controller.signal,
-        },
-      );
-      if (!response.ok) throw new Error("GEOCODING_REQUEST_FAILED");
-      const payload = await response.json();
+      const maps = await loadGoogleMaps();
+      const payload = await new maps.Geocoder().geocode({ address: value, language: isArabic ? "ar" : "en" });
       if (controller.signal.aborted) return;
-      const nextResults = (Array.isArray(payload) ? payload : [])
+      const nextResults = (payload.results || [])
         .map((item) => ({
-          label: item.display_name,
-          coordinates: { lat: Number(item.lat), lng: Number(item.lon) },
+          label: item.formatted_address,
+          coordinates: { lat: item.geometry.location.lat(), lng: item.geometry.location.lng() },
         }))
         .filter((item) => valid(item.coordinates));
       setResults(nextResults);
@@ -451,11 +530,41 @@ export default function HotelMap({
         );
     } catch (error) {
       if (error.name !== "AbortError" && !controller.signal.aborted) {
-        setSearchMessage(
-          isArabic
-            ? "تعذر البحث عن الموقع الآن. أدخل الإحداثيات أو حاول لاحقًا."
-            : "Location search is unavailable. Enter coordinates or try again later.",
-        );
+        try {
+          const response = await fetch(
+            `https://nominatim.openstreetmap.org/search?${new URLSearchParams({
+              format: "jsonv2",
+              limit: "5",
+              accept_language: isArabic ? "ar" : "en",
+              q: value,
+            }).toString()}`,
+            { headers: { Accept: "application/json" } },
+          );
+          if (!response.ok) throw new Error("NOMINATIM_FAILED");
+          const payload = await response.json();
+          const nextResults = (Array.isArray(payload) ? payload : [])
+            .map((item) => ({
+              label: item.display_name,
+              coordinates: { lat: Number(item.lat), lng: Number(item.lon) },
+            }))
+            .filter((item) => valid(item.coordinates));
+          if (nextResults.length) {
+            setResults(nextResults);
+            setSearchMessage("");
+          } else {
+            setSearchMessage(
+              isArabic
+                ? "لم يتم العثور على موقع مطابق."
+                : "No matching location was found.",
+            );
+          }
+        } catch {
+          setSearchMessage(
+            isArabic
+              ? "تعذر البحث عن الموقع الآن. أدخل الإحداثيات أو حاول لاحقًا."
+              : "Location search is unavailable. Enter coordinates or try later.",
+          );
+        }
       }
     } finally {
       if (activeRequest.current === controller) {
@@ -541,15 +650,16 @@ export default function HotelMap({
           ))}
         </div>
       )}
-      <div className={fullscreen ? "relative min-h-0 flex-1" : "relative h-80"}>
-        <MapCanvas
+      <div className={fullscreen ? "relative min-h-0 flex-1" : fullPage ? "relative h-[80vh]" : "relative h-80"}>
+        {onPick ? <MapCanvas
           hotels={mapHotels}
           onPick={onPick}
           selectedCoordinates={selectedCoordinates}
           isArabic={isArabic}
-          onDetails={onDetails}
-          layoutVersion={fullscreen ? "fullscreen" : "inline"}
-        />
+          onHotelFocus={setFocusedHotel}
+          onSelectHotel={onSelectHotel}
+          selectedHotelId={selectedHotelId}
+        /> : <PublicMapCanvas hotels={mapHotels} isArabic={isArabic} onDetails={onDetails} />}
         <button
           type="button"
           onClick={() => void toggleFullscreen()}
@@ -578,6 +688,14 @@ export default function HotelMap({
               : "Fullscreen"}
         </button>
       </div>
+      {focusedHotel && mapHotels.some((hotel) => String(hotel.id || hotel._id) === String(focusedHotel.id || focusedHotel._id)) && <div className="rounded-xl border border-line bg-surface p-3" dir={isArabic ? "rtl" : "ltr"}>
+        {focusedHotel.image && <img src={formatImagePath(focusedHotel.image)} alt={isArabic ? focusedHotel.nameAr : focusedHotel.nameEn} className="h-24 w-full rounded object-cover sm:w-48" />}
+        <strong>{(isArabic ? focusedHotel.nameAr : focusedHotel.nameEn) || focusedHotel.nameEn || focusedHotel.nameAr}</strong>
+        {focusedHotel.stars != null && focusedHotel.stars !== "" && <div>{focusedHotel.stars} ★</div>}
+        {onSelectHotel && <button type="button" onClick={() => onSelectHotel(focusedHotel)} className="me-2 rounded-app bg-primary px-3 py-2 text-sm text-white">{isArabic ? "اختيار الفندق" : "Select hotel"}</button>}
+        {onDetails && <button type="button" onClick={() => onDetails(focusedHotel)} className="rounded-app border border-line px-3 py-2 text-sm">{isArabic ? "عرض التفاصيل" : "View details"}</button>}
+        <LocationActions coordinates={focusedHotel.coordinates} isArabic={isArabic} name={isArabic ? focusedHotel.nameAr : focusedHotel.nameEn} />
+      </div>}
       {searchEnabled && valid(selectedCoordinates) && (
         <LocationActions
           coordinates={selectedCoordinates}

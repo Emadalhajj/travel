@@ -35,6 +35,10 @@ const createStore = (initialRows = []) => {
   });
 
   const InventoryModel = {
+    db: { startSession: async () => ({ withTransaction: (work) => work(), endSession: async () => {} }) },
+    find: (filter) => ({ session() { return this; }, lean: async () => clone(rows.filter((row) => row.inventoryType === filter.inventoryType && row.itemId === filter.itemId && !row.isDeleted && filter.date.$in.some((day) => dateKey(day) === dateKey(row.date)))) }),
+    exists: (filter) => ({ session: async () => rows.some((row) => row.inventoryType === filter.inventoryType && row.itemId === filter.itemId && filter.date.$in.some((day) => dateKey(day) === dateKey(row.date))) }),
+    insertMany: async (items) => { for (const item of items) await InventoryModel.create(item); },
     findOneAndUpdate: async (filter, update) => {
       const row = findRow(filter);
       if (!row) return null;
@@ -51,6 +55,7 @@ const createStore = (initialRows = []) => {
         row.blocked = fields.blocked;
         row.available = row.total - row.reserved - row.blocked;
         row.notes = fields.notes;
+        row.periodId = fields.periodId ?? row.periodId;
         row.isActive = fields.isActive;
         row.isDeleted = false;
         row.deletedAt = null;
@@ -97,6 +102,9 @@ test("admin period upsert preserves reserved and derives available", async () =>
     endDate: "2026-09-02",
     total: 12,
     blocked: 2,
+    updateOnly: true,
+    originalStartDate: "2026-09-01",
+    originalEndDate: "2026-09-02",
     reserved: 0,
     available: 12,
     InventoryModel: store.InventoryModel,
@@ -123,6 +131,9 @@ test("admin period upsert rejects capacity below reserved plus blocked", async (
       endDate: "2026-09-02",
       total: 4,
       blocked: 2,
+      updateOnly: true,
+      originalStartDate: "2026-09-01",
+      originalEndDate: "2026-09-02",
       InventoryModel: store.InventoryModel,
     }),
     ({ code, statusCode }) =>
@@ -147,6 +158,74 @@ test("admin period upsert creates new inventory with system-owned reserved", asy
 
   assert.equal(store.rows()[0].reserved, 0);
   assert.equal(store.rows()[0].available, 6);
+});
+
+test("creating an overlapping period rejects without updating or adding days", async () => {
+  const store = createStore([{ date: "2026-09-02", total: 8, reserved: 2, blocked: 1, available: 5 }]);
+  await assert.rejects(() => upsertAdminInventoryPeriod({
+    inventoryType: "roomType", itemId: "room-1", startDate: "2026-09-01", endDate: "2026-09-03",
+    total: 10, blocked: 0, InventoryModel: store.InventoryModel,
+  }), ({ code }) => code === "INVENTORY_ALREADY_EXISTS");
+  assert.equal(store.rows().length, 1);
+  assert.equal(store.rows()[0].reserved, 2);
+  assert.equal(store.rows()[0].total, 8);
+});
+
+test("admin period edit requires atomic transaction support", async () => {
+  const store = createStore([{ date: "2026-09-01", total: 8 }]);
+  delete store.InventoryModel.db;
+
+  await assert.rejects(
+    () => upsertAdminInventoryPeriod({
+      inventoryType: "roomType",
+      itemId: "room-1",
+      startDate: "2026-09-01",
+      endDate: "2026-09-03",
+      originalStartDate: "2026-09-01",
+      originalEndDate: "2026-09-02",
+      total: 8,
+      updateOnly: true,
+      InventoryModel: store.InventoryModel,
+    }),
+    ({ code }) => code === "INVENTORY_PERIOD_INVALID",
+  );
+  assert.equal(store.rows().length, 1);
+});
+
+test("period edit extends only missing days and preserves existing reservations", async () => {
+  const store = createStore([{ date: "2026-09-01", total: 8, reserved: 2, blocked: 1, available: 5 }]);
+  const model = store.InventoryModel;
+  model.db = { startSession: async () => ({ withTransaction: (work) => work(), endSession: async () => {} }) };
+  model.find = ({ date }) => ({ session() { return this; }, lean: async () => store.rows().filter((row) => !row.isDeleted && date.$in.some((day) => dateKey(day) === dateKey(row.date))) });
+  model.exists = ({ date }) => ({ session: async () => store.rows().some((row) => date.$in.some((day) => dateKey(day) === dateKey(row.date))) });
+  model.insertMany = async (rows) => { for (const row of rows) await model.create(row); };
+
+  await upsertAdminInventoryPeriod({
+    inventoryType: "roomType", itemId: "room-1", originalStartDate: "2026-09-01", originalEndDate: "2026-09-02",
+    startDate: "2026-09-01", endDate: "2026-09-03", total: 8, blocked: 1, updateOnly: true, InventoryModel: model,
+  });
+  assert.equal(store.rows().length, 2);
+  assert.equal(store.rows()[0].reserved, 2);
+  assert.equal(store.rows()[0].available, 5);
+  assert.equal(store.rows()[1].reserved, 0);
+  await assert.rejects(() => upsertAdminInventoryPeriod({
+    inventoryType: "roomType", itemId: "room-1", originalStartDate: "2026-09-01", originalEndDate: "2026-09-02",
+    startDate: "2026-09-01", endDate: "2026-09-03", total: 8, blocked: 1, updateOnly: true, InventoryModel: model,
+  }), ({ code }) => code === "INVENTORY_ALREADY_EXISTS");
+});
+
+test("period reduction rejects an inventory hold before changing days", async () => {
+  const store = createStore([{ date: "2026-09-01", total: 8 }, { date: "2026-09-02", total: 8 }]);
+  const model = store.InventoryModel;
+  model.db = { startSession: async () => ({ withTransaction: (work) => work(), endSession: async () => {} }) };
+  model.find = () => ({ session() { return this; }, lean: async () => store.rows() });
+  const InventoryHoldModel = { exists: () => ({ session: async () => ({ _id: "hold" }) }) };
+  const BookingModel = { exists: () => ({ session: async () => null }) };
+  await assert.rejects(() => upsertAdminInventoryPeriod({
+    inventoryType: "roomType", itemId: "room-1", originalStartDate: "2026-09-01", originalEndDate: "2026-09-03",
+    startDate: "2026-09-01", endDate: "2026-09-02", total: 8, updateOnly: true, InventoryModel: model, InventoryHoldModel, BookingModel,
+  }), ({ code }) => code === "INVENTORY_DELETE_HAS_RESERVATIONS");
+  assert.equal(store.rows().filter((row) => !row.isDeleted).length, 2);
 });
 
 test("admin period upsert rejects TripDeparture inventory", async () => {

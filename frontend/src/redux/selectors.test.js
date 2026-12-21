@@ -37,8 +37,9 @@ describe("Redux field selectors", () => {
 
   test("updating my bookings preserves the draft reference", () => {
     const draftBooking = { _id: "draft-1" };
-    let state = publicBookingReducer(
-      undefined,
+    let state = publicBookingReducer(undefined, createPublicDraftBooking.pending("request-1"));
+    state = publicBookingReducer(
+      state,
       createPublicDraftBooking.fulfilled({ data: draftBooking }, "request-1"),
     );
     const draftReference = selectPublicDraftBooking({ publicBooking: state });

@@ -1,5 +1,13 @@
 import mongoose from "mongoose";
 
+const customFeatureSchema = new mongoose.Schema(
+  {
+    nameAr: { type: String, required: true, trim: true },
+    nameEn: { type: String, required: true, trim: true },
+  },
+  { _id: false },
+);
+
 const transportSchema = new mongoose.Schema(
   {
     vehicleType: {
@@ -33,6 +41,10 @@ const transportSchema = new mongoose.Schema(
       type: Map,
       of: Boolean,
       default: {},
+    },
+    customFeatures: {
+      type: [customFeatureSchema],
+      default: [],
     },
 
     images: [

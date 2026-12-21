@@ -85,3 +85,109 @@ export const compactTravelProduct = (product = {}) => {
     inventory: raw.inventory || product.inventory || null,
   };
 };
+
+export const readCartSelections = (draft) => {
+  const data = draft?.data || {};
+  const current = data.selectedProducts;
+  const legacy = data.selectedProductsList;
+  const arrays = [current, legacy].filter((value) => value != null);
+  if (arrays.some((value) => !Array.isArray(value)))
+    return { items: [], conflict: true };
+  if (
+    arrays.some((items) =>
+      items.some(
+        (item) => !item || typeof item !== "object" || Array.isArray(item),
+      ),
+    )
+  )
+    return { items: [], conflict: true };
+  const normalizeType = (item) => {
+    const type = String(item.category || item.type || "")
+      .replace(/[^a-z]/gi, "")
+      .toLowerCase();
+    if (["extras", "extraservice", "extraservices"].includes(type))
+      return "extraService";
+    if (
+      ["room", "rooms", "roomtype", "roomtypes", "hotel", "hotels"].includes(
+        type,
+      )
+    )
+      return "room";
+    if (
+      [
+        "trip",
+        "trips",
+        "flight",
+        "flights",
+        "ticket",
+        "ziyarat",
+        "ziyarats",
+      ].includes(type)
+    )
+      return "trip";
+    return type;
+  };
+  const identity = (item) =>
+    String(
+      item.departureId ||
+        item.roomTypeId ||
+        item.productId ||
+        item.refId ||
+        getProductSelectionId(item) ||
+        "",
+    );
+  const stable = (value) => {
+    if (Array.isArray(value)) return value.map(stable);
+    if (value && typeof value === "object")
+      return Object.keys(value)
+        .sort()
+        .reduce((result, key) => {
+          result[key] = stable(value[key]);
+          return result;
+        }, {});
+    return value;
+  };
+  const signature = (item) => {
+    const {
+      type,
+      category,
+      _id,
+      id,
+      refId,
+      productId,
+      departureId,
+      roomTypeId,
+      ...details
+    } = item;
+    return JSON.stringify(
+      stable({
+        type: normalizeType(item),
+        identity: identity(item),
+        ...details,
+      }),
+    );
+  };
+  let conflict = arrays.some((items) => {
+    const keys = items.map(
+      (item) => `${normalizeType(item)}:${identity(item)}`,
+    );
+    return (
+      keys.some((key) => key.endsWith(":")) ||
+      new Set(keys).size !== keys.length
+    );
+  });
+  if (
+    arrays.length === 2 &&
+    JSON.stringify(arrays[0].map(signature)) !==
+      JSON.stringify(arrays[1].map(signature))
+  )
+    conflict = true;
+  const seen = new Set();
+  const items = arrays.flat().filter((item) => {
+    const key = `${normalizeType(item)}:${identity(item)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { items, conflict };
+};

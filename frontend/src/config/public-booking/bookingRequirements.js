@@ -188,8 +188,20 @@ export function getBookingRequirementKey(draftBooking) {
 }
 
 export function getBookingRequirements(draftBooking) {
-  return (
+  const base = (
     BOOKING_REQUIREMENTS[getBookingRequirementKey(draftBooking)] ||
     BOOKING_REQUIREMENTS.UMRAH
   );
+  const selections = draftBooking?.data?.selectedProducts || draftBooking?.data?.selectedProductsList || [];
+  const hasVisa = Array.isArray(selections) && selections.some((item) =>
+    ["visa", "visas"].includes(String(item?.type || item?.category || item?.productType || "").replace(/[^a-z]/gi, "").toLowerCase()),
+  );
+  if (getBookingRequirementKey(draftBooking) === "UMRAH" || getBookingRequirementKey(draftBooking) === "VISA" || !hasVisa) return base;
+  const visa = BOOKING_REQUIREMENTS.VISA;
+  return {
+    ...base,
+    travelers: { ...base.travelers, visible: true, required: true },
+    travelerFields: { ...base.travelerFields, ...visa.travelerFields },
+    documents: { ...base.documents, ...visa.documents },
+  };
 }

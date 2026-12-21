@@ -1,6 +1,9 @@
 import { PAYMENT_SECTION_CODES } from "../../constants/payments/payment-section-codes.js";
 
 export const resolveDraftPaymentSectionCode = (draft = {}) => {
+  // Mixed carts retain the primary service's payment section and legal terms.
+  // In particular HOTEL + TRIP + VISA uses HOTEL_BOOKING; standalone VISA uses
+  // VISA_BOOKING. This keeps existing transactions and configurations stable.
   if (draft.bookingContext === "SERVICE" && ["FLIGHT", "TRIP"].includes(draft.serviceType)) return PAYMENT_SECTION_CODES.FLIGHT_BOOKING;
   if (draft.bookingContext === "SERVICE") {
     return ({

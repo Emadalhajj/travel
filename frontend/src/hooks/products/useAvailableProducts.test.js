@@ -190,6 +190,7 @@ test("room types use the public accommodation search contract", async () => {
       children: 1,
       roomsCount: 2,
       city: "جدة",
+      search: "Deluxe", country: "SA", minPrice: 100, maxPrice: 500, stars: "4", hotelType: "hotel", bedType: "king", mealPlan: "breakfast", facilities: "wifi", sort: "price_asc", page: 2, limit: 10,
     });
     jest.advanceTimersByTime(250);
   });
@@ -204,10 +205,56 @@ test("room types use the public accommodation search contract", async () => {
       children: 1,
       roomsCount: 2,
       city: "جدة",
+      search: "Deluxe", country: "SA", minPrice: 100, maxPrice: 500, stars: "4", hotelType: "hotel", bedType: "king", mealPlan: "breakfast", facilities: "wifi", sort: "price_asc", page: 2, limit: 10,
     }),
     expect.any(Object),
   );
   expect(result.current.availableProducts.roomTypes).toHaveLength(1);
+});
+
+test("serializes multi-select accommodation filters and keeps dynamic options", async () => {
+  const filterOptions = {
+    stars: [{ value: "3" }, { value: "5" }],
+    area: [{ value: "العزيزية" }],
+  };
+  apiSearchPublicAccommodations.mockResolvedValue({
+    data: {
+      data: [{ _id: "room-1" }],
+      pagination: { page: 1, total: 1 },
+      filterOptions,
+    },
+  });
+  const { result } = renderHook(() => useAvailableProducts());
+
+  act(() => {
+    result.current.fetchProductsByDate({
+      category: "roomTypes",
+      mode: "browse",
+      stars: ["3", "5"],
+      hotelType: ["hotel", "villa"],
+      bedType: ["king", "queen"],
+      mealPlan: ["breakfast", "all_inclusive"],
+      facilities: ["wifi", "pool"],
+      distanceFromHaram: ["500|m", "1|km"],
+      area: ["العزيزية", "الششة"],
+    });
+    jest.advanceTimersByTime(250);
+  });
+  await act(async () => Promise.resolve());
+
+  expect(apiSearchPublicAccommodations).toHaveBeenCalledWith(
+    expect.objectContaining({
+      stars: '["3","5"]',
+      hotelType: '["hotel","villa"]',
+      bedType: '["king","queen"]',
+      mealPlan: '["breakfast","all_inclusive"]',
+      facilities: '["wifi","pool"]',
+      distanceFromHaram: '["500|m","1|km"]',
+      area: '["العزيزية","الششة"]',
+    }),
+    expect.any(Object),
+  );
+  expect(result.current.accommodationFilterOptions).toEqual(filterOptions);
 });
 
 test("preserves TripDeparture-backed ziyarat results from the public catalog API", async () => {

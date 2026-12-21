@@ -17,6 +17,7 @@ import i18n from "../../i18n";
 
 const clearStoredSession = () => {
   clearAuthMemory();
+  sessionStorage.removeItem("travel.authenticated");
   localStorage.removeItem("currentUser");
   localStorage.removeItem("token");
 };
@@ -26,9 +27,21 @@ const persistSession = (
   { user, token, csrfToken },
   { newSession = false } = {},
 ) => {
+  const userId = user?._id || user?.id;
+  const guestCart = sessionStorage.getItem("travel.guest-cart");
+  if (newSession && userId && guestCart) {
+    const ownerKey = `travel.guest-cart.${userId}`;
+    let destination = ownerKey;
+    let suffix = 1;
+    while (sessionStorage.getItem(destination)) destination = `${ownerKey}.pending.${suffix++}`;
+    sessionStorage.setItem(destination, guestCart);
+    sessionStorage.removeItem("travel.guest-cart");
+  }
   state.currentUser = user;
   state.token = token;
   state.bootstrapStatus = "resolved";
+  state.sessionExpired = false;
+  sessionStorage.setItem("travel.authenticated", "1");
   setAuthMemory({ token, csrfToken, newSession });
 };
 
@@ -168,6 +181,7 @@ const authSlice = createSlice({
     error: null,
     TypeAction: null,
     bootstrapStatus: "idle",
+    sessionExpired: false,
   },
   reducers: {
     logoutUser: (state) => {
@@ -175,6 +189,7 @@ const authSlice = createSlice({
       clearStoredSession();
       state.token = null;
       state.TypeAction = "logout";
+      state.sessionExpired = false;
       state.bootstrapStatus = "resolved";
     },
     clearError: (state) => {
@@ -291,6 +306,7 @@ const authSlice = createSlice({
         state.currentUser = null;
         state.token = null;
         state.bootstrapStatus = "resolved";
+        state.sessionExpired = sessionStorage.getItem("travel.authenticated") === "1";
         clearStoredSession();
       });
   },

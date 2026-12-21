@@ -37,6 +37,7 @@ export default function UniversalCardsContainer({
   getBadges = () => [],
 
   getMeta = () => [],
+  metaStyle = "default",
 
   getPrice,
 
@@ -54,6 +55,10 @@ export default function UniversalCardsContainer({
   onEdit,
   onDelete,
   onDuplicate,
+  onMap,
+  mapLabel,
+  getSecondaryAction,
+  showViewLabel = true,
   onNavigate,
 
   showStatus = true,
@@ -110,6 +115,7 @@ export default function UniversalCardsContainer({
           clickable={clickable}
           badges={getBadges(item) || []}
           meta={getMeta(item) || []}
+          metaStyle={metaStyle}
           price={getPrice ? getPrice(item) : undefined}
           currency={getCurrency ? getCurrency(item) : undefined}
           footer={getFooter ? getFooter(item, index) : undefined}
@@ -118,6 +124,10 @@ export default function UniversalCardsContainer({
           onEdit={onEdit ? () => onEdit(item) : undefined}
           onDelete={onDelete ? () => onDelete(item) : undefined}
           onDuplicate={onDuplicate ? () => onDuplicate(item) : undefined}
+          mapUrl={onMap ? onMap(item) : undefined}
+          mapLabel={mapLabel}
+          secondaryAction={getSecondaryAction ? getSecondaryAction(item) : undefined}
+          showViewLabel={showViewLabel}
           onNavigate={onNavigate ? () => onNavigate(item) : undefined}
         />
       ))}

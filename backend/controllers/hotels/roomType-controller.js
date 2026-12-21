@@ -13,9 +13,13 @@ import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
 import { AUDIT_ENTITIES } from "../../constants/audit/audit-entities.js";
 
 export const getAllRoomType = asyncHandler(async (req, res) => {
-  const { search, isActive, bedType } = req.query;
+  const { search, isActive, bedType, hotel } = req.query;
   const filter = { isDeleted: false, ...buildSearchQuery({ search, searchFields: ["nameAr", "nameEn", "descriptionAr", "descriptionEn"] }) };
   if (bedType) filter.bedType = bedType;
+  if (hotel) {
+    if (!mongoose.Types.ObjectId.isValid(hotel)) throw new AppError("INVALID_LOOKUP_ID", 400, "hotel");
+    filter.hotel = hotel;
+  }
   if (isActive !== undefined) filter.isActive = isActive === "true";
   const { page, skip, limit } = buildPagination(req.query);
   const sort = buildProductSort({ value: req.query.sort, priceField: "pricing.basePrice" });
@@ -35,7 +39,11 @@ export const getRoomTypeById = asyncHandler(async (req, res) => {
 
 export const getRoomTypesByHotelId = asyncHandler(async (req, res) => {
   if (!mongoose.Types.ObjectId.isValid(req.params.hotelId)) throw new AppError("INVALID_LOOKUP_ID", 400, "hotelId");
-  const data = await RoomType.find({ hotel: req.params.hotelId, isDeleted: false }).populate("hotel", "nameAr nameEn").sort({ createdAt: -1 });
+  const { search, bedType, isActive, sort } = req.query;
+  const filter = { hotel: req.params.hotelId, isDeleted: false, ...buildSearchQuery({ search, searchFields: ["nameAr", "nameEn", "descriptionAr", "descriptionEn"] }) };
+  if (bedType) filter.bedType = bedType;
+  if (isActive !== undefined && isActive !== "") filter.isActive = isActive === "true";
+  const data = await RoomType.find(filter).populate("hotel", "nameAr nameEn").sort(sort ? buildProductSort({ value: sort, priceField: "pricing.basePrice" }) : { createdAt: -1 });
   res.status(200).json({ success: true, count: data.length, data });
 });
 

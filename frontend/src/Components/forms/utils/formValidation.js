@@ -74,5 +74,14 @@ export const validateFormFields = (fields, formState, isArabic) =>
     const path = getFieldPath(field);
     const message = validateFormField(field, get(formState, path), isArabic, formState);
     if (message) errors[path] = message;
+    if (field.type === "array" && Array.isArray(get(formState, path))) {
+      get(formState, path).forEach((item, index) => {
+        (field.fields || []).filter((subField) => (subField.language || subField.validateInArray) && (!subField.condition || (Array.isArray(subField.condition.value) ? subField.condition.value.includes(item?.[subField.condition.field]) : item?.[subField.condition.field] === subField.condition.value))).forEach((subField) => {
+          const subPath = `${path}.${index}.${subField.name}`;
+          const subMessage = validateFormField(subField, item?.[subField.name], isArabic, subField.validateInArray ? item : formState);
+          if (subMessage) errors[subPath] = subMessage;
+        });
+      });
+    }
     return errors;
   }, {});

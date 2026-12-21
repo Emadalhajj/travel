@@ -3,6 +3,9 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import UniversalForm from "./UniversalForm";
 import i18n from "../../i18n";
 import { visaFormConfig } from "../common/ModalForms/visa/visaFormConfig";
+import { roomTypeFormConfig } from "../common/ModalForms/hotel/roomTypeFormConfig";
+
+jest.mock("../shared/accommodation/HotelMap", () => () => null);
 
 const config = {
   conditionKey: "tripType",
@@ -27,6 +30,26 @@ const config = {
 };
 
 describe("UniversalForm field errors", () => {
+  it("validates both languages in room pricing periods before saving", async () => {
+    await i18n.changeLanguage("ar");
+    const formRef = createRef();
+    const onSave = jest.fn();
+    const pricingField = roomTypeFormConfig().commonFields.find((field) => field.name === "pricing.pricingPeriods");
+    const { unmount } = render(<UniversalForm ref={formRef} onSave={onSave} config={{ commonFields: [pricingField] }} initialData={{ pricing: { pricingPeriods: [{ nameAr: "Season", nameEn: "موسم", periodType: "weekend", price: 400 }] } }} />);
+    await screen.findByDisplayValue("Season");
+    await act(async () => formRef.current.submit());
+    expect(screen.getByText("يرجى إدخال النص باللغة العربية")).toBeTruthy();
+    expect(screen.getByText("يرجى إدخال النص باللغة الإنجليزية")).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/اسم الفترة \(عربي\)/), { target: { value: "موسم" } });
+    fireEvent.change(screen.getByLabelText(/اسم الفترة \(إنجليزي\)/), { target: { value: "Season" } });
+    expect(screen.queryByText("يرجى إدخال النص باللغة العربية")).toBeNull();
+    expect(screen.queryByText("يرجى إدخال النص باللغة الإنجليزية")).toBeNull();
+    await act(async () => formRef.current.submit());
+    expect(onSave).toHaveBeenCalled();
+    unmount();
+    await i18n.changeLanguage("en");
+  });
   it("preserves conditional array values during edit in StrictMode", async () => {
     const editConfig = {
       conditionKey: "type",

@@ -6,6 +6,7 @@ import DraftBooking from "../../models/draft-bookings/draft-booking-model.js";
 import Trip from "../../models/transportition/trip-model.js";
 import TripDeparture from "../../models/transportition/trip-departure-model.js";
 import Inventory from "../../models/inventory-model.js";
+import PaymentTransaction from "../../models/payments/paymentTransaction-model.js";
 import {
   buildBookingItemsFromDraft,
   buildBookingProductReferences,
@@ -19,6 +20,7 @@ const ids = {
   trip: "64b000000000000000000002",
   otherTrip: "64b000000000000000000003",
   departure: "64b000000000000000000004",
+  draft: "64b000000000000000000005",
 };
 
 const departureRow = {
@@ -108,10 +110,11 @@ test("new Draft saves an authoritative TripDeparture snapshot", async () => {
   });
 });
 
-test("Draft update preserves the verified departure identity", async () => {
+test("Draft update preserves the verified departure identity", async (t) => {
   await withTripModels(async () => {
+    t.mock.method(PaymentTransaction, "findOne", () => ({ ...queryReturning(null), sort() { return this; } }));
     const draft = {
-      _id: "draft-1",
+      _id: ids.draft,
       user: ids.user,
       status: DRAFT_BOOKING_STATUS.DRAFT,
       travelers: [],
@@ -139,6 +142,9 @@ test("Draft update preserves the verified departure identity", async () => {
     assert.equal(String(updated.trip.tripId), ids.trip);
     assert.equal(String(updated.trip.departureId), ids.departure);
     assert.equal(updated.trip.quantity, 3);
+    assert.equal(updated.trip.unitPrice, 450);
+    assert.equal(updated.trip.nameEn, tripRow.nameEn);
+    assert.equal(new Date(updated.trip.departureAt).toISOString(), departureRow.departureAt.toISOString());
   });
 });
 

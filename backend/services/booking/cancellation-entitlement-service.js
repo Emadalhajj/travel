@@ -19,9 +19,17 @@ const identity = (value = {}) =>
   `${String(value.sourceType || "").toUpperCase()}:${String(value.sourceId || "")}`;
 const plain = (value) => value?.toObject ? value.toObject() : value || {};
 
-const confirmedEvidence = (booking, component) =>
-  (booking.cancellationCostEvidence || []).find((item) =>
+const confirmedEvidence = (booking, component) => {
+  const evidence = (booking.cancellationCostEvidence || []).find((item) =>
     identity(item) === identity(component) && item.assessmentStatus === "CONFIRMED");
+  if (evidence && booking.paymentCurrencyQuote?.paymentCurrency) {
+    const pricing = (booking.componentPricingSnapshots || []).find((item) => identity(item) === identity(component));
+    if (!pricing || String(evidence.currency || "").toUpperCase() !== String(pricing.currency || "").toUpperCase()) {
+      throw new AppError("CANCELLATION_CURRENCY_INCONSISTENT", 409, "cancellationCostEvidence.currency");
+    }
+  }
+  return evidence;
+};
 
 const fulfillmentFor = (booking, component, packageBooking) => packageBooking
   ? (booking.componentFulfillmentStates || []).find((item) => identity(item) === identity(component))
@@ -193,6 +201,89 @@ const financialTotals = (transactions = [], currency) => {
   return { grossPaid: round(captured), alreadyRefunded: round(refunded) };
 };
 
+// Allocate the exact, already-charged currency totals, never a live FX rate.
+// Largest remainder makes the component allocations add up to the frozen quote.
+const allocateMinor = (total, weights) => {
+  const sum = weights.reduce((a, b) => a + b, 0n);
+  if (sum === 0n) {
+    if (total !== 0n) throw new AppError("CANCELLATION_SNAPSHOT_INCOMPLETE", 409, "paymentCurrencyQuote");
+    return weights.map(() => 0n);
+  }
+  const rows = weights.map((weight, index) => ({ index, value: total * weight / sum, remainder: total * weight % sum }));
+  let remaining = total - rows.reduce((value, row) => value + row.value, 0n);
+  const order = [...rows].sort((a, b) => a.remainder === b.remainder ? a.index - b.index : a.remainder > b.remainder ? -1 : 1);
+  for (const row of order) { if (remaining <= 0n) break; row.value += 1n; remaining -= 1n; }
+  return rows.map((row) => row.value);
+};
+
+// Allocate only from the approved decision's remaining policy entitlements.
+// Ties are stable in snapshot order and no rounding unit can exceed its cap.
+export const allocateApprovedFxRefund = ({ breakdown, amount, currency }) => {
+  const total = minor(amount);
+  const caps = breakdown.map((item) => minor(item.remainingRefundableAmount));
+  if (total <= 0n || total > caps.reduce((a, b) => a + b, 0n)) {
+    throw new AppError("CANCELLATION_OVERRIDE_INVALID", 409, "approvedRefundAmount");
+  }
+  return allocateMinor(total, caps).map((value, index) => value ? {
+    sourceType: breakdown[index].sourceType, sourceId: breakdown[index].sourceId,
+    amount: Number(value) / 100, currency,
+  } : null).filter(Boolean);
+};
+const minor = (amount) => {
+  const value = Number(amount);
+  const cents = Math.round(value * 100);
+  if (!Number.isFinite(value) || value < 0 || !Number.isSafeInteger(cents) || Math.abs(value - cents / 100) > 1e-8) {
+    throw new AppError("CANCELLATION_SNAPSHOT_INCOMPLETE", 409, "paymentCurrencyQuote");
+  }
+  return BigInt(cents);
+};
+const allocateFrozenQuote = (breakdown, quote) => {
+  const currency = String(quote.paymentCurrency || "").toUpperCase();
+  const conversions = Array.isArray(quote.conversions) ? quote.conversions : [];
+  if (!currency || !conversions.length || new Set(conversions.map((row) => row.fromCurrency)).size !== conversions.length ||
+      new Set(breakdown.map(identity)).size !== breakdown.length) {
+    throw new AppError("CANCELLATION_SNAPSHOT_INCOMPLETE", 409, "paymentCurrencyQuote");
+  }
+  let total = 0n;
+  const allocated = new Array(breakdown.length);
+  for (const conversion of conversions) {
+    const entries = breakdown.map((item, index) => ({ item, index })).filter(({ item }) => item.currency === conversion.fromCurrency);
+    if (!entries.length || conversion.toCurrency !== currency || !/^\d+$/.test(String(conversion.convertedMinorUnits))) {
+      throw new AppError("CANCELLATION_SNAPSHOT_INCOMPLETE", 409, "paymentCurrencyQuote");
+    }
+    const sourceAmounts = entries.map(({ item }) => minor(item.grossPaid));
+    if (sourceAmounts.reduce((a, b) => a + b, 0n) !== minor(conversion.sourceTotal)) {
+      throw new AppError("CANCELLATION_SNAPSHOT_INCOMPLETE", 409, "componentPricingSnapshots");
+    }
+    const converted = BigInt(conversion.convertedMinorUnits);
+    total += converted;
+    const shares = allocateMinor(converted, sourceAmounts);
+    entries.forEach(({ item, index }, i) => {
+      const refund = minor(item.refundableAmount);
+      let penalty = minor(item.penalties);
+      const external = minor(item.externalFees);
+      const supplier = minor(item.supplierCosts);
+      if (!item.eligible && refund + penalty + external + supplier < sourceAmounts[i]) {
+        penalty += sourceAmounts[i] - refund - penalty - external - supplier;
+      }
+      if (refund + penalty + external + supplier !== sourceAmounts[i]) {
+        throw new AppError("CANCELLATION_SNAPSHOT_INCOMPLETE", 409, "componentPricingSnapshots");
+      }
+      const [paidRefund, paidPenalty, paidExternal, paidSupplier] = allocateMinor(shares[i], [refund, penalty, external, supplier]);
+      const money = (value) => Number(value) / 100;
+      allocated[index] = { ...item, originalCurrency: item.currency, originalGrossPaid: item.grossPaid,
+        originalRefundableAmount: item.refundableAmount, currency, grossPaid: money(shares[i]),
+        refundableAmount: money(paidRefund), penalties: money(paidPenalty), externalFees: money(paidExternal),
+        supplierCosts: money(paidSupplier), refundableBeforeDeductions: money(paidRefund + paidExternal + paidSupplier),
+        retainedAmount: money(paidPenalty + paidExternal + paidSupplier) };
+    });
+  }
+  if (allocated.filter(Boolean).length !== breakdown.length || !/^\d+$/.test(String(quote.totalMinorUnits)) || total !== BigInt(quote.totalMinorUnits) || total > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new AppError("CANCELLATION_SNAPSHOT_INCOMPLETE", 409, "paymentCurrencyQuote");
+  }
+  return allocated;
+};
+
 const approvedCreditTransaction = (transactions = []) => transactions.find((transaction) =>
   String(transaction?.methodCode || "").toUpperCase() === PAYMENT_METHOD_CODES.CREDIT &&
   String(transaction?.status || "") === PAYMENT_TRANSACTION_STATUSES.APPROVED_PENDING_COLLECTION &&
@@ -218,21 +309,56 @@ export const calculateCancellationEntitlement = ({ booking, paymentTransactions 
   }
   const policyMap = new Map(policies.map((item) => [identity(item), item]));
   const currencies = new Set(pricing.map((item) => String(item.currency || "").toUpperCase()));
-  if (currencies.size !== 1 || ![...currencies][0]) {
+  const fxQuote = booking.paymentCurrencyQuote?.paymentCurrency ? plain(booking.paymentCurrencyQuote) : null;
+  if ((!fxQuote && currencies.size !== 1) || ![...currencies][0]) {
     throw new AppError("CANCELLATION_CURRENCY_INCONSISTENT", 409, "currency");
   }
-  const currency = [...currencies][0];
+  const currency = fxQuote ? String(fxQuote.paymentCurrency).toUpperCase() : [...currencies][0];
   const packageBooking = String(booking.bookingContext || "").toUpperCase() !== "SERVICE";
-  const breakdown = pricing.map((item) => {
+  let breakdown = pricing.map((item) => {
     const componentPolicy = policyMap.get(identity(item));
     if (!componentPolicy) throw new AppError("CANCELLATION_SNAPSHOT_INCOMPLETE", 409, "componentCancellationPolicies");
     return componentResult({ booking, pricing: item, componentPolicy, requestedAt: at,
       origin: normalizedOrigin, noShow: Boolean(noShow), approvedResolution: resolution,
       packageBooking });
   });
+  if (fxQuote) breakdown = allocateFrozenQuote(breakdown, fxQuote);
   const componentBlocking = breakdown.find((item) => ["COST_ASSESSMENT_REQUIRED", "FULFILLMENT_STATE_MISSING",
     "POLICY_ANCHOR_MISSING"].includes(item.blockedReason));
   const { grossPaid, alreadyRefunded } = financialTotals(paymentTransactions, currency);
+  if (fxQuote) {
+    const remainingByComponent = new Map(breakdown.map((item) => [identity(item), 0n]));
+    for (const transaction of paymentTransactions) {
+      if (transaction.financialOperation?.type === "REFUND" &&
+          ["CLAIMED", "PROVIDER_PENDING", "UNKNOWN"].includes(transaction.financialOperation.status)) {
+        throw new AppError("PAYMENT_OPERATION_IN_PROGRESS", 409, "financialOperation");
+      }
+      for (const event of transaction.financialEvents || []) {
+        if (event.type !== FINANCIAL_EVENT_TYPES.REFUND) continue;
+        const allocations = event.componentAllocations;
+        if (!Array.isArray(allocations) || !allocations.length) {
+          throw new AppError("CANCELLATION_SNAPSHOT_INCOMPLETE", 409, "refundComponentAllocations");
+        }
+        const seen = new Set(); let sum = 0n;
+        for (const allocation of allocations) {
+          const key = identity(allocation); const value = minor(allocation.amount);
+          if (!remainingByComponent.has(key) || seen.has(key) || value <= 0n || String(allocation.currency || "").toUpperCase() !== currency) {
+            throw new AppError("CANCELLATION_SNAPSHOT_INCOMPLETE", 409, "refundComponentAllocations");
+          }
+          seen.add(key); sum += value;
+          remainingByComponent.set(key, remainingByComponent.get(key) + value);
+        }
+        if (sum !== minor(event.amount)) throw new AppError("CANCELLATION_SNAPSHOT_INCOMPLETE", 409, "refundComponentAllocations");
+      }
+    }
+    breakdown = breakdown.map((item) => {
+      const refunded = remainingByComponent.get(identity(item));
+      const entitlement = minor(item.refundableAmount);
+      if (refunded > entitlement) throw new AppError("CANCELLATION_SNAPSHOT_INCOMPLETE", 409, "refundComponentAllocations");
+      return { ...item, alreadyRefundedAmount: Number(refunded) / 100,
+        remainingRefundableAmount: Number(entitlement - refunded) / 100 };
+    });
+  }
   const creditTransaction = approvedCreditTransaction(paymentTransactions);
   const isCreditSettlement = Boolean(creditTransaction);
   const creditTotalAmount = round(breakdown.reduce((sum, item) => sum + item.grossPaid, 0));
@@ -246,8 +372,11 @@ export const calculateCancellationEntitlement = ({ booking, paymentTransactions 
   const totalEntitlement = round(breakdown.reduce((sum, item) => sum + item.refundableAmount, 0));
   const policyRetainedAmount = round(breakdown.reduce((sum, item) => sum + item.retainedAmount, 0));
   const remainingPaid = round(Math.max(0, grossPaid - alreadyRefunded));
+  const availableEntitlement = fxQuote
+    ? round(breakdown.reduce((sum, item) => sum + item.remainingRefundableAmount, 0))
+    : totalEntitlement - alreadyRefunded;
   const refundNow = blockedReason ? 0 : round(Math.max(0,
-    Math.min(remainingPaid, totalEntitlement - alreadyRefunded)));
+    Math.min(remainingPaid, availableEntitlement)));
   const retainedAmount = isCreditSettlement
     ? policyRetainedAmount
     : round(Math.max(0, grossPaid - alreadyRefunded - refundNow));
@@ -289,7 +418,7 @@ export const calculateAndPersistCancellationDecisionService = async ({ bookingId
   if (!mongoose.Types.ObjectId.isValid(bookingId)) throw new AppError("INVALID_BOOKING_ID", 400, "bookingId");
   const deps = {
     findBooking: (filter) => Booking.findOne(filter),
-    findPayments: (filter) => PaymentTransaction.find(filter).select("currency +financialEvents"),
+    findPayments: (filter) => PaymentTransaction.find(filter).select("currency +financialEvents +financialOperation"),
     saveDecision: (filter, decision) => Booking.findOneAndUpdate(filter,
       { $set: { cancellationDecision: decision }, $inc: { __v: 1 } },
       { new: true, runValidators: true }),

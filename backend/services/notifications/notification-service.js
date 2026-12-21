@@ -191,6 +191,7 @@ export const createNotificationServiceLayer = ({
     createdBy,
     deduplicationKey = null,
     delivery = null,
+    session = null,
   }) => {
     const normalizedKey = normalizeDeduplicationKey(deduplicationKey);
     const deferredEmail = channel === NOTIFICATION_CHANNELS.EMAIL && Boolean(delivery?.deferred);
@@ -238,12 +239,17 @@ export const createNotificationServiceLayer = ({
     };
 
     try {
+      if (session && normalizedKey) {
+        const existing = await NotificationModel.findOne({ deduplicationKey: normalizedKey }).session(session);
+        if (existing) return { notification: existing, created: false };
+      }
+      const created = session ? (await NotificationModel.create([payload], { session }))[0] : await NotificationModel.create(payload);
       return {
-        notification: await NotificationModel.create(payload),
+        notification: created,
         created: true,
       };
     } catch (error) {
-      if (error?.code !== 11000 || !normalizedKey) throw error;
+      if (error?.code !== 11000 || !normalizedKey || session) throw error;
       const existing = await NotificationModel.findOne({
         deduplicationKey: normalizedKey,
       });

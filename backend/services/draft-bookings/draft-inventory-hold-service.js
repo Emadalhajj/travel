@@ -12,6 +12,8 @@ export const createDraftInventoryHoldEnsurer = ({
   draft,
   idempotencyKey,
   paymentTransaction = null,
+  paymentGroupKey = null,
+  rejectExpiredReuse = false,
   expiresAt = null,
   userId = null,
   req = null,
@@ -27,8 +29,8 @@ export const createDraftInventoryHoldEnsurer = ({
       await draft.save(session ? { session } : undefined);
     }
   }
-  await assertVisaInventory({ draft });
-  const requirements = buildRequirements({ draft });
+  const visaInventory = await assertVisaInventory({ draft, ...(session ? { session } : {}) });
+  const requirements = buildRequirements({ draft, visaInventory });
 
   if (
     !requirements.programReservation &&
@@ -41,6 +43,8 @@ export const createDraftInventoryHoldEnsurer = ({
     idempotencyKey,
     draftBooking: draft._id,
     paymentTransaction,
+    paymentGroupKey,
+    rejectExpiredReuse,
     user: userId || draft.user || req?.user?._id || null,
     programReservation: requirements.programReservation,
     inventoryReservations: requirements.inventoryReservations,

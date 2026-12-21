@@ -1,6 +1,37 @@
 import User from "../../models/user-model.js";
 import { NOTIFICATION_TYPES } from "../../constants/notifications/notification-constants.js";
 import { sendNotificationChannels } from "./notification-channel-service.js";
+import { createNotification } from "./notification-service.js";
+import { ADMIN_ROLES } from "../../constants/auth/roles.js";
+import AuditLog from "../../models/audit/audit-log-model.js";
+import { createAuditLog } from "../audit/audit-log-service.js";
+import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
+import { AUDIT_ENTITIES } from "../../constants/audit/audit-entities.js";
+
+// Database notifications use the existing unique key. A failed insert throws,
+// so the worker retries the same scan page rather than losing the alert.
+export const notifyPaymentMonitoringCases = async (cases, { withFence = null } = {}) => {
+  const admins = await User.find({ role: { $in: ADMIN_ROLES }, isActive: true }).select("_id").lean();
+  if (!admins.length && cases.length) throw new Error("No active payment-monitoring administrators");
+  for (const item of cases) for (const code of item.codes) for (const admin of admins) {
+    const deliver = async (session = null) => {
+    const notice = await createNotification({ user: admin._id, ...(item.bookingId ? { booking: item.bookingId } : {}),
+      titleAr: "تنبيه مراجعة المدفوعات", titleEn: "Payment review alert",
+      messageAr: `تتطلب المعاملة ${item.transactionId} المراجعة: ${code}.`, messageEn: `Transaction ${item.transactionId} requires review: ${code}.`,
+      type: NOTIFICATION_TYPES.GENERAL, channel: "database",
+      metadata: { paymentTransactionId: item.transactionId, code },
+      deduplicationKey: `payment-monitor:${item.transactionId}:${code}:${admin._id}`, session });
+    const existingAudit = AuditLog.exists({ action: AUDIT_ACTIONS.CREATE, entity: AUDIT_ENTITIES.NOTIFICATION, entityId: notice._id, "metadata.scope": "payment_monitoring" });
+    if (session) existingAudit.session(session);
+    if (!await existingAudit) {
+      await createAuditLog({ action: AUDIT_ACTIONS.CREATE, entity: AUDIT_ENTITIES.NOTIFICATION, entityId: notice._id,
+        metadata: { scope: "payment_monitoring", paymentTransactionId: item.transactionId, code }, session });
+    }
+    };
+    if (withFence) await withFence(deliver); else await deliver();
+  }
+  return { cases: cases.length, administrators: admins.length };
+};
 
 const transactionUser = (transaction) => transaction?.user?._id || transaction?.user || null;
 const bookingId = (booking, transaction) => booking?._id || transaction?.booking?._id || transaction?.booking || null;

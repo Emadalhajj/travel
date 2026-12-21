@@ -36,6 +36,7 @@ import { protect, authorize } from "../../middleware/authMiddleware.js";
 import {
   createDraft,
   updateDraft,
+  updateDraftCart,
   getDraft,
   getMyDrafts,
   getAllDrafts,
@@ -48,6 +49,11 @@ import {
   applyDraftCoupon,
   removeDraftCoupon,
   acceptDraftTerms,
+  acceptDraftPriceChange,
+  createDraftPaymentCurrencyQuote,
+  acceptDraftPaymentCurrencyQuote,
+  resumeDraft,
+  setDraftAdminDiscount,
 } from "../../controllers/draft-bookings/draft-booking-controller.js";
 import {
   uploadDraftDocument as uploadDraftDocumentMiddleware,
@@ -145,6 +151,8 @@ DraftBookingRoute.patch(
   expireDrafts,
 );
 
+DraftBookingRoute.put("/draft-bookings/:id/cart", protect, updateDraftCart);
+
 
 /*
 =====================================================
@@ -163,7 +171,12 @@ DraftBookingRoute.patch(
 
 DraftBookingRoute.post("/draft-bookings/:id/coupon", protect, applyDraftCoupon);
 DraftBookingRoute.delete("/draft-bookings/:id/coupon", protect, removeDraftCoupon);
+DraftBookingRoute.put("/draft-bookings/:id/admin-discount", protect, authorize("admin", "superAdmin"), setDraftAdminDiscount);
 DraftBookingRoute.post("/draft-bookings/:id/terms-acceptance", protect, acceptDraftTerms);
+DraftBookingRoute.post("/draft-bookings/:id/price-change-acceptance", protect, acceptDraftPriceChange);
+DraftBookingRoute.post("/draft-bookings/:id/payment-currency-quote", protect, createDraftPaymentCurrencyQuote);
+DraftBookingRoute.post("/draft-bookings/:id/payment-currency-quote/acceptance", protect, acceptDraftPaymentCurrencyQuote);
+DraftBookingRoute.post("/draft-bookings/:id/resume", protect, resumeDraft);
 
 /*
 =====================================================

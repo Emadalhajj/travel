@@ -23,6 +23,14 @@ Callback أو Webhook من مزود الدفع.
 */
 
 import AppError from "../../utils/AppError.js";
+import mongoose from "mongoose";
+import { createAuditLog } from "../audit/audit-log-service.js";
+import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
+import { AUDIT_ENTITIES } from "../../constants/audit/audit-entities.js";
+import DraftBooking from "../../models/draft-bookings/draft-booking-model.js";
+import PaymentTransaction from "../../models/payments/paymentTransaction-model.js";
+import InventoryHold from "../../models/inventory-hold-model.js";
+import { quoteFingerprint } from "../pricing/draft-pricing-service.js";
 import { roundPrice } from "../../utils/roundPrice.js";
 
 import {
@@ -68,7 +76,7 @@ import {
   sendPaymentReceivedNotification,
 } from "../notifications/payment-notification-service.js";
 import { buildPaymentReceivedNotificationIntent } from "../notifications/notification-service.js";
-import { appendConfirmedFinancialEvent } from "./payment-financial-event-service.js";
+import { appendConfirmedFinancialEvent, summarizeCurrencyPayments } from "./payment-financial-event-service.js";
 import {
   FINANCIAL_EVENT_TYPES,
   FINANCIAL_EVIDENCE_SOURCES,
@@ -89,6 +97,20 @@ const PAYMENT_CONFIRMED_STATUSES = new Set([
   PAYMENT_TRANSACTION_STATUSES.PAID_PENDING_BOOKING,
   ...SUCCESS_STATUSES,
 ]);
+
+const readGroupedPaymentProgress = async (transaction) => {
+  const draft = await DraftBooking.findOne({ _id: transaction.draftBooking, user: transaction.user, isDeleted: { $ne: true } }).lean();
+  if (!draft || draft.pricing?.currencyTotals?.length < 2) {
+    throw new AppError("PAYMENT_TRANSACTION_INVALID", 409, "draftBooking");
+  }
+  const transactions = await PaymentTransaction.find({ draftBooking: draft._id, user: transaction.user,
+    paymentGroupKey: transaction.paymentGroupKey, isDeleted: false, purpose: "BOOKING_PAYMENT" }).select("+financialEvents").lean();
+  const summary = summarizeCurrencyPayments({ currencyTotals: draft.pricing.currencyTotals, transactions });
+  const hold = await InventoryHold.findOne({ draftBooking: draft._id, paymentGroupKey: transaction.paymentGroupKey,
+    status: "held", isActive: true, expiresAt: { $gt: new Date() } }).select("_id").lean();
+  const consent = draft.priceChangeConsent;
+  return { ...summary, holdValid: Boolean(hold), consentValid: Boolean(consent?.acceptedAt && consent.acceptedBy && consent.pricingFingerprint === quoteFingerprint(draft.pricing)) };
+};
 
 const resolveTransactionIdentifier = ({
   transactionId,
@@ -290,8 +312,34 @@ export const completeProviderPaymentService = async ({
       exposeCredentials: true,
     });
 
-  const verification =
-    await verifyProviderPayment({
+  const verificationStartedAt = new Date();
+  const verificationAttemptId = new mongoose.Types.ObjectId();
+  if (!transaction.paymentGroupKey) {
+    // Persist an uncertain intent before contacting the provider. If either
+    // write fails, do not start a verification whose result could be lost.
+    await createAuditLog({ action: AUDIT_ACTIONS.PROVIDER_VERIFICATION_STARTED,
+      entity: AUDIT_ENTITIES.PAYMENT_TRANSACTION, entityId: transaction._id,
+      metadata: { attemptId: String(verificationAttemptId), status: "UNKNOWN" } });
+    await PaymentTransaction.updateOne({ _id: transaction._id,
+      $or: [{ "providerVerification.checkedAt": null }, { "providerVerification.checkedAt": { $lt: verificationStartedAt } }] },
+    { $set: { "providerVerification.status": "UNKNOWN", "providerVerification.checkedAt": verificationStartedAt } });
+  }
+  const recordUnresolvedVerification = async (status) => {
+    if (transaction.paymentGroupKey) return;
+    try {
+      await createAuditLog({ action: AUDIT_ACTIONS.PROVIDER_VERIFICATION_OBSERVED,
+        entity: AUDIT_ENTITIES.PAYMENT_TRANSACTION, entityId: transaction._id,
+        metadata: { attemptId: String(verificationAttemptId), status } });
+      if (!["PENDING", "UNKNOWN"].includes(status)) return;
+      await PaymentTransaction.updateOne({ _id: transaction._id,
+        status: { $in: ["initiated", "pending", "pending_verification", "pending_review", "processing", "authorized"] },
+        "providerVerification.checkedAt": verificationStartedAt },
+      { $set: { "providerVerification.status": status, "providerVerification.checkedAt": verificationStartedAt } });
+    } catch { /* The prewritten UNKNOWN intent remains available for review. */ }
+  };
+  let verification;
+  try {
+    verification = await verifyProviderPayment({
       providerCode:
         transaction.providerCode ||
         provider.code,
@@ -301,20 +349,27 @@ export const completeProviderPaymentService = async ({
       providerConfig:
         buildProviderConfig(provider),
     });
+  } catch (error) {
+    await recordUnresolvedVerification("UNKNOWN");
+    throw error;
+  }
 
   validateVerifiedPayment({
     transaction,
     verification,
   });
 
+  await recordUnresolvedVerification(verification.verificationStatus);
+
   if (
-    verification.verificationStatus ===
-    "PENDING"
+    ["PENDING", "UNKNOWN"].includes(verification.verificationStatus)
   ) {
-    return buildSafePaymentCompletionResult({
+    const result = buildSafePaymentCompletionResult({
       transaction,
       verificationStatus: "PENDING",
     });
+    if (transaction.paymentGroupKey) result.group = await readGroupedPaymentProgress(transaction);
+    return result;
   }
 
   if (
@@ -336,11 +391,11 @@ export const completeProviderPaymentService = async ({
 
     await sendPaymentFailedNotification({ transaction, req });
 
-    await releaseDraftCouponClaim({
-      paymentTransactionId: transaction._id,
-    });
+    if (!transaction.paymentGroupKey) {
+      await releaseDraftCouponClaim({ paymentTransactionId: transaction._id });
+    }
 
-    if (linkedHold?._id) {
+    if (linkedHold?._id && !transaction.paymentGroupKey) {
       try {
         await releaseInventoryHoldService({
           holdId: linkedHold._id,
@@ -352,10 +407,12 @@ export const completeProviderPaymentService = async ({
       }
     }
 
-    return buildSafePaymentCompletionResult({
+    const result = buildSafePaymentCompletionResult({
       transaction,
       verificationStatus: "FAILED",
     });
+    if (transaction.paymentGroupKey) result.group = await readGroupedPaymentProgress(transaction);
+    return result;
   }
 
   if (
@@ -390,10 +447,12 @@ export const completeProviderPaymentService = async ({
       });
     }
 
-    return buildSafePaymentCompletionResult({
+    const result = buildSafePaymentCompletionResult({
       transaction,
       verificationStatus: "AUTHORIZED",
     });
+    if (transaction.paymentGroupKey) result.group = await readGroupedPaymentProgress(transaction);
+    return result;
   }
 
   await appendConfirmedFinancialEvent({
@@ -407,11 +466,13 @@ export const completeProviderPaymentService = async ({
     providerReference: verification.providerReference || transaction.providerReference,
   });
 
-  await commitCouponClaim({
-    userId: transaction.user,
-    paymentTransactionId: transaction._id,
-    bookingId: transaction.booking || null,
-  });
+  if (!transaction.paymentGroupKey) {
+    await commitCouponClaim({
+      userId: transaction.user,
+      paymentTransactionId: transaction._id,
+      bookingId: transaction.booking || null,
+    });
+  }
 
   /*
   طلبا Capture متزامنان قد يثبتان نفس الحدث المالي، ثم يكمل أحدهما
@@ -455,6 +516,14 @@ export const completeProviderPaymentService = async ({
           verification.providerReference,
         req,
       });
+  }
+
+  // The grouped checkout/conversion contract remains disabled. Preserve the
+  // verified capture without issuing a ticket or booking on one currency.
+  if (transaction.paymentGroupKey) {
+    const result = buildSafePaymentCompletionResult({ transaction, verificationStatus: "PROCESSING" });
+    result.group = await readGroupedPaymentProgress(transaction);
+    return result;
   }
 
   let fulfillmentResult = { required: false, confirmed: true, transaction };

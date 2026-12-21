@@ -110,6 +110,20 @@ beforeEach(() => {
   };
 });
 
+test("draft shows the backend pricing snapshot with discounts and VAT", () => {
+  mockState.current.publicBooking.draftBooking = { _id: "draft-1", data: { selectedProducts: [{ productId: "extra-1", nameEn: "Transfer" }] }, pricing: { version: 2, currency: "SAR", subtotal: 200, adminDiscountAmount: 20, couponDiscountAmount: 10, taxAmount: 25.5, total: 195.5, lines: [{ sourceType: "EXTRA_SERVICE", sourceId: "extra-1", unitPrice: 100, quantity: 2, subtotal: 200, chargeType: "PER_TRAVELER", currency: "SAR", tax: { enabled: true, rate: 15 } }] } };
+  renderPage("en");
+  const summary = screen.getByTestId("booking-pricing-summary");
+  expect(summary).toHaveTextContent("Transfer");
+  expect(summary).toHaveTextContent("Quantity: 2");
+  expect(summary).toHaveTextContent("per person");
+  expect(summary).toHaveTextContent("VAT 15%");
+  expect(summary).toHaveTextContent("195.50");
+  expect(summary).toHaveTextContent("20.00");
+  expect(summary).toHaveTextContent("10.00");
+  expect(summary).toHaveTextContent("25.50");
+});
+
 test("shows the existing capacity warning in Arabic without changing its counts", () => {
   renderPage("ar");
 

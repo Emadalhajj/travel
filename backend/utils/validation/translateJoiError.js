@@ -55,18 +55,43 @@ export const formatValidationPath = (path = []) =>
 const interpolate = (template, params) =>
   template.replace(/{{(\w+)}}/g, (_, key) => String(params[key] ?? ""));
 
+const labels = {
+  nameAr: ["الاسم بالعربية", "Arabic name"], nameEn: ["الاسم بالإنجليزية", "English name"],
+  hotel: ["الفندق", "Hotel"], price: ["السعر", "Price"], basePrice: ["السعر الأساسي", "Base price"],
+  priority: ["الأولوية", "Priority"], periodType: ["نوع الفترة", "Period type"], days: ["الأيام", "Days"],
+  startDate: ["تاريخ البداية", "Start date"], endDate: ["تاريخ النهاية", "End date"],
+  pricingPeriods: ["فترات التسعير", "Pricing periods"], currency: ["العملة", "Currency"],
+  value: ["القيمة", "Value"], rate: ["النسبة", "Rate"], type: ["النوع", "Type"],
+  discount: ["الخصم", "Discount"], tax: ["الضريبة", "Tax"],
+  descriptionAr: ["الوصف بالعربية", "Arabic description"], descriptionEn: ["الوصف بالإنجليزية", "English description"],
+  stars: ["التصنيف", "Rating"], hotelType: ["نوع الفندق", "Property type"], city: ["المدينة", "City"], country: ["الدولة", "Country"],
+  totalRooms: ["عدد الغرف", "Number of rooms"], maxAdults: ["البالغون", "Adults"], maxChildren: ["الأطفال", "Children"],
+  bedType: ["نوع السرير", "Bed type"], mealPlan: ["خطة الوجبات", "Meal plan"], amenities: ["مرافق الغرفة", "Room amenities"], facilities: ["مرافق الفندق", "Hotel facilities"],
+  code: ["رمز الكوبون", "Coupon code"], discountType: ["نوع الخصم", "Discount type"], expiresAt: ["تاريخ الانتهاء", "Expiry date"],
+};
+
+const displayValidationPath = (path, lang, fallback) => {
+  const parts = Array.isArray(path) ? path : [];
+  const last = [...parts].reverse().find((part) => typeof part === "string");
+  if (!labels[last] && !parts.includes("pricing") && !parts.includes("pricingPolicy")) return `"${fallback}"`;
+  const label = labels[last]?.[lang === "ar" ? 0 : 1] || (lang === "ar" ? "الحقل" : "Field");
+  const periodIndex = parts.indexOf("pricingPeriods");
+  const index = periodIndex >= 0 ? parts[periodIndex + 1] : undefined;
+  return typeof index === "number" ? `${lang === "ar" ? "الفترة" : "Period"} ${index + 1} — ${label}` : label;
+};
+
 export const translateJoiError = (detail, language = "ar") => {
   const lang = language === "en" ? "en" : "ar";
   const field = formatValidationPath(detail?.path) || String(detail?.context?.key || "field");
   const limit = detail?.context?.limit;
   const renderedLimit = limit?.key
-    ? formatValidationPath(limit.path || [limit.key])
+    ? displayValidationPath(limit.path || [limit.key], lang, formatValidationPath(limit.path || [limit.key]))
     : limit;
 
   return {
     field,
     message: interpolate(messages[lang][detail?.type] || messages[lang].fallback, {
-      field: `"${field}"`,
+      field: displayValidationPath(detail?.path, lang, field),
       limit: renderedLimit,
     }),
   };

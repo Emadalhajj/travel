@@ -198,6 +198,15 @@ describe("shared API client", () => {
     expect(requestLock).toHaveBeenCalledTimes(1);
   });
 
+  test("storage lock does not retry a failed refresh with the same token", async () => {
+    mockSessionGet.mockResolvedValue({ data: { csrfToken: "csrf" } });
+    const failure = { response: { status: 401 } };
+    mockSessionPost.mockRejectedValue(failure);
+    const { refreshAccessToken } = require("./api");
+    await expect(refreshAccessToken()).rejects.toBe(failure);
+    expect(mockSessionPost).toHaveBeenCalledTimes(1);
+  });
+
   test("a temporary refresh network failure preserves the local session", async () => {
     const { getAccessToken, setAuthMemory } = require("./authMemory");
     setAuthMemory({ token: "still-valid-locally", newSession: true });

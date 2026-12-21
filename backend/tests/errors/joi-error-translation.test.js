@@ -41,3 +41,13 @@ test("the same Joi error follows the English request language", () => {
     '"segments[0].arrivalAt" must be a valid date',
   );
 });
+
+test("room pricing errors use localized human labels and one-based period numbers", () => {
+  const detail = { path: ["pricing", "pricingPeriods", 1, "price"], type: "number.min", context: { limit: 0 } };
+  const ar = translateJoiError(detail, "ar");
+  const en = translateJoiError(detail, "en");
+  assert.equal(ar.field, "pricing.pricingPeriods[1].price");
+  assert.match(ar.message, /الفترة 2 — السعر/);
+  assert.match(en.message, /Period 2 — Price/);
+  assert.doesNotMatch(ar.message + en.message, /pricing\./);
+});

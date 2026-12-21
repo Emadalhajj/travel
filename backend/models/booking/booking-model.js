@@ -391,6 +391,12 @@ const bookingItemSchema = new mongoose.Schema(
       visaNameAr: String,
       visaNameEn: String,
 
+      executionStatus: {
+        type: String,
+        enum: FULFILLMENT_STATUS_VALUES,
+        default: undefined,
+      },
+
       quantity: {
         type: Number,
         default: 1,
@@ -708,7 +714,8 @@ Soft Delete Fields
      * --------------------
      */
 
-    pricing: { type: pricingQuoteSchema, default: () => ({}) },
+    pricing: { type: pricingQuoteSchema, default: () => ({}), immutable: true },
+    paymentCurrencyQuote: { type: mongoose.Schema.Types.Mixed, default: null, immutable: true },
     componentPricingSnapshots: {
       type: [componentPricingSnapshotSchema],
       default: [],
@@ -902,6 +909,34 @@ bookingSchema.virtual("isPaid").get(function () {
 });
 
 bookingSchema.index({ sourceDraft: 1 }, { unique: true, sparse: true });
+const touchesPricing = (update) => {
+  if (Array.isArray(update)) return update.some((stage) =>
+    stage.$replaceRoot || stage.$replaceWith || touchesPricing(stage));
+  if (!update || typeof update !== "object") return false;
+  return Object.entries(update).some(([key, value]) => {
+    if (key === "pricing" || key.startsWith("pricing.")) return true;
+    if (key === "$unset" && (typeof value === "string" || Array.isArray(value))) {
+      return [value].flat().some((path) => path === "pricing" || String(path).startsWith("pricing."));
+    }
+    if (key === "$rename" && value && typeof value === "object" &&
+        Object.values(value).some((path) => path === "pricing" || String(path).startsWith("pricing."))) return true;
+    return key.startsWith("$") && touchesPricing(value);
+  });
+};
+bookingSchema.pre(["updateOne", "updateMany", "findOneAndUpdate"], function () {
+  if (touchesPricing(this.getUpdate())) throw new Error("Booking pricing snapshot is immutable");
+});
+bookingSchema.pre("bulkWrite", function (next, operations) {
+  if (operations.some((operation) => operation.replaceOne ||
+    touchesPricing(operation.updateOne?.update) || touchesPricing(operation.updateMany?.update))) {
+    return next(new Error("Booking pricing snapshot is immutable"));
+  }
+  return next();
+});
+// Replacement writes bypass Mongoose's immutable-path protection.
+bookingSchema.pre(["replaceOne", "findOneAndReplace"], function () {
+  throw new Error("Booking replacement is not allowed; update operational fields instead");
+});
 bookingSchema.index({ "salesAttribution.channel": 1, "salesAttribution.salesAgent.userId": 1, createdAt: -1 });
 
 bookingSchema.virtual("isConfirmed").get(function () {
@@ -915,10 +950,12 @@ bookingSchema.virtual("isConfirmed").get(function () {
 */
 
 bookingSchema.pre("save", function (next) {
+  if (!this.isNew && this.isModified("pricing")) return next(new Error("Booking pricing snapshot is immutable"));
   this.totalPilgrims = this.pilgrims?.length || 0;
 
-  this.remainingAmount =
-    (this.pricing?.totalPrice || 0) - (this.paidAmount || 0);
+  this.remainingAmount = this.paymentCurrencyQuote
+    ? Math.max(0, Number(this.paymentCurrencyQuote.totalMinorUnits) / 100 - (this.paidAmount || 0))
+    : (this.pricing?.totalPrice || 0) - (this.paidAmount || 0);
 
   next();
 });

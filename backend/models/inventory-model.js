@@ -50,6 +50,8 @@ const inventorySchema = new mongoose.Schema(
       index: true,
     },
 
+    periodId: { type: String, default: null },
+
     total: {
       type: Number,
       required: true,

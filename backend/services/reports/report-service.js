@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 
 import Booking from "../../models/booking/booking-model.js";
 import PaymentTransaction from "../../models/payments/paymentTransaction-model.js";
+import DraftBooking from "../../models/draft-bookings/draft-booking-model.js";
 import AdvanceBalanceAccount from "../../models/payments/advance-balance-account-model.js";
 import AdvanceBalanceLedger from "../../models/payments/advance-balance-ledger-model.js";
 import User from "../../models/user-model.js";
@@ -103,6 +104,200 @@ const SERVICE_QUERY_ALIASES = Object.freeze({
 
 const asNumber = (value) => Number.isFinite(Number(value)) ? Number(value) : 0;
 const money = (value) => Number(asNumber(value).toFixed(2));
+
+// This report never creates evidence or adjusts balances. Settlement data is
+// deliberately unknown unless a provider-backed record explicitly supplies it.
+export const inspectBookingFinancialReconciliation = ({ booking, draft = null, transactions = [] }) => {
+  const findings = [];
+  const pendingCodes = new Set(["PAYMENT_PENDING", "REFUND_PENDING"]);
+  const missingCodes = new Set(["PROVIDER_SETTLEMENT_EVIDENCE_MISSING", "CAPTURE_EVIDENCE_MISSING", "PROVIDER_EVIDENCE_MISSING", "PAYMENT_SNAPSHOT_MISSING", "COMPONENT_PAYMENT_ALLOCATION_MISSING", "DRAFT_MISSING"]);
+  const unknownCodes = new Set(["PAYMENT_OUTCOME_UNKNOWN", "REFUND_OUTCOME_UNKNOWN"]);
+  const add = (code, transactionId = null) => findings.push({ code, transactionId: transactionId ? String(transactionId) : null,
+    category: pendingCodes.has(code) ? "PENDING" : unknownCodes.has(code) ? "UNKNOWN" : missingCodes.has(code) ? "MISSING_EVIDENCE" : "DISCREPANCY" });
+  const quote = booking.paymentCurrencyQuote || null;
+  const quoteShape = (value) => JSON.stringify({ paymentCurrency: value?.paymentCurrency, totalMinorUnits: value?.totalMinorUnits,
+    conversions: value?.conversions, pricingFingerprint: value?.pricingFingerprint, pricingVersion: value?.pricingVersion, fingerprint: value?.fingerprint });
+  const currency = String(quote?.paymentCurrency || booking.pricing?.currency || "").toUpperCase();
+  const quotedMinor = quote ? Number(quote.totalMinorUnits) : Math.round(Number(booking.pricing?.total) * 100);
+  const serviceCurrencies = [...new Set((booking.pricing?.currencyTotals || []).map((row) => String(row.currency || "").toUpperCase()).filter(Boolean))];
+  if (!serviceCurrencies.length && booking.pricing?.currency) serviceCurrencies.push(String(booking.pricing.currency).toUpperCase());
+  if (!currency || !Number.isSafeInteger(quotedMinor) || quotedMinor < 0) add("PAYMENT_SNAPSHOT_MISSING");
+  if (quote) {
+    const conversions = Array.isArray(quote.conversions) ? quote.conversions : [];
+    const converted = conversions.map((row) => Number(row.convertedMinorUnits));
+    const totals = booking.pricing?.currencyTotals || [];
+    if (!conversions.length || converted.some((value) => !Number.isSafeInteger(value) || value < 0) ||
+        converted.reduce((sum, value) => sum + value, 0) !== quotedMinor ||
+        new Set(conversions.map((row) => String(row.fromCurrency || "").toUpperCase())).size !== conversions.length ||
+        conversions.some((row) => String(row.toCurrency || "").toUpperCase() !== currency ||
+          (totals.length && !totals.some((total) => String(total.currency || "").toUpperCase() === String(row.fromCurrency || "").toUpperCase() && Number(total.total) === Number(row.sourceTotal)))) ||
+        (totals.length && totals.length !== conversions.length)) add("FX_CONVERSION_SNAPSHOT_INVALID");
+  }
+  if (booking.sourceDraft && !draft) add("DRAFT_MISSING");
+  if (quote && (!quote.fingerprint || (draft && quoteShape(quote) !== quoteShape(draft.paymentCurrencyQuote)))) add("FX_SNAPSHOT_MISMATCH");
+  if (quote && draft && JSON.stringify(booking.pricing?.currencyTotals || []) !== JSON.stringify(draft.pricing?.currencyTotals || [])) add("SERVICE_TOTALS_MISMATCH");
+  let captured = 0; let refunded = 0; let pendingRefund = 0; let captureCount = 0;
+  const providerReferences = new Set();
+  const components = new Set((booking.componentPricingSnapshots || []).map((item) => `${String(item.sourceType || "").toUpperCase()}:${String(item.sourceId || "")}`));
+  const componentRefunds = new Map();
+  const componentLimits = new Map((booking.cancellationDecision?.breakdown || []).map((item) => [`${String(item.sourceType || "").toUpperCase()}:${String(item.sourceId || "")}`, Math.round(Number(item.grossPaid) * 100)]));
+  const serviceAllocations = (booking.componentPricingSnapshots || []).map((item) => {
+    const key = `${String(item.sourceType || "").toUpperCase()}:${String(item.sourceId || "")}`;
+    const paid = componentLimits.get(key);
+    return { sourceType: item.sourceType, sourceId: String(item.sourceId || ""), serviceCurrency: item.currency,
+      serviceAmount: Number(item.finalAllocated), paymentCurrency: currency, paymentAllocation: Number.isSafeInteger(paid) ? paid / 100 : null };
+  });
+  if (quote && (!serviceAllocations.length || serviceAllocations.some((item) => item.paymentAllocation == null))) {
+    add("COMPONENT_PAYMENT_ALLOCATION_MISSING");
+  }
+  const payments = transactions.map((transaction) => {
+    const txId = transaction._id; const txCurrency = String(transaction.currency || "").toUpperCase();
+    if (String(transaction.booking || "") !== String(booking._id)) add("PAYMENT_BOOKING_LINK_MISMATCH", txId);
+    if (booking.sourceDraft && String(transaction.draftBooking || "") !== String(booking.sourceDraft)) add("PAYMENT_DRAFT_LINK_MISMATCH", txId);
+    const events = transaction.financialEvents || []; let txCaptured = 0; let txRefunded = 0; const refundAllocations = [];
+    const seenKeys = new Set();
+    if (txCurrency !== currency && events.length) add("PAYMENT_CURRENCY_MISMATCH", txId);
+    if (quote && events.some((event) => event.type === "CAPTURE") && quoteShape(transaction.metadata?.paymentCurrencyQuote) !== quoteShape(quote)) add("PAYMENT_FX_SNAPSHOT_MISMATCH", txId);
+    for (const event of events) {
+      const cents = Math.round(Number(event.amount) * 100);
+      if (!Number.isSafeInteger(cents) || cents <= 0 || String(event.currency || "").toUpperCase() !== txCurrency || !event.operationKey || !event.evidenceSource || !event.occurredAt || Number.isNaN(new Date(event.occurredAt).getTime())) { add("FINANCIAL_EVIDENCE_INVALID", txId); continue; }
+      if (seenKeys.has(event.operationKey)) add("DUPLICATE_OPERATION_KEY", txId);
+      seenKeys.add(event.operationKey);
+      if (transaction.providerCode && !event.providerReference) add("PROVIDER_EVIDENCE_MISSING", txId);
+      if (event.type === "CAPTURE") { txCaptured += cents; captureCount++; }
+      if (event.type === "REFUND") {
+        txRefunded += cents;
+        refundAllocations.push({ operationKey: event.operationKey, status: "CONFIRMED", amount: cents / 100, currency: txCurrency,
+          components: (event.componentAllocations || []).map((part) => ({ sourceType: part.sourceType, sourceId: part.sourceId, amount: part.amount, currency: part.currency })) });
+        if (quote) {
+          const allocations = event.componentAllocations || []; const used = new Set(); let sum = 0; let valid = allocations.length > 0;
+          for (const part of allocations) {
+            const key = `${String(part.sourceType || "").toUpperCase()}:${String(part.sourceId || "")}`;
+            const amount = Math.round(Number(part.amount) * 100);
+            if (!components.has(key) || used.has(key) || !Number.isSafeInteger(amount) || amount <= 0 || String(part.currency || "").toUpperCase() !== txCurrency) valid = false;
+            used.add(key); sum += amount;
+            if (Number.isSafeInteger(amount) && amount > 0) componentRefunds.set(key, (componentRefunds.get(key) || 0) + amount);
+          }
+          if (!valid || sum !== cents) add("REFUND_ALLOCATION_MISSING_OR_INVALID", txId);
+        }
+      }
+    }
+    if (txRefunded > txCaptured) add("REFUND_EXCEEDS_CAPTURE", txId);
+    if (txCaptured > Math.round(Number(transaction.amount) * 100)) add("CAPTURE_EXCEEDS_TRANSACTION", txId);
+    const paymentStatus = String(transaction.status || "").toLowerCase();
+    if (!txCaptured && ["initiated", "pending", "pending_verification", "pending_review", "processing", "authorized"].includes(paymentStatus)) {
+      add(transaction.providerVerification?.status === "UNKNOWN" || (transaction.providerHandoffStartedAt && !transaction.checkoutId) ? "PAYMENT_OUTCOME_UNKNOWN" : "PAYMENT_PENDING", txId);
+    }
+    if (["captured", "success", "paid", "partially_refunded", "refunded"].includes(String(transaction.status || "").toLowerCase()) && !txCaptured) add("CAPTURE_EVIDENCE_MISSING", txId);
+    if (txCaptured && transaction.providerReference) {
+      const ref = `${transaction.providerCode || ""}:${transaction.providerReference}`;
+      if (providerReferences.has(ref)) add("DUPLICATE_PROVIDER_REFERENCE", txId); else providerReferences.add(ref);
+    }
+    const operation = transaction.financialOperation;
+    const pending = operation?.type === "REFUND" && ["CLAIMED", "PROVIDER_PENDING", "UNKNOWN"].includes(operation.status);
+    const pendingAlreadyConfirmed = pending && events.some((event) => event.type === "REFUND" && event.operationKey === operation.key);
+    if (pendingAlreadyConfirmed) add("CONFIRMED_REFUND_OPERATION_UNFINALIZED", txId);
+    if (pending && !pendingAlreadyConfirmed) {
+      const pendingCents = Math.round(Number(operation.amount || 0) * 100);
+      if (!Number.isSafeInteger(pendingCents) || pendingCents <= 0 || pendingCents > txCaptured - txRefunded || String(operation.currency || "").toUpperCase() !== txCurrency) add("PENDING_REFUND_EVIDENCE_INVALID", txId);
+      if (quote) {
+        const parts = operation.componentAllocations || []; const seen = new Set(); let valid = parts.length > 0; let sum = 0;
+        for (const row of parts) {
+          const key = `${String(row.sourceType || "").toUpperCase()}:${String(row.sourceId || "")}`;
+          const amount = Math.round(Number(row.amount) * 100);
+          if (!components.has(key) || seen.has(key) || !Number.isSafeInteger(amount) || amount <= 0 || String(row.currency || "").toUpperCase() !== txCurrency) valid = false;
+          seen.add(key); sum += amount;
+        }
+        if (!valid || sum !== pendingCents) add("REFUND_ALLOCATION_MISSING_OR_INVALID", txId);
+      }
+      if (txCurrency === currency && Number.isSafeInteger(pendingCents) && pendingCents > 0) pendingRefund += pendingCents;
+      add(operation.status === "UNKNOWN" ? "REFUND_OUTCOME_UNKNOWN" : "REFUND_PENDING", txId);
+    }
+    if (txCurrency === currency) { captured += txCaptured; refunded += txRefunded; }
+    // Current adapters do not persist authenticated merchant-settlement data;
+    // generic metadata is not proof and must not be presented as such.
+    if (transaction.providerCode && txCaptured) add("PROVIDER_SETTLEMENT_EVIDENCE_MISSING", txId);
+    return { transactionId: String(txId), paymentCurrency: txCurrency, captured: txCaptured / 100, refunded: txRefunded / 100,
+      pendingRefund: pending && !pendingAlreadyConfirmed ? Number(operation.amount || 0) : 0, refundStatus: pending ? operation.status : null,
+      refundAllocations, pendingAllocations: pending ? (operation.componentAllocations || []).map((part) => ({ sourceType: part.sourceType, sourceId: part.sourceId, amount: part.amount, currency: part.currency })) : [], providerSettlement: null, providerSettlementStatus: transaction.providerCode ? "UNKNOWN" : "NOT_APPLICABLE" };
+  });
+  if (captureCount > 1) add("MULTIPLE_CONFIRMED_CAPTURES");
+  for (const [key, amount] of componentRefunds) {
+    const limit = componentLimits.get(key);
+    if (!Number.isSafeInteger(limit)) add("COMPONENT_PAYMENT_ALLOCATION_MISSING");
+    else if (amount > limit) add("COMPONENT_REFUND_EXCEEDS_ALLOCATION");
+  }
+  if (Number.isSafeInteger(quotedMinor) && captured > quotedMinor) add("CAPTURE_EXCEEDS_QUOTE");
+  if (String(booking.paymentStatus || "").toLowerCase() === "paid" && Number.isSafeInteger(quotedMinor) && captured !== quotedMinor) add("CAPTURE_QUOTE_MISMATCH");
+  if (refunded > captured) add("REFUND_EXCEEDS_CAPTURE");
+  if (!captured && String(booking.paymentStatus || "").toLowerCase() === "paid") add("CAPTURE_EVIDENCE_MISSING");
+  return { bookingId: String(booking._id), status: findings.length ? "REVIEW_REQUIRED" : "MATCHED", serviceCurrencies, paymentCurrency: currency,
+    quoteAmount: Number.isSafeInteger(quotedMinor) ? quotedMinor / 100 : null, captured: captured / 100, refunded: refunded / 100,
+    pendingRefund: pendingRefund / 100, serviceAllocations, payments, findings };
+};
+
+export const getPaymentReconciliationReportService = async ({ bookingId }) => {
+  if (!mongoose.Types.ObjectId.isValid(bookingId)) throw new AppError("INVALID_BOOKING_ID", 400, "bookingId");
+  const session = await mongoose.startSession(); let result;
+  try {
+    await session.withTransaction(async () => {
+      const booking = await Booking.findOne({ _id: bookingId, isDeleted: false }).session(session).lean();
+      if (!booking) throw new AppError("BOOKING_NOT_FOUND", 404, "bookingId");
+      const draft = booking.sourceDraft ? await DraftBooking.findById(booking.sourceDraft).session(session).lean() : null;
+      const transactions = await PaymentTransaction.find({ isDeleted: false, $or: [
+        { booking: booking._id }, ...(booking.sourceDraft ? [{ draftBooking: booking.sourceDraft }] : []),
+      ] })
+        .select("+financialEvents +financialOperation +metadata").session(session).lean();
+      result = inspectBookingFinancialReconciliation({ booking, draft, transactions });
+    }, { readConcern: { level: "snapshot" }, readPreference: "primary" });
+    return result;
+  } finally { await session.endSession(); }
+};
+
+// Bounded, cursor-based operational scan. Results contain identifiers and
+// classifications only, never provider payloads or customer/payment secrets.
+export const getPaymentMonitoringReportService = async ({ cursor = null, limit = 100, now = new Date(), assertLease = null } = {}) => {
+  const size = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 100));
+  if (cursor && !mongoose.Types.ObjectId.isValid(cursor)) throw new AppError("INVALID_FILTER_FIELD", 400, "cursor");
+  const filter = { isDeleted: { $ne: true }, createdAt: { $lte: new Date(now.getTime() - 5 * 60 * 1000) },
+    $or: [{ paymentGroupKey: null }, { paymentGroupKey: "" }, { paymentGroupKey: { $exists: false } }],
+    ...(cursor ? { _id: { $gt: new mongoose.Types.ObjectId(cursor) } } : {}) };
+  const rows = await PaymentTransaction.find(filter).sort({ _id: 1 }).limit(size)
+    .select("_id booking draftBooking status amount currency providerCode checkoutId providerHandoffStartedAt providerVerification createdAt +financialEvents +financialOperation").lean();
+  const cases = [];
+  for (const tx of rows) {
+    if (assertLease) await assertLease();
+    const codes = new Set();
+    const captures = (tx.financialEvents || []).filter((event) => event.type === "CAPTURE");
+    if (captures.some((event) => !event.evidenceSource || (tx.providerCode && !event.providerReference) || String(event.currency || "").toUpperCase() !== String(tx.currency || "").toUpperCase())) codes.add("CAPTURE_EVIDENCE_INVALID");
+    if (captures.reduce((sum, event) => sum + Math.round(Number(event.amount) * 100), 0) > Math.round(Number(tx.amount) * 100)) codes.add("CAPTURE_EXCEEDS_TRANSACTION");
+    if (!captures.length && ["captured", "success", "paid", "paid_pending_booking", "refunded", "partially_refunded"].includes(tx.status)) codes.add("CAPTURE_EVIDENCE_MISSING");
+    if (!tx.booking && captures.length) codes.add("CONFIRMED_CAPTURE_WITHOUT_BOOKING");
+    else if (!tx.booking && !["failed", "cancelled", "rejected", "expired"].includes(tx.status)) codes.add("TRANSACTION_WITHOUT_BOOKING");
+    if (["initiated", "pending", "pending_verification", "pending_review", "processing", "authorized"].includes(tx.status)) {
+      if (tx.providerVerification?.status === "UNKNOWN" || (tx.providerHandoffStartedAt && !tx.checkoutId)) codes.add("PAYMENT_OUTCOME_UNKNOWN");
+      else codes.add("PAYMENT_PENDING");
+    }
+    const op = tx.financialOperation;
+    if (op?.type === "REFUND" && ["CLAIMED", "PROVIDER_PENDING", "UNKNOWN"].includes(op.status)) codes.add(op.status === "UNKNOWN" ? "REFUND_OUTCOME_UNKNOWN" : "REFUND_PENDING");
+    if (!tx.booking && captures.length && tx.draftBooking) {
+      const siblings = await PaymentTransaction.find({ draftBooking: tx.draftBooking, isDeleted: { $ne: true }, "financialEvents.type": "CAPTURE", $or: [{ paymentGroupKey: null }, { paymentGroupKey: "" }, { paymentGroupKey: { $exists: false } }] }).select("_id").limit(2).lean();
+      if (siblings.length > 1 || captures.length > 1) codes.add("MULTIPLE_CONFIRMED_CAPTURES");
+    }
+    if (tx.booking) {
+      try {
+        const report = await getPaymentReconciliationReportService({ bookingId: String(tx.booking) });
+        for (const finding of report.findings) if (finding.category === "DISCREPANCY") codes.add(finding.code);
+      } catch (error) {
+        if (error.code === "BOOKING_NOT_FOUND") codes.add("BOOKING_LINK_MISSING");
+        else throw error;
+      }
+    }
+    if (codes.size) cases.push({ transactionId: String(tx._id), bookingId: tx.booking ? String(tx.booking) : null,
+      draftId: tx.draftBooking ? String(tx.draftBooking) : null, codes: [...codes] });
+  }
+  return { cases, nextCursor: rows.length === size ? String(rows.at(-1)._id) : null, scanned: rows.length };
+};
 const normalizeCurrency = (value, fallback = "UNKNOWN") => {
   const currency = String(value || "").trim().toUpperCase();
   return SUPPORTED_CURRENCIES.includes(currency) ? currency : fallback;

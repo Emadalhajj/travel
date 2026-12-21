@@ -1,12 +1,29 @@
 import mongoose from "mongoose";
 import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from "../../constants/currencies.js";
 
+const currencyTotalSchema = new mongoose.Schema({
+  currency: { type: String, enum: SUPPORTED_CURRENCIES, required: true },
+  lines: { type: [mongoose.Schema.Types.Mixed], default: [] },
+  subtotal: { type: Number, min: 0, required: true },
+  adminDiscountAmount: { type: Number, min: 0, default: 0 },
+  productDiscountAmount: { type: Number, min: 0, default: 0 },
+  draftAdminDiscountAmount: { type: Number, min: 0, default: 0 },
+  couponDiscountAmount: { type: Number, min: 0, default: 0 },
+  taxableAmount: { type: Number, min: 0, required: true },
+  taxAmount: { type: Number, min: 0, required: true },
+  total: { type: Number, min: 0, required: true },
+}, { _id: false });
+
 export const pricingQuoteSchema = new mongoose.Schema({
   version: { type: Number, default: null },
   lines: { type: [mongoose.Schema.Types.Mixed], default: undefined },
+  currencyTotals: { type: [currencyTotalSchema], default: undefined },
   subtotal: { type: Number, min: 0, default: 0 },
   adminDiscountAmount: { type: Number, min: 0, default: 0 },
+  productDiscountAmount: { type: Number, min: 0, default: 0 },
+  draftAdminDiscountAmount: { type: Number, min: 0, default: 0 },
   coupon: { type: mongoose.Schema.Types.Mixed, default: null },
+  couponCandidate: { type: mongoose.Schema.Types.Mixed, default: null },
   couponDiscountAmount: { type: Number, min: 0, default: 0 },
   taxableAmount: { type: Number, min: 0, default: 0 },
   taxAmount: { type: Number, min: 0, default: 0 },

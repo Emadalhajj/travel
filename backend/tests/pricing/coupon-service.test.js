@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 
 import Coupon from "../../models/pricing/coupon-model.js";
 import ExtraService from "../../models/extra-services/extra-service-model.js";
+import { buildAuthoritativeDraftQuote } from "../../services/pricing/draft-pricing-service.js";
 import {
   applyCouponToDraft,
   consumeDraftCoupon,
@@ -62,6 +63,21 @@ const mockResolution = ({ coupon = couponFixture(), product = productFixture() }
   ExtraService.findOne = () => ({ lean: async () => product });
   return () => { Coupon.findOne = originalCoupon; ExtraService.findOne = originalProduct; };
 };
+
+test("recalculation preserves an unapplied candidate until explicitly removed", async () => {
+  const restore = mockResolution();
+  try {
+    const draft = draftFixture();
+    draft.pricing = { coupon: null, couponCandidate: { couponId, code: "SAVE10", discountType: "PERCENTAGE", value: 10 } };
+    const quote = await buildAuthoritativeDraftQuote({ draft });
+    assert.equal(quote.coupon, null);
+    assert.equal(quote.couponCandidate.code, "SAVE10");
+    assert.equal(quote.total, 100);
+    draft.pricing = quote;
+    const removed = await removeCouponFromDraft({ draft });
+    assert.equal(removed.couponCandidate, null);
+  } finally { restore(); }
+});
 
 test("invalid, inactive, future and expired coupons are rejected", async () => {
   const cases = [

@@ -78,9 +78,14 @@ export default function AdminHotelRooms() {
 
   const { lookups, loadHotel } = useAdminLookups();
   const [createdRoomForInventory, setCreatedRoomForInventory] = useState(null);
-  const populatedHotel = rooms.find((room) => typeof room.hotel === "object")?.hotel;
+  const populatedHotel = rooms.find(
+    (room) => typeof room.hotel === "object",
+  )?.hotel;
   const hotels = useMemo(
-    () => populatedHotel ? [populatedHotel] : (lookups[`hotel:${hotelId}`] || EMPTY_LOOKUP),
+    () =>
+      populatedHotel
+        ? [populatedHotel]
+        : lookups[`hotel:${hotelId}`] || EMPTY_LOOKUP,
     [hotelId, lookups, populatedHotel],
   );
 
@@ -131,8 +136,7 @@ export default function AdminHotelRooms() {
       bedType: {
         type: "select",
         col: 3,
-        placeholder:
-          lang === "ar" ? "اختر نوع السرير" : "Select Bed Type",
+        placeholder: lang === "ar" ? "اختر نوع السرير" : "Select Bed Type",
         options: BED_TYPE_OPTIONS,
       },
       sort: {
@@ -158,8 +162,8 @@ export default function AdminHotelRooms() {
   useEffect(() => {
     if (!hotelId) return;
 
-    dispatch(fetchRoomByHotelId(hotelId));
-  }, [hotelId, dispatch]);
+    dispatch(fetchRoomByHotelId({ id: hotelId, params: filters }));
+  }, [hotelId, dispatch, filters]);
 
   useEffect(() => {
     if (
@@ -189,7 +193,7 @@ export default function AdminHotelRooms() {
     dispatch,
     createAction: createRoomType,
     updateAction: updateRoomType,
-    fetchAction: () => fetchRoomByHotelId(hotelId),
+    fetchAction: () => fetchRoomByHotelId({ id: hotelId, params: filters }),
     getId: (item) => item._id,
     formConfig,
     toast,
@@ -206,7 +210,7 @@ export default function AdminHotelRooms() {
   const handleDelete = createHandleDelete({
     dispatch,
     deleteAction: deleteRoomType,
-    refreshAction: () => fetchRoomByHotelId(hotelId),
+    refreshAction: () => fetchRoomByHotelId({ id: hotelId, params: filters }),
     toast,
     lang,
     closeDelete,
@@ -269,122 +273,128 @@ export default function AdminHotelRooms() {
     const unavailable = lang === "ar" ? "غير متوفر" : "Not available";
 
     return [
-    {
-      label: lang === "ar" ? "الاسم (عربي)" : "Name (Arabic)",
-      value: room.nameAr || unavailable,
-    },
-    {
-      label: lang === "ar" ? "الاسم (إنجليزي)" : "Name (English)",
-      value: room.nameEn || unavailable,
-    },
-    {
-      label: lang === "ar" ? "الوصف" : "Description",
-      value:
-        (lang === "ar" ? room.descriptionAr : room.descriptionEn) ||
-        unavailable,
-      col: "col-12",
-    },
-    {
-      label: lang === "ar" ? "السعر الأساسي" : "Base Price",
-      value: room.pricing?.basePrice != null
-        ? `${room.pricing.basePrice} ${room.pricing.currency || "SAR"}`
-        : unavailable,
-    },
-    {
-      label: lang === "ar" ? "سعر نهاية الأسبوع" : "Weekend Price",
-      value: room.pricing?.weekendPrice != null
-        ? `${room.pricing.weekendPrice} ${room.pricing.currency || "SAR"}`
-        : unavailable,
-    },
-    {
-      label: lang === "ar" ? "نسبة الخصم" : "Discount",
-      value: room.pricing?.discountPercent != null
-        ? `${room.pricing.discountPercent}%`
-        : unavailable,
-    },
-    {
-      label: lang === "ar" ? "السعة" : "Capacity",
-      value: `${room?.capacity?.maxAdults || 0} بالغين + ${room?.capacity?.maxChildren || 0} أطفال`,
-    },
-    {
-      label: lang === "ar" ? "إجمالي السعة" : "Total Occupancy",
-      value:
-        room.totalOccupancy ?? room.capacity?.maxOccupancy ?? unavailable,
-    },
-    {
-      label: lang === "ar" ? "نوع السرير" : "Bed Type",
-      value: room.bedType || unavailable,
-    },
-    {
-      label: lang === "ar" ? "المساحة" : "Size",
-      value: room.size != null ? `${room.size} m²` : unavailable,
-    },
-    {
-      label: lang === "ar" ? "إجمالي الغرف" : "Total Rooms",
-      value: room.totalRooms ?? unavailable,
-    },
-    {
-      label: lang === "ar" ? "المرافق" : "Amenities",
-      value:
-        Array.isArray(room.amenities) && room.amenities.length
-          ? room.amenities
-              .map((amenity) => (
-                typeof amenity === "object"
-                  ? amenity?.[lang === "ar" ? "nameAr" : "nameEn"] || amenity?.nameAr || amenity?.nameEn || ""
-                  : amenity
-              ))
-              .filter(Boolean)
-              .join(lang === "ar" ? "، " : " • ")
+      {
+        label: lang === "ar" ? "الاسم (عربي)" : "Name (Arabic)",
+        value: room.nameAr || unavailable,
+      },
+      {
+        label: lang === "ar" ? "الاسم (إنجليزي)" : "Name (English)",
+        value: room.nameEn || unavailable,
+      },
+      {
+        label: lang === "ar" ? "الوصف" : "Description",
+        value:
+          (lang === "ar" ? room.descriptionAr : room.descriptionEn) ||
+          unavailable,
+        col: "col-12",
+      },
+      {
+        label: lang === "ar" ? "السعر الأساسي" : "Base Price",
+        value:
+          room.pricing?.basePrice != null
+            ? `${room.pricing.basePrice} ${room.pricing.currency || "SAR"}`
+            : unavailable,
+      },
+      {
+        label: lang === "ar" ? "سعر نهاية الأسبوع" : "Weekend Price",
+        value:
+          room.pricing?.weekendPrice != null
+            ? `${room.pricing.weekendPrice} ${room.pricing.currency || "SAR"}`
+            : unavailable,
+      },
+      {
+        label: lang === "ar" ? "نسبة الخصم" : "Discount",
+        value:
+          room.pricing?.discountPercent != null
+            ? `${room.pricing.discountPercent}%`
+            : unavailable,
+      },
+      {
+        label: lang === "ar" ? "السعة" : "Capacity",
+        value: `${room?.capacity?.maxAdults || 0} بالغين + ${room?.capacity?.maxChildren || 0} أطفال`,
+      },
+      {
+        label: lang === "ar" ? "إجمالي السعة" : "Total Occupancy",
+        value:
+          room.totalOccupancy ?? room.capacity?.maxOccupancy ?? unavailable,
+      },
+      {
+        label: lang === "ar" ? "نوع السرير" : "Bed Type",
+        value: room.bedType || unavailable,
+      },
+      {
+        label: lang === "ar" ? "المساحة" : "Size",
+        value: room.size != null ? `${room.size} m²` : unavailable,
+      },
+      {
+        label: lang === "ar" ? "إجمالي الغرف" : "Total Rooms",
+        value: room.totalRooms ?? unavailable,
+      },
+      {
+        label: lang === "ar" ? "المرافق" : "Amenities",
+        value:
+          Array.isArray(room.amenities) && room.amenities.length
+            ? room.amenities
+                .map((amenity) =>
+                  typeof amenity === "object"
+                    ? amenity?.[lang === "ar" ? "nameAr" : "nameEn"] ||
+                      amenity?.nameAr ||
+                      amenity?.nameEn ||
+                      ""
+                    : amenity,
+                )
+                .filter(Boolean)
+                .join(lang === "ar" ? "، " : " • ")
+            : unavailable,
+      },
+      {
+        label: lang === "ar" ? "خطة الوجبات" : "Meal Plan",
+        value: room.mealPlan || unavailable,
+      },
+      {
+        label: lang === "ar" ? "الحالة" : "Status",
+        value: room?.isActive
+          ? lang === "ar"
+            ? "نشط"
+            : "Active"
+          : lang === "ar"
+            ? "غير نشط"
+            : "Inactive",
+      },
+      {
+        label: lang === "ar" ? "الفندق" : "Hotel",
+        value:
+          (lang === "ar" ? room.hotel?.nameAr : room.hotel?.nameEn) ||
+          unavailable,
+      },
+      {
+        label: lang === "ar" ? "تاريخ الإنشاء" : "Created At",
+        value: room?.createdAt
+          ? new Date(room.createdAt).toLocaleDateString("en-GB")
           : unavailable,
-    },
-    {
-      label: lang === "ar" ? "خطة الوجبات" : "Meal Plan",
-      value: room.mealPlan || unavailable,
-    },
-    {
-      label: lang === "ar" ? "الحالة" : "Status",
-      value: room?.isActive
-        ? lang === "ar"
-          ? "نشط"
-          : "Active"
-        : lang === "ar"
-          ? "غير نشط"
-          : "Inactive",
-    },
-    {
-      label: lang === "ar" ? "الفندق" : "Hotel",
-      value:
-        (lang === "ar" ? room.hotel?.nameAr : room.hotel?.nameEn) ||
-        unavailable,
-    },
-    {
-      label: lang === "ar" ? "تاريخ الإنشاء" : "Created At",
-      value: room?.createdAt
-        ? new Date(room.createdAt).toLocaleDateString(lang)
-        : unavailable,
-    },
-    {
-      label: lang === "ar" ? "تم الإنشاء بواسطة" : "Created By",
-      value: room?.createdBy
-        ? lang === "ar"
-          ? room.createdBy.nameAr
-          : room.createdBy.nameEn
-        : unavailable,
-    },
-    {
-      label: lang === "ar" ? "تاريخ التحديث" : "Updated At",
-      value: room?.updatedAt
-        ? new Date(room.updatedAt).toLocaleDateString(lang)
-        : unavailable,
-    },
-    {
-      label: lang === "ar" ? "تم التحديث بواسطة" : "Updated By",
-      value: room?.updatedBy
-        ? lang === "ar"
-          ? room.updatedBy.nameAr
-          : room.updatedBy.nameEn
-        : unavailable,
-    },
+      },
+      {
+        label: lang === "ar" ? "تم الإنشاء بواسطة" : "Created By",
+        value: room?.createdBy
+          ? lang === "ar"
+            ? room.createdBy.nameAr
+            : room.createdBy.nameEn
+          : unavailable,
+      },
+      {
+        label: lang === "ar" ? "تاريخ التحديث" : "Updated At",
+        value: room?.updatedAt
+          ? new Date(room.updatedAt).toLocaleDateString("en-GB")
+          : unavailable,
+      },
+      {
+        label: lang === "ar" ? "تم التحديث بواسطة" : "Updated By",
+        value: room?.updatedBy
+          ? lang === "ar"
+            ? room.updatedBy.nameAr
+            : room.updatedBy.nameEn
+          : unavailable,
+      },
     ];
   }, [currentRoomType, lang]);
 
@@ -425,7 +435,10 @@ export default function AdminHotelRooms() {
       <ErrorOverlay show={Boolean(error)} message={error} />
 
       {createdRoomForInventory && (
-        <div className="mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2 rounded border border-info bg-info-subtle p-3" role="status">
+        <div
+          className="mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2 rounded border border-info bg-info-subtle p-3"
+          role="status"
+        >
           <span>
             {lang === "ar"
               ? "تم حفظ الغرفة. أضف مخزون الفترة لتظهر في التوفر العام."
@@ -497,44 +510,43 @@ export default function AdminHotelRooms() {
         getSubtitle={(room) =>
           lang === "ar" ? room.descriptionAr : room.descriptionEn
         }
-        getBadges={(room) => [
-          { label: room.bedType?.toUpperCase() || "ROOM" },
-          {
-            label: room.isActive
-              ? lang === "ar"
-                ? "نشط"
-                : "ACTIVE"
-              : lang === "ar"
-                ? "غير نشط"
-                : "INACTIVE",
-            variant: room.isActive ? "success" : "secondary",
-          },
-        ]}
+        metaStyle="tiles"
         getMeta={(room) => [
           {
-            icon: "users",
-            label: `${room.capacity?.maxAdults || 0}+${room.capacity?.maxChildren || 0}`,
+            key: "hotel",
+            label: `${lang === "ar" ? "الفندق" : "Hotel"}: ${(lang === "ar" ? room.hotel?.nameAr || hotel?.nameAr : room.hotel?.nameEn || hotel?.nameEn) || "-"}`,
           },
           {
-            icon: "ruler",
-            label: room.size ? `${room.size}m²` : "",
+            key: "room-type",
+            label: `${lang === "ar" ? "نوع السرير" : "Bed type"}: ${BED_TYPE_OPTIONS.find((option) => option.value === room.bedType)?.[lang === "ar" ? "labelAr" : "labelEn"] || room.bedType || "-"}`,
           },
           {
-            icon: "bed",
-            label: `${room.totalRooms || 0} ${lang === "ar" ? "غرفة" : "rooms"}`,
+            key: "size",
+            label: `${lang === "ar" ? "المساحة" : "Size"}: ${room.size ? `${room.size} ${lang === "ar" ? "م²" : "m²"}` : "-"}`,
+          },
+          {
+            key: "capacity",
+            label: ` ${lang === "ar" ?  " البالغون" : "Adults "} : ${room.capacity?.maxAdults || 0} | ${lang === "ar" ? "الأطفال" : "Children"} : ${room.capacity?.maxChildren || 0}`,
+          },
+          {
+            key: "rooms",
+            label: `${lang === "ar" ? "عدد الغرف" : "Rooms"}: ${room.totalRooms || 0}`,
+          },
+          {
+            key: "price",
+            label: `${lang === "ar" ? "السعر" : "Price"}: ${room.pricing?.basePrice ?? "-"} ${room.pricing?.currency || "SAR"}`,
           },
         ]}
-        getPrice={(room) => room.pricing?.basePrice}
-        getCurrency={(room) => room.pricing?.currency || "SAR"}
         getDiscountPercent={(room) => room.pricing?.discountPercent || 0}
-        getFooter={(room) => (
+        getSecondaryAction={(room) => (
           <ActionButton
             action="add"
             showLabel
-            label={lang === "ar" ? "إضافة مخزون" : "Add inventory"}
+            label={lang === "ar" ? "المخزون" : "Inventory"}
             onClick={() => openInventoryForRoom(room)}
           />
         )}
+        showViewLabel={false}
         onView={openDetails}
         onEdit={openEditModal}
         onDelete={(room) =>

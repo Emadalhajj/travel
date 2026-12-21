@@ -11,15 +11,23 @@ const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", 
 
 const normalizeDate = (d) => {
   if (!d) return null;
+  if (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+    const [year, month, day] = d.split("-").map(Number);
+    return new Date(year, month - 1, day);
+  }
   const date = new Date(d);
+  if (Number.isNaN(date.getTime())) return null;
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 };
 const getDayName = (date) => DAYS[normalizeDate(date)?.getDay()];
 
 const checkPeriodMatch = (checkDate, dayName, period, { endExclusive = false } = {}) => {
+  if (period.days?.length && !period.days.includes(dayName)) return false;
   switch (period.periodType) {
     case "weekend":
-      return period.days?.includes(dayName);
+      return period.days?.includes(dayName) &&
+        (!period.startDate || normalizeDate(checkDate)?.getTime() >= normalizeDate(period.startDate)?.getTime()) &&
+        (!period.endDate || (endExclusive ? normalizeDate(checkDate)?.getTime() < normalizeDate(period.endDate)?.getTime() : normalizeDate(checkDate)?.getTime() <= normalizeDate(period.endDate)?.getTime()));
     case "seasonal":
     case "holiday":
     case "custom": {
@@ -44,14 +52,16 @@ const typePriority = {
 
 const sortPeriods = (a, b) => {
   // 1. أعلى أولوية
-  if (b.priority !== a.priority) {
-    return b.priority - a.priority;
-  }
+  const priorityDiff = (Number(b.priority) || 0) - (Number(a.priority) || 0);
+  if (priorityDiff !== 0) return priorityDiff;
   // 2. نوع الفترة الأعلى
   const typeDiff = (typePriority[b.periodType] || 0) - (typePriority[a.periodType] || 0);
   if (typeDiff !== 0) return typeDiff;
   // 3. الأحدث إنشاءً
-  return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+  const createdDiff = (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
+  if (createdDiff) return createdDiff;
+  // If all keys match, keep the configured array order (stable sort).
+  return 0;
 };
 
 /**
