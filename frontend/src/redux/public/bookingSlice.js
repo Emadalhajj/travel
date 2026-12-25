@@ -2,6 +2,7 @@ import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import {
   apiCreateDraftBooking,
   apiUpdateDraftBooking,
+  apiUpdateDraftCart,
   apiGetDraftBookingById,
   apiCancelDraftBooking,
   apiCompleteDraftBooking,
@@ -55,9 +56,16 @@ Public Booking Slice
 
 export const createPublicDraftBooking = createAsyncThunk(
   "publicBooking/createPublicDraftBooking",
-  async (data, { rejectWithValue }) => {
+  async (data, { rejectWithValue, getState, requestId }) => {
+    const owner = String(getState().auth?.currentUser?._id || getState().auth?.currentUser?.id || "");
     try {
-      return await apiCreateDraftBooking(data);
+      const response = await apiCreateDraftBooking(data);
+      const state = getState();
+      const currentOwner = String(state.auth?.currentUser?._id || state.auth?.currentUser?.id || "");
+      if (owner !== currentOwner || !state.publicBooking.draftSubmitRequests[requestId] || state.publicBooking.draftActiveId) {
+        return rejectWithValue({ code: "DRAFT_RECOVERY_SUPERSEDED" });
+      }
+      return response;
     } catch (error) {
       return rejectBookingError(error, rejectWithValue, "حدث خطأ أثناء إنشاء المسودة");
     }
@@ -66,20 +74,47 @@ export const createPublicDraftBooking = createAsyncThunk(
 
 export const updatePublicDraftBooking = createAsyncThunk(
   "publicBooking/updatePublicDraftBooking",
-  async ({ draftId, data }, { rejectWithValue }) => {
+  async ({ draftId, data, structuredErrors = false }, { rejectWithValue }) => {
     try {
       return await apiUpdateDraftBooking(draftId, data);
     } catch (error) {
-      return rejectBookingError(error, rejectWithValue, "حدث خطأ أثناء تحديث المسودة");
+      return rejectBookingError(error, rejectWithValue, "حدث خطأ أثناء تحديث المسودة", { structured: structuredErrors });
+    }
+  },
+);
+
+export const updatePublicDraftCart = createAsyncThunk(
+  "publicBooking/updatePublicDraftCart",
+  async ({ draftId, data }, { rejectWithValue, getState, requestId }) => {
+    const owner = String(getState().auth?.currentUser?._id || getState().auth?.currentUser?.id || "");
+    try {
+      const response = await apiUpdateDraftCart(draftId, data);
+      const state = getState();
+      const currentOwner = String(state.auth?.currentUser?._id || state.auth?.currentUser?.id || "");
+      const stored = state.publicBooking.draftBooking;
+      if (owner !== currentOwner || !state.publicBooking.draftSubmitRequests[requestId] || state.publicBooking.draftActiveId !== String(draftId) || String(response?.data?._id || "") !== String(draftId) || (String(stored?._id || "") === String(draftId) && Number.isSafeInteger(stored?.__v) && Number.isSafeInteger(response?.data?.__v) && response.data.__v < stored.__v)) {
+        return rejectWithValue({ code: "DRAFT_RECOVERY_SUPERSEDED" });
+      }
+      return response;
+    } catch (error) {
+      return rejectBookingError(error, rejectWithValue, "حدث خطأ أثناء تحديث السلة", { structured: true });
     }
   },
 );
 
 export const fetchPublicDraftBookingById = createAsyncThunk(
   "publicBooking/fetchPublicDraftBookingById",
-  async (draftId, { rejectWithValue }) => {
+  async (draftId, { getState, requestId, rejectWithValue }) => {
+    const owner = String(getState().auth?.currentUser?._id || getState().auth?.currentUser?.id || "");
     try {
-      return await apiGetDraftBookingById(draftId);
+      const response = await apiGetDraftBookingById(draftId);
+      const state = getState();
+      const currentOwner = String(state.auth?.currentUser?._id || state.auth?.currentUser?.id || "");
+      const stored = state.publicBooking.draftBooking;
+      if (owner !== currentOwner || state.publicBooking.draftRequestId !== requestId || state.publicBooking.draftRequestDraftId !== String(draftId) || String(response?.data?._id || "") !== String(draftId) || (String(stored?._id || "") === String(draftId) && Number.isSafeInteger(stored?.__v) && Number.isSafeInteger(response?.data?.__v) && response.data.__v < stored.__v)) {
+        return rejectWithValue({ code: "DRAFT_RECOVERY_SUPERSEDED" });
+      }
+      return response;
     } catch (error) {
       return rejectBookingError(error, rejectWithValue, "حدث خطأ أثناء جلب المسودة");
     }
@@ -244,6 +279,35 @@ const initialState = {
   submitError: null,
 };
 
+const draftUpdatePending = (state, action) => {
+  state.draftSubmitRequests[action.meta.requestId] = true;
+  state.draftActiveId = String(action.meta.arg?.draftId || "");
+  state.submitLoading = true;
+  state.submitError = null;
+};
+
+const draftUpdateFulfilled = (state, action) => {
+  if (action.meta.requestId && !state.draftSubmitRequests[action.meta.requestId]) return;
+  delete state.draftSubmitRequests[action.meta.requestId];
+  state.submitLoading = false;
+  if (action.meta.arg?.draftId && state.draftActiveId !== String(action.meta.arg.draftId)) return;
+  const draft = action.payload?.data || action.payload;
+  if (action.meta.arg?.draftId && String(draft?._id || "") !== String(action.meta.arg.draftId)) return;
+  if (String(state.draftBooking?._id || "") === String(draft?._id || "") && Number.isSafeInteger(state.draftBooking?.__v) && Number.isSafeInteger(draft?.__v) && draft.__v < state.draftBooking.__v) return;
+  state.draftBooking = draft;
+  state.draftLoadedAt = Date.now();
+  state.draftRequestId = null;
+  state.draftRequestDraftId = null;
+  state.draftLoading = false;
+};
+
+const draftUpdateRejected = (state, action) => {
+  if (action.meta.requestId && !state.draftSubmitRequests[action.meta.requestId]) return;
+  delete state.draftSubmitRequests[action.meta.requestId];
+  state.submitLoading = false;
+  state.submitError = action.payload;
+};
+
 const publicBookingSlice = createSlice({
   name: "publicBooking",
   initialState,
@@ -284,32 +348,12 @@ const publicBookingSlice = createSlice({
         state.submitError = action.payload;
       })
 
-      .addCase(updatePublicDraftBooking.pending, (state, action) => {
-        state.draftSubmitRequests[action.meta.requestId] = true;
-        state.draftActiveId = String(action.meta.arg?.draftId || "");
-        state.submitLoading = true;
-        state.submitError = null;
-      })
-      .addCase(updatePublicDraftBooking.fulfilled, (state, action) => {
-        if (action.meta.requestId && !state.draftSubmitRequests[action.meta.requestId]) return;
-        delete state.draftSubmitRequests[action.meta.requestId];
-        state.submitLoading = false;
-        if (action.meta.arg?.draftId && state.draftActiveId !== String(action.meta.arg.draftId)) return;
-        const draft = action.payload?.data || action.payload;
-        if (action.meta.arg?.draftId && String(draft?._id || "") !== String(action.meta.arg.draftId)) return;
-        if (String(state.draftBooking?._id || "") === String(draft?._id || "") && Number.isSafeInteger(state.draftBooking?.__v) && Number.isSafeInteger(draft?.__v) && draft.__v < state.draftBooking.__v) return;
-        state.draftBooking = draft;
-        state.draftLoadedAt = Date.now();
-        state.draftRequestId = null;
-        state.draftRequestDraftId = null;
-        state.draftLoading = false;
-      })
-      .addCase(updatePublicDraftBooking.rejected, (state, action) => {
-        if (action.meta.requestId && !state.draftSubmitRequests[action.meta.requestId]) return;
-        delete state.draftSubmitRequests[action.meta.requestId];
-        state.submitLoading = false;
-        state.submitError = action.payload;
-      })
+      .addCase(updatePublicDraftBooking.pending, draftUpdatePending)
+      .addCase(updatePublicDraftBooking.fulfilled, draftUpdateFulfilled)
+      .addCase(updatePublicDraftBooking.rejected, draftUpdateRejected)
+      .addCase(updatePublicDraftCart.pending, draftUpdatePending)
+      .addCase(updatePublicDraftCart.fulfilled, draftUpdateFulfilled)
+      .addCase(updatePublicDraftCart.rejected, draftUpdateRejected)
 
       .addCase(fetchPublicDraftBookingById.pending, (state, action) => {
         state.draftLoading = true;

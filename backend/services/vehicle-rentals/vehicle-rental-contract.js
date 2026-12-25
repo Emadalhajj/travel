@@ -74,3 +74,16 @@ export const resolveRentalDurationUnits = ({ rentalType, startDate, endDate }) =
   throw new AppError("VEHICLE_RENTAL_DURATION_NOT_DETERMINISTIC", 400, "vehicleRental.endDate");
 };
 
+export const resolveRentalUnitDates = ({ rentalType, startDate, units }) => {
+  const dates = [];
+  const cursor = new Date(startDate);
+  for (let index = 0; index < units; index += 1) {
+    dates.push(new Date(cursor));
+    if (rentalType === "hourly") cursor.setUTCHours(cursor.getUTCHours() + 1);
+    else if (rentalType === "daily") cursor.setUTCDate(cursor.getUTCDate() + 1);
+    else if (rentalType === "monthly") cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+    else if (rentalType === "yearly") cursor.setUTCFullYear(cursor.getUTCFullYear() + 1);
+  }
+  return dates;
+};
+

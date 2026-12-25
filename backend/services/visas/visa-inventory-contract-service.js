@@ -3,6 +3,7 @@ import Visa from "../../models/visa-model.js";
 import { INVENTORY_TYPES } from "../../constants/inventory/inventory-types.js";
 import AppError from "../../utils/AppError.js";
 import { checkInventoryForWholePeriod } from "../availability/inventory-availability-service.js";
+import { requireDraftCommercialTravelerCount } from "../../constants/booking/service-types.js";
 
 const normalizeKey = (value) =>
   String(value || "").replace(/[^a-z]/gi, "").toLowerCase();
@@ -35,15 +36,7 @@ const periodOf = (draft = {}) => ({
     draft.program?.endDate || draft.data?.searchCriteria?.endDate || null,
 });
 
-const travelerQuantityOf = (draft = {}) =>
-  Math.max(
-    1,
-    Number(
-      draft.travelers?.length ||
-        draft.data?.searchCriteria?.travelersCount ||
-        1,
-    ) || 1,
-  );
+const travelerQuantityOf = (draft = {}) => requireDraftCommercialTravelerCount(draft);
 
 export const assertDraftVisaInventoryContract = async ({
   draft,

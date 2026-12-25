@@ -11,7 +11,7 @@ export const assertReadyPackageAllocationWeights = (items = []) => {
   }
   const weights = items.map((item, index) => {
     const weight = Number(item?.refundAllocationWeight);
-    if (!Number.isFinite(weight) || weight <= 0 || weight > 100) {
+    if (!Number.isFinite(weight) || weight < 0 || weight > 100) {
       throw new AppError("PACKAGE_ALLOCATION_WEIGHT_INVALID", 409,
         `items.${index}.refundAllocationWeight`);
     }

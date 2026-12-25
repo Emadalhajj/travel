@@ -713,8 +713,11 @@ test("guest triple cart: hotel trip extras refresh login merge review", async ({
       }
       if (route === "hotels") await page.getByRole("button", { name: /Select room|اختيار الغرفة/ }).first().click();
       else await page.locator("article").filter({ hasText: /Cart Trip|رحلة السلة/ }).first().getByRole("button", { name: /Add to selected services|إضافة إلى الخدمات المختارة/ }).click();
-      await expect(page.getByLabel(/Guest cart|سلة الزائر/)).toContainText(route === "hotels" ? /Hotel:|فندق:/ : /Trip:|رحلة:/);
-      await expect(page.getByRole("button", { name: route === "hotels" ? /Cart, 1 items|السلة، 1/ : /Cart, 2 items|السلة، 2/ })).toBeVisible();
+      const cartButton = page.getByRole("button", { name: route === "hotels" ? /Cart, 1 items|السلة، 1/ : /Cart, 2 items|السلة، 2/ });
+      await expect(cartButton).toBeVisible();
+      await cartButton.click();
+      await expect(page.getByLabel(/Cart details|تفاصيل السلة/)).toContainText(route === "hotels" ? /Room|غرفة/ : /Trip|رحلة/);
+      await cartButton.click();
     }
     await page.goto("/services/extras");
     await page.locator("article").filter({ hasText: /Cart service 1|خدمة السلة 1/ }).getByRole("button", { name: /Add to selected services|إضافة إلى الخدمات المختارة/ }).click();
@@ -727,14 +730,15 @@ test("guest triple cart: hotel trip extras refresh login merge review", async ({
     expect(guest.items.map((item) => item.type)).toEqual(["ROOM_TYPE", "TRIP_DEPARTURE", "EXTRA_SERVICE"]);
     expect(writes).toHaveLength(0);
     console.log("guest cart: login");
+    await page.goto("/cart");
+    await expect(page.getByRole("region", { name: /Selected products|المنتجات المختارة/ })).toContainText(/Cart service 1|خدمة السلة 1/);
     await page.getByRole("button", { name: /Sign in to continue|تسجيل الدخول للمتابعة/ }).click();
     await page.locator("#login-email").fill(process.env.E2E_ADMIN_EMAIL);
     await page.locator("#login-password").fill(process.env.E2E_ADMIN_PASSWORD);
-    await page.getByRole("button", { name: /^(Login|تسجيل الدخول)$/i }).click();
-    await expect(page).toHaveURL(/\/services\/extras/);
-    console.log("guest cart: merge");
     const mutation = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().endsWith("/cart"));
-    await page.getByRole("button", { name: /Merge guest cart|دمج سلة الزائر/ }).click();
+    await page.getByRole("button", { name: /^(Login|تسجيل الدخول)$/i }).click();
+    await expect(page).toHaveURL(/\/cart/);
+    console.log("guest cart: automatic merge");
     const response = await mutation;
     expect(response.ok(), await response.text()).toBe(true);
     const saved = (await response.json()).data;
@@ -744,7 +748,7 @@ test("guest triple cart: hotel trip extras refresh login merge review", async ({
     expect(saved.__v).toBeGreaterThan(0);
     await expect(page.getByRole("button", { name: /Cart, 3 items|السلة، 3/ })).toBeVisible();
     expect(await page.evaluate(() => sessionStorage.getItem("travel.guest-cart"))).toBeNull();
-    await page.getByRole("button", { name: /Continue to review|متابعة إلى المراجعة/ }).click();
+    await page.getByRole("button", { name: /Continue booking|متابعة الحجز/ }).click();
     await expect(page).toHaveURL(new RegExp(`/booking/draft/${saved._id}/details`));
     const stored = await mongoose.connection.collection("draftbookings").findOne({ _id: new mongoose.Types.ObjectId(saved._id) });
     expect(stored.pricing.total).toBe(saved.pricing.total);

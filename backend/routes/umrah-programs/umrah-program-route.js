@@ -37,10 +37,12 @@ import {
   createUmrahProgramValidation,
   updateUmrahProgramValidation,
   updateUmrahProgramStatusValidation,
+  previewUmrahProgramPricingValidation,
 } from "../../services/validators/umrah-programs/umrah-program-validation.js";
 
 import {
   createProgram,
+  previewProgramPricing,
   getPrograms,
   getPublicProgramDetails,
   getPublicPrograms,
@@ -122,6 +124,14 @@ Create Program
 إنشاء برنامج جديد.
 =====================================================
 */
+
+UmrahProgramRoute.post(
+  "/umrah-programs/pricing-preview",
+  protect,
+  authorize("admin", "superAdmin"),
+  validate(previewUmrahProgramPricingValidation),
+  previewProgramPricing,
+);
 
 UmrahProgramRoute.post(
   "/umrah-programs",

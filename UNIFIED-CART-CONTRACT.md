@@ -1,4 +1,20 @@
-# Unified cart: current contract
+# Direct booking release status
+
+**Implementation Complete — Pending Integration Verification. Not Production Ready.**
+
+The public unified-cart workflow has been retired in favour of an independent draft and direct booking for each service. Service aggregation remains in the custom package flow; ready-made packages retain their existing flow. `/cart` is a compatibility redirect: a supplied `draftId` leads to the existing draft review, otherwise it leads to the customer's draft list. Existing drafts and financial records must not be deleted or silently migrated. The historical cart API description below documents compatibility behaviour, not a supported new mixed-service booking workflow; the current `SERVICE` guard prevents adding combinations while allowing already-saved mixed selections to remain unchanged.
+
+## Final Release Readiness — outstanding verification
+
+- **Regression:** before the obsolete cart UI tests were retired, the recorded frontend run reported 11 failing suites, 53 failing tests, 665 passing tests and 2 skipped. The final run reported 10 failing suites, 10 failing tests, 675 passing tests and 0 skipped. Test totals are not directly comparable because tests of the removed UI were deleted and direct-booking and legacy-data protection tests were added. The retained cart/direct-booking test suite passed.
+- The remaining failures are in the same previously reported categories: program details/list tests (nine failed assertions), the admin fluid-layout test (one failed assertion), and seven suites that failed during test setup or module loading, including `react-leaflet` and i18n-related failures. Program failures may indicate actual UI defects; they are not declared harmless. The available prior record does not include a complete per-test failure artifact, so an exact test-by-test no-regression determination is **not established**. Preserve and compare detailed baseline artifacts and resolve the outstanding failures before release.
+- **Booking E2E:** not executed to Booking on an isolated database. Provision or provide an explicitly isolated test Replica Set / Atlas test database and test credentials, then verify direct service booking, custom and ready-made packages, payment and the resulting Booking. Do not use production data or mark mocked component tests as end-to-end proof.
+- **Build:** production build succeeded with existing warnings in `AdminLegalDocumentsPage.jsx` (Hook dependency) and `PublicMyDraftBookingsPage.jsx` (unused import). Assess or resolve these before release.
+- Preserve owner and draft identity checks, `expectedVersion`, price consent, inventory, payment safeguards and the existing VISA production gate. No production flag was opened as part of this status update.
+
+---
+
+# Historical unified-cart contract
 
 `PUT /api/draft-bookings/:id/cart` requires authentication. The draft must belong to the caller, be in `draft` status, not deleted or already converted, and have no blocking payment. The body requires `expectedVersion` (the current non-negative integer `__v`), `items` (an array of at most 50), and positive integer `travelersCount`. A stale version is rejected; it is not merged. Existing travelers, if present, must match the count.
 

@@ -309,6 +309,18 @@ test("ziyarat availability reuses eligible LAND TOUR/ACTIVITY TripDepartures", a
     assert.equal(result.ziyarats[0].departureId, "departure-ziyarat");
     assert.equal(result.ziyarats[0].tripId, "trip-ziyarat");
     assert.equal(result.ziyarats[0].availableCount, 17);
+    const trips = await getAvailablePackageProductsService({
+      startDate,
+      endDate,
+      pilgrimsCount: 3,
+      category: "trips",
+    });
+    assert.equal(trips.trips.length, 0);
+    const browseTrips = await getAvailablePackageProductsService({
+      pilgrimsCount: 3,
+      category: "trips",
+    });
+    assert.equal(browseTrips.trips.length, 0);
   } finally {
     TripDeparture.find = originalDepartureFind;
     Inventory.find = originalInventoryFind;

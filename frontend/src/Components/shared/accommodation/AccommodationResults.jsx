@@ -153,6 +153,7 @@ export default function AccommodationResults({
   selectedItems = [],
   onSelect,
   onRemove,
+  selectLabel,
   isArabic = true,
   optionLabels = {},
   canSelect = true,
@@ -422,9 +423,7 @@ export default function AccommodationResults({
                         ? isArabic
                           ? "إزالة الغرفة"
                           : "Remove room"
-                        : isArabic
-                          ? "اختيار الغرفة"
-                          : "Select room"
+                        : selectLabel || (isArabic ? "اختيار الغرفة" : "Select room")
                     }
                     onClick={() =>
                       selected ? onRemove?.(room) : onSelect?.(room)

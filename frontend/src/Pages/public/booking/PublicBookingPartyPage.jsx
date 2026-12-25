@@ -72,7 +72,7 @@ export default function PublicBookingPartyPage() {
       TRANSPORT: "/services/transports",
       VISA: "/services/visas",
       ZIYARAT: "/services/ziyarats",
-      EXTRA_SERVICE: "/cart",
+      EXTRA_SERVICE: "/services/extras",
     };
     if (serviceRoutes[party.serviceType]) {
       const route = serviceRoutes[party.serviceType];

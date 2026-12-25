@@ -49,6 +49,19 @@ test("program reservation uses the number of travelers", () => {
   });
 });
 
+test("program inventory follows the selected commercial quantity, not optional traveler records", () => {
+  const draft = buildDraft({ travelersCount: 1 });
+  draft.data.searchCriteria = { travelersCount: 3 };
+  const seats = () => buildInventoryRequirementsFromDraft({ draft }).programReservation.seats;
+  assert.equal(seats(), 3);
+  draft.travelers.push({ name: "Optional guest" });
+  assert.equal(seats(), 3);
+  draft.travelers.pop();
+  assert.equal(seats(), 3);
+  draft.data.searchCriteria.travelersCount = 4;
+  assert.equal(seats(), 4);
+});
+
 test("room reservation preserves its unit quantity", () => {
   const result = buildInventoryRequirementsFromDraft({
     draft: buildDraft({

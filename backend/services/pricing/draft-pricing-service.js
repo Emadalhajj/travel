@@ -15,11 +15,12 @@ import { calculatePricingQuote, calculatePricingQuotesByCurrency } from "./prici
 import { resolveProductPricingLineInput } from "./product-pricing-policy.js";
 import { applyComponentPricingSnapshots } from "./component-financial-allocation-service.js";
 import { getDatesBetween } from "../availability/inventory-availability-service.js";
-import { isAccommodationServiceType } from "../../constants/booking/service-types.js";
+import { requireDraftCommercialTravelerCount, isAccommodationServiceType } from "../../constants/booking/service-types.js";
 import { roundPrice } from "../../utils/roundPrice.js";
 import {
   calculateRequiredVehicles,
   resolveRentalDurationUnits,
+  resolveRentalUnitDates,
 } from "../vehicle-rentals/vehicle-rental-contract.js";
 
 const CATEGORY_DOMAIN = Object.freeze({
@@ -67,19 +68,16 @@ const toLocalDateKey = (value) => {
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 };
-const productIdOf = (item = {}) =>
+export const productIdOf = (item = {}) =>
   item.departureId || item.roomTypeId || item.visaId || item.vehicleRentalId ||
   item.refId || item.productId || item._id || item.id || null;
 const selectedProductsOf = (draft = {}) => {
   const products = draft.data?.selectedProducts || draft.data?.selectedProductsList || [];
   return Array.isArray(products) ? products : [];
 };
-const travelerCountOf = (draft = {}) => Math.max(
-  1,
-  draft.travelers?.length || draft.data?.searchCriteria?.travelersCount || 1,
-);
+const travelerCountOf = (draft = {}) => requireDraftCommercialTravelerCount(draft);
 
-const resolveDomain = (item = {}) => {
+export const resolveDomain = (item = {}) => {
   const key = normalizeKey(item.category || item.type || item.productType || item.serviceType);
   return CATEGORY_DOMAIN[key] || null;
 };
@@ -142,19 +140,6 @@ const rentalPeriodOf = (draft = {}) => ({
   endDate: draft.vehicleRental?.endDate || draft.program?.endDate || draft.data?.searchCriteria?.endDate,
 });
 
-const rentalUnitDates = ({ rentalType, startDate, units }) => {
-  const dates = [];
-  const cursor = new Date(startDate);
-  for (let index = 0; index < units; index += 1) {
-    dates.push(new Date(cursor));
-    if (rentalType === "hourly") cursor.setUTCHours(cursor.getUTCHours() + 1);
-    else if (rentalType === "daily") cursor.setUTCDate(cursor.getUTCDate() + 1);
-    else if (rentalType === "monthly") cursor.setUTCMonth(cursor.getUTCMonth() + 1);
-    else if (rentalType === "yearly") cursor.setUTCFullYear(cursor.getUTCFullYear() + 1);
-  }
-  return dates;
-};
-
 const inSession = (query, session) => session ? query.session(session) : query;
 
 const buildVehicleRentalPricingInput = async ({ product, draft, travelersCount, session }) => {
@@ -180,7 +165,7 @@ const buildVehicleRentalPricingInput = async ({ product, draft, travelersCount, 
   });
   const unitDates = product.rentalType === "trip"
     ? [startDate || null]
-    : rentalUnitDates({ rentalType: product.rentalType, startDate, units: durationUnits });
+    : resolveRentalUnitDates({ rentalType: product.rentalType, startDate, units: durationUnits });
   const rates = unitDates.map((date) => date
     ? getPriceForDate(date, product.pricing, { endExclusive: true })
     : { price: product.pricing?.basePrice || 0, source: "base" });
@@ -298,12 +283,27 @@ const buildProgramInput = async ({ draft, travelersCount, session }) => {
     status: "active",
   }), session).lean();
   if (!program) throw new AppError("PRICING_PRODUCT_UNAVAILABLE", 409, "program.programId");
-  return resolveProductPricingLineInput({
+  const input = resolveProductPricingLineInput({
     domain: "UMRAH_PROGRAM",
     product: program,
     chargeType: "PER_TRAVELER",
     quantity: travelersCount,
   });
+  const discountType = String(program.pricing?.discountType || "none").toLowerCase();
+  const discountValue = discountType === "percentage"
+    ? Number(program.pricing?.discountPercentage || 0)
+    : discountType === "fixed"
+      ? Number(program.pricing?.discountAmount || 0)
+      : 0;
+  return {
+    ...input,
+    adminDiscount: {
+      enabled: ["percentage", "fixed"].includes(discountType),
+      type: discountType === "percentage" ? "PERCENTAGE" : "FIXED",
+      value: discountValue,
+      expiresAt: program.pricing?.discountExpiresAt || null,
+    },
+  };
 };
 
 const buildExternalFlightInput = (draft) => {

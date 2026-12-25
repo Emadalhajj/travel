@@ -72,6 +72,15 @@ export const createUmrahProgramValidation = Joi.object({
   madinahNights: Joi.number().min(0).optional(),
 
   pricing: Joi.object({
+    mode: Joi.string().valid("AUTO", "MARKUP", "FIXED").optional(),
+    markup: Joi.object({
+      type: Joi.string().valid("AMOUNT", "PERCENTAGE").required(),
+      value: Joi.number().min(0).required(),
+    }).when("mode", {
+      is: "MARKUP",
+      then: Joi.required(),
+      otherwise: Joi.optional(),
+    }),
     basePrice: Joi.number().min(0).required(),
     tax: Joi.number().min(0).optional(),
     discount: Joi.number().min(0).optional(),
@@ -80,10 +89,10 @@ export const createUmrahProgramValidation = Joi.object({
     discountType: Joi.string()
       .valid("none", "percentage", "fixed", "")
       .optional(),
-    discountPercentage: Joi.number().min(0).optional(),
+    discountPercentage: Joi.number().min(0).max(100).optional(),
     discountAmount: Joi.number().min(0).optional(),
     discountExpiresAt: Joi.date().allow(null).optional(),
-    currency: Joi.string().default("SAR"),
+    currency: Joi.string().optional(),
   }).required(),
 
   pricingPolicy: productPricingPolicyValidation.optional(),
@@ -133,7 +142,7 @@ export const createUmrahProgramValidation = Joi.object({
         descriptionEn: Joi.string().allow("", null),
         image: Joi.any().allow(null),
         priceAtTime: Joi.number().min(0).optional(),
-        refundAllocationWeight: Joi.number().greater(0).max(100).allow(null).optional(),
+        refundAllocationWeight: Joi.number().min(0).max(100).allow(null).optional(),
         quantity: Joi.number().min(1).optional(),
         currency: Joi.string().default("SAR"),
         productSnapshot: Joi.object().unknown(true).allow(null),
@@ -160,6 +169,38 @@ export const createUmrahProgramValidation = Joi.object({
 
   isFeatured: Joi.boolean().optional(),
 });
+
+export const previewUmrahProgramPricingValidation = Joi.object({
+  startDate: Joi.date().required(),
+  endDate: Joi.date().greater(Joi.ref("startDate")).required(),
+  capacity: Joi.object({
+    totalSeats: Joi.number().integer().min(1).required(),
+  }).required().unknown(false),
+  pricing: Joi.object({
+    mode: Joi.string().valid("AUTO", "MARKUP", "FIXED").default("AUTO"),
+    markup: Joi.object({
+      type: Joi.string().valid("AMOUNT", "PERCENTAGE").required(),
+      value: Joi.number().min(0).required(),
+    }).when("mode", {
+      is: "MARKUP",
+      then: Joi.required(),
+      otherwise: Joi.optional(),
+    }),
+    basePrice: Joi.number().min(0).default(0),
+    discountType: Joi.string().valid("none", "percentage", "fixed", "").default("none"),
+    discountPercentage: Joi.number().min(0).max(100).default(0),
+    discountAmount: Joi.number().min(0).default(0),
+    discountExpiresAt: Joi.date().allow(null).optional(),
+    currency: Joi.string().default("SAR"),
+  }).required(),
+  pricingPolicy: productPricingPolicyValidation.optional(),
+  items: Joi.array().items(
+    Joi.object({
+      productId: Joi.string().pattern(/^[0-9a-fA-F]{24}$/).required(),
+      category: Joi.string().required(),
+    }).unknown(true),
+  ).min(1).required(),
+}).unknown(false);
 
 /*
 =====================================================

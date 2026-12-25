@@ -217,6 +217,17 @@ function LegacyAdminHotelRoomsRedirect(): React.ReactElement {
   );
 }
 
+function LegacyCartRedirect(): React.ReactElement {
+  const { search } = useLocation();
+  const draftId = new URLSearchParams(search).get("draftId");
+  return (
+    <Navigate
+      to={draftId ? `/booking/draft/${encodeURIComponent(draftId)}/details` : "/my-draft-bookings"}
+      replace
+    />
+  );
+}
+
 function App() {
   const dispatch = useDispatch();
   const location = useLocation();
@@ -316,7 +327,7 @@ function App() {
         />
         <Route
           path="/cart"
-          element={<PublicServiceCatalogPage serviceType="extras" cartOnly />}
+          element={<LegacyCartRedirect />}
         />
         <Route
           element={

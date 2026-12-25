@@ -30,6 +30,7 @@ PackageBasicInfoForm
 const PackageBasicInfoForm = forwardRef(function PackageBasicInfoForm({
   initialData,
   onSave,
+  onFormStateChange,
   errors,
   loading,
 }, ref) {
@@ -152,16 +153,62 @@ const PackageBasicInfoForm = forwardRef(function PackageBasicInfoForm({
         ],
       },
       {
+        name: "pricingMode",
+        labelAr: "طريقة التسعير",
+        labelEn: "Pricing Mode",
+        type: "select",
+        col: 6,
+        defaultValue: "AUTO",
+        required: true,
+        order: 6,
+        options: [
+          { value: "AUTO", labelAr: "تلقائي - مجموع الخدمات", labelEn: "Automatic - services total" },
+          { value: "MARKUP", labelAr: "مجموع الخدمات + هامش", labelEn: "Services total + markup" },
+          { value: "FIXED", labelAr: "سعر ثابت", labelEn: "Fixed price" },
+        ],
+      },
+      {
+        name: "markupType",
+        labelAr: "نوع الهامش",
+        labelEn: "Markup Type",
+        type: "select",
+        col: 3,
+        defaultValue: "AMOUNT",
+        visibleWhen: (state) => state.pricingMode === "MARKUP",
+        order: 6,
+        options: [
+          { value: "AMOUNT", labelAr: "مبلغ", labelEn: "Amount" },
+          { value: "PERCENTAGE", labelAr: "نسبة مئوية", labelEn: "Percentage" },
+        ],
+      },
+      {
+        name: "markupValue",
+        labelAr: "قيمة الهامش",
+        labelEn: "Markup Value",
+        type: "number",
+        col: 3,
+        min: 0,
+        step: 0.01,
+        defaultValue: 0,
+        visibleWhen: (state) => state.pricingMode === "MARKUP",
+        order: 6,
+      },
+      {
         name: "sellingPrice",
-        labelAr: "سعر بيع البرنامج",
-        labelEn: "Program Selling Price",
+        labelAr: "سعر بيع البرنامج للفرد",
+        labelEn: "Program Selling Price per Traveler",
         type: "number",
         col: 6,
-        required: true,
+        required: false,
         min: 0,
         step: 0.01,
         defaultValue: 0,
         order: 6,
+        visibleWhen: (state) => state.pricingMode === "FIXED",
+        helpTextAr:
+          "السعر النهائي الذي يدفعه المسافر. يظهر مجموع أسعار الخدمات المختارة في ملخص البرنامج كقيمة مرجعية، ويمكن أن يختلف عن سعر البيع.",
+        helpTextEn:
+          "The final price paid by each traveler. The selected services total appears in the package summary as a reference and may differ from the selling price.",
       },
       {
         name: "sellingCurrency",
@@ -174,7 +221,9 @@ const PackageBasicInfoForm = forwardRef(function PackageBasicInfoForm({
         options: CURRENCY_OPTIONS,
         order: 6,
       },
-      ...createPricingPolicyFields({ order: 7 }),
+      ...createPricingPolicyFields({ order: 7 }).filter(
+        ({ name }) => !name.startsWith("pricingPolicy.discount."),
+      ),
       {
         name: "images",
         labelAr: "صور البرنامج",
@@ -195,6 +244,7 @@ const PackageBasicInfoForm = forwardRef(function PackageBasicInfoForm({
     config={config}
     initialData={initialData}
     onSave={onSave}
+    onFormStateChange={onFormStateChange}
     errors={errors}
     loading={loading}
     />

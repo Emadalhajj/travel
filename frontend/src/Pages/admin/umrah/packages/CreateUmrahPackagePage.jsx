@@ -11,7 +11,7 @@
 7. بعد النجاح يرجع إلى قائمة البرامج
 
 */
-import React, { useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import { Row, Col, Alert } from "react-bootstrap";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "react-toastify";
@@ -38,6 +38,8 @@ import PackageBasicInfoForm from "./PackageBasicInfoForm";
 import PageHeader from "../../../../Components/layout/PageHeader";
 import LoadingOverlay from "../../../../Components/common/feedback/LoadingOverlay";
 import ErrorOverlay from "../../../../Components/common/feedback/ErrorOverlay";
+import DiscountSection from "./DiscountSection";
+import { apiPreviewUmrahProgramPricing } from "../../../../services/api/admin/umrahPrograms";
 
 export default function CreateUmrahPackagePage() {
   const dispatch = useDispatch();
@@ -53,6 +55,9 @@ export default function CreateUmrahPackagePage() {
   const [programLoading, setProgramLoading] = React.useState(Boolean(id));
   const [programLoadError, setProgramLoadError] = React.useState("");
   const [loadedProgramId, setLoadedProgramId] = React.useState(null);
+  const [pricingPreview, setPricingPreview] = React.useState(null);
+  const [pricingPreviewLoading, setPricingPreviewLoading] = React.useState(false);
+  const [pricingPreviewError, setPricingPreviewError] = React.useState("");
 
   // const isEditMode = Boolean(id);
   const isEditMode = location.pathname.includes("/edit/");
@@ -63,6 +68,7 @@ export default function CreateUmrahPackagePage() {
     setBasicInfo,
     selectedItems,
     discount,
+    setDiscount,
     totals,
     loadingSave,
     setLoadingSave,
@@ -70,7 +76,6 @@ export default function CreateUmrahPackagePage() {
     setFormErrors,
     addItem,
     removeItem,
-    updateAllocationWeight,
     buildPayload,
     canLoadProducts,
     loadPackageForEdit,
@@ -82,6 +87,117 @@ export default function CreateUmrahPackagePage() {
     productsError,
     fetchProductsByDate,
   } = useAvailableProducts();
+
+  const handleAvailabilityFormStateChange = useCallback(
+    (formState) => {
+      setBasicInfo((previous) => {
+        const startDate = formState.startDate || "";
+        const endDate = formState.endDate || "";
+        const maxCapacity = formState.maxCapacity || 1;
+        const pricingMode = formState.pricingMode || previous.pricingMode;
+        const markupType = formState.markupType || previous.markupType;
+        const markupValue = formState.markupValue ?? previous.markupValue;
+        const sellingPrice = formState.sellingPrice ?? previous.sellingPrice;
+        const sellingCurrency = formState.sellingCurrency || previous.sellingCurrency;
+        const pricingPolicy = formState.pricingPolicy || previous.pricingPolicy;
+        if (
+          previous.startDate === startDate &&
+          previous.endDate === endDate &&
+          previous.maxCapacity === maxCapacity &&
+          previous.pricingMode === pricingMode &&
+          previous.markupType === markupType &&
+          previous.markupValue === markupValue &&
+          previous.sellingPrice === sellingPrice &&
+          previous.sellingCurrency === sellingCurrency &&
+          JSON.stringify(previous.pricingPolicy) === JSON.stringify(pricingPolicy)
+        ) {
+          return previous;
+        }
+        return {
+          ...previous,
+          startDate,
+          endDate,
+          maxCapacity,
+          pricingMode,
+          markupType,
+          markupValue,
+          sellingPrice,
+          sellingCurrency,
+          pricingPolicy,
+        };
+      });
+    },
+    [setBasicInfo],
+  );
+
+  useEffect(() => {
+    if (!basicInfo.startDate || !basicInfo.endDate || selectedItems.length === 0) {
+      setPricingPreview(null);
+      setPricingPreviewError("");
+      setPricingPreviewLoading(false);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    setPricingPreview(null);
+    setPricingPreviewError("");
+    setPricingPreviewLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await apiPreviewUmrahProgramPricing({
+          startDate: basicInfo.startDate,
+          endDate: basicInfo.endDate,
+          capacity: { totalSeats: Number(basicInfo.maxCapacity || 1) },
+          pricing: {
+            mode: basicInfo.pricingMode || "AUTO",
+            markup: {
+              type: basicInfo.markupType || "AMOUNT",
+              value: Number(basicInfo.markupValue || 0),
+            },
+            basePrice: Number(basicInfo.sellingPrice || 0),
+            discountType: discount.discountType || "none",
+            discountPercentage: Number(discount.discountPercentage || 0),
+            discountAmount: Number(discount.discountAmount || 0),
+            discountExpiresAt: discount.discountExpiresAt || null,
+            currency: basicInfo.sellingCurrency || "SAR",
+          },
+          pricingPolicy: basicInfo.pricingPolicy,
+          items: selectedItems.map(({ productId, category }) => ({ productId, category })),
+        }, { signal: controller.signal });
+        if (!controller.signal.aborted) {
+          setPricingPreview(response.data?.data || response.data);
+          setPricingPreviewLoading(false);
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setPricingPreviewError(
+          error?.response?.data?.message ||
+            (isArabic
+              ? "تعذر احتساب سعر البرنامج من الخادم"
+              : "Unable to calculate package pricing on the server"),
+        );
+        setPricingPreviewLoading(false);
+      }
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    basicInfo.startDate,
+    basicInfo.endDate,
+    basicInfo.maxCapacity,
+    basicInfo.pricingMode,
+    basicInfo.markupType,
+    basicInfo.markupValue,
+    basicInfo.sellingPrice,
+    basicInfo.sellingCurrency,
+    basicInfo.pricingPolicy,
+    discount,
+    selectedItems,
+    isArabic,
+  ]);
 
   useEffect(() => {
     if (!canLoadProducts) return;
@@ -252,9 +368,13 @@ export default function CreateUmrahPackagePage() {
                   ...data,
                 }));
               }}
+              onFormStateChange={handleAvailabilityFormStateChange}
               errors={formErrors}
               loading={loadingSave}
             />
+            <div className="mt-4">
+              <DiscountSection discount={discount} setDiscount={setDiscount} />
+            </div>
 
             <div className="mt-4">
               {!canLoadProducts && (
@@ -284,10 +404,13 @@ export default function CreateUmrahPackagePage() {
               selectedItems={selectedItems}
               maxCapacity={basicInfo.maxCapacity}
               discount={discount}
-              totals={totals}
+              totals={pricingPreview?.summary || totals}
+              pricingPreview={pricingPreview}
+              pricingPreviewLoading={pricingPreviewLoading}
+              pricingPreviewError={pricingPreviewError}
               loading={loadingSave}
+              actionDisabled={pricingPreviewLoading || Boolean(pricingPreviewError)}
               onRemoveItem={removeItem}
-              onAllocationWeightChange={updateAllocationWeight}
               onAction={handleSavePackage}
               mode="admin"
             />

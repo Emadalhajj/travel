@@ -9,26 +9,49 @@ export const getProductSelectionId = (product = {}) =>
   product.productId ||
   null;
 
-export const getProductPrice = (product = {}) => {
+export const getProductPrice = (product = {}, fallback = 0) => {
   const candidates = [
     product.priceAtTime,
-    product.price,
-    product.discountPrice,
     product.finalPrice,
     product.pricing?.finalPrice,
-    product.pricing?.discountPrice,
+    product.pricing?.totalPrice,
+    Number(product.discountPrice) > 0 ? product.discountPrice : null,
+    Number(product.pricing?.discountPrice) > 0 ? product.pricing.discountPrice : null,
+    product.price,
     product.basePrice,
     product.pricing?.basePrice,
-    product.pricing?.totalPrice,
     product.pricing?.price,
   ];
   const price = candidates.find(
     (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value)),
   );
-  return price === undefined ? 0 : Number(price);
+  return price === undefined ? fallback : Number(price);
 };
 
 export const isTravelCategory = (category) => TRAVEL_CATEGORIES.has(category);
+
+export const getSavedCartRows = (draft, selections, extraItems, isArabic) => [
+  ...(draft?.hotel?.roomTypeId ? [{
+    type: "ROOM_TYPE",
+    id: draft.hotel.roomTypeId,
+    name: draft.hotel[isArabic ? "roomTypeNameAr" : "roomTypeNameEn"] || draft.hotel.roomType || (isArabic ? "فندق" : "Hotel"),
+    details: `${draft.hotel.checkIn || "—"} – ${draft.hotel.checkOut || "—"}`,
+  }] : []),
+  ...(draft?.trip?.departureId && !draft.trip.external ? [{
+    type: "TRIP_DEPARTURE",
+    id: draft.trip.departureId,
+    name: draft.trip[isArabic ? "nameAr" : "nameEn"] || (isArabic ? "رحلة" : "Trip"),
+  }] : []),
+  ...(draft?.trip?.external?.offerId ? [{
+    type: "EXTERNAL_FLIGHT",
+    id: draft.trip.external.offerId,
+    name: isArabic ? "عرض الطيران" : "Flight offer",
+    details: draft.trip.external.offerId,
+  }] : []),
+  ...selections.filter((item) => /visa/i.test(item.type || item.category || ""))
+    .map((item) => ({ type: "VISA", id: item.productId || item.refId, name: item[isArabic ? "nameAr" : "nameEn"] || (isArabic ? "تأشيرة" : "Visa") })),
+  ...extraItems.map((item) => ({ type: "EXTRA_SERVICE", id: item.productId, name: item[isArabic ? "nameAr" : "nameEn"] || (isArabic ? "خدمة إضافية" : "Extra service"), item })),
+];
 
 export const getTravelAvailableSeats = (product = {}) => {
   const value = product.inventory?.available ?? product.availableCount;
@@ -190,4 +213,85 @@ export const readCartSelections = (draft) => {
     return true;
   });
   return { items, conflict };
+};
+
+export const getCartItemsFromDraft = (draft) => {
+  if (readCartSelections(draft).conflict) {
+    throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
+  }
+  if (
+    draft?.data?.selectedPackage ||
+    draft?.program?.programId ||
+    draft?.transport ||
+    draft?.vehicleRental
+  ) {
+    throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
+  }
+  const source =
+    draft?.data?.selectedProducts ||
+    draft?.data?.selectedProductsList ||
+    [];
+  if (!Array.isArray(source)) throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
+  const items = [];
+  for (const product of source) {
+    if (!product || typeof product !== "object" || Array.isArray(product)) {
+      throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
+    }
+    const type = String(product.category || product.type || "")
+      .replace(/[^a-z]/gi, "")
+      .toLowerCase();
+    if (["extras", "extraservice", "extraservices"].includes(type)) {
+      const productId = product.productId || product.refId || product._id;
+      if (!productId) throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
+      items.push({ type: "EXTRA_SERVICE", productId: String(productId) });
+      continue;
+    }
+    if (
+      [
+        "trip",
+        "trips",
+        "flight",
+        "flights",
+        "ticket",
+        "ziyarat",
+        "ziyarats",
+      ].includes(type)
+    ) {
+      if (!draft.trip?.departureId && !draft.trip?.external?.offerId) {
+        throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
+      }
+      continue;
+    }
+    if (
+      ["room", "rooms", "roomtype", "roomtypes", "hotel", "hotels"].includes(
+        type,
+      )
+    ) {
+      const productId = product.roomTypeId || product.refId || product.productId;
+      if (
+        !draft.hotel?.roomTypeId ||
+        String(productId || "") !== String(draft.hotel.roomTypeId)
+      ) {
+        throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
+      }
+      continue;
+    }
+    throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
+  }
+  if (draft.hotel?.roomTypeId) {
+    items.push({
+      type: "ROOM_TYPE",
+      productId: String(draft.hotel.roomTypeId),
+    });
+  }
+  if (draft.trip?.departureId && draft.trip.source === "MANUAL") {
+    items.push({
+      type: "TRIP_DEPARTURE",
+      productId: String(draft.trip.departureId),
+      tripId: String(draft.trip.tripId || ""),
+    });
+  } else if (draft.trip?.departureId && !draft.trip.external) {
+    throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
+  }
+  return items;
 };

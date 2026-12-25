@@ -3,6 +3,7 @@ import { INVENTORY_TYPES } from "../../constants/inventory/inventory-types.js";
 import { INVENTORY_RESERVATION_MODES } from "../../constants/inventory/inventory-reservation-modes.js";
 import AppError from "../../utils/AppError.js";
 import { TRIP_SOURCES } from "../../constants/trips/trip.constants.js";
+import { requireDraftCommercialTravelerCount } from "../../constants/booking/service-types.js";
 
 const getPositiveInteger = (value, fallback = 1) => {
   const number = Number(value);
@@ -88,10 +89,7 @@ const mergeInventoryReservations = (reservations) => {
 */
 export const buildInventoryRequirementsFromDraft = ({ draft, visaInventory = null }) => {
   const safeDraft = draft || {};
-  const travelersCount = Math.max(
-    1,
-    (Array.isArray(safeDraft.travelers) ? safeDraft.travelers.length : 0) || Number(safeDraft.data?.searchCriteria?.travelersCount || 0),
-  );
+  const travelersCount = requireDraftCommercialTravelerCount(safeDraft);
   const bookingItems = buildBookingItemsFromDraft(safeDraft);
   const readyComposition = Array.isArray(safeDraft.readyPackageComposition)
     ? safeDraft.readyPackageComposition

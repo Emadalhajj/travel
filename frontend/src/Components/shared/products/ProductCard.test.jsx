@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import ProductCard from "./ProductCard";
 
 const category = { key: "flights", labelAr: "الرحلات الجوية", labelEn: "Flights" };
@@ -33,4 +34,19 @@ test("travel card disables selection when inventory is below traveler count", ()
   fireEvent.click(button);
   expect(onAddItem).not.toHaveBeenCalled();
   expect(screen.getByText("RUH → JED")).toBeTruthy();
+});
+
+test("card displays and selects the same final price instead of base price", () => {
+  const onAddItem = jest.fn();
+  render(<MemoryRouter><ProductCard product={{ ...product, price: 500 }} category={category} onAddItem={onAddItem} lang="en" mode="public" /></MemoryRouter>);
+  expect(screen.getByText(/450/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Add to selected services/i }));
+  expect(onAddItem).toHaveBeenCalledWith(expect.objectContaining({ priceAtTime: 450 }));
+});
+
+test("public cards can label direct booking without changing the selection action", () => {
+  const onAddItem = jest.fn();
+  render(<MemoryRouter><ProductCard product={product} category={category} onAddItem={onAddItem} addLabel="Book now" lang="en" mode="public" /></MemoryRouter>);
+  fireEvent.click(screen.getByRole("button", { name: "Book now" }));
+  expect(onAddItem).toHaveBeenCalledWith(expect.objectContaining({ productId: "departure-1" }));
 });

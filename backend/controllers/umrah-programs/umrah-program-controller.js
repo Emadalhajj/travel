@@ -32,6 +32,7 @@ import {
   changeUmrahProgramStatus,
   softDeleteUmrahProgram,
   restoreUmrahProgram,
+  previewUmrahProgramPricing,
 } from "../../services/umrah-programs/umrah-program-service.js";
 const normalizeImages = (images = []) => {
   if (!Array.isArray(images)) return [];
@@ -134,6 +135,18 @@ export const createProgram = async (req, res, next) => {
       success: true,
       message: "Umrah program created successfully",
       data: program,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const previewProgramPricing = async (req, res, next) => {
+  try {
+    const result = await previewUmrahProgramPricing({ data: req.body });
+    res.status(200).json({
+      success: true,
+      data: result,
     });
   } catch (error) {
     next(error);

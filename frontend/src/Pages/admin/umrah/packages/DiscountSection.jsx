@@ -26,7 +26,7 @@ export default function DiscountSection({
     <Card className="shadow-sm border-0 rounded-4">
       <Card.Header className="bg-white border-bottom py-3">
         <h5 className="fw-bold mb-0">
-          {isArabic ? "الخصم" : "Discount"}
+          {isArabic ? "الخصم العام للبرنامج" : "General Program Discount"}
         </h5>
       </Card.Header>
 

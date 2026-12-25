@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   READY_PACKAGE_COMPONENT_TYPES,
+  resolveReadyPackagePricing,
   resolveReadyPackageComposition,
   resolveReadyPackageDraftContract,
   validateReadyPackageCompositionForPublication,
@@ -12,6 +13,7 @@ import {
   buildBookingItemsFromDraft,
   resolveAuthoritativeBookingExtraServiceSnapshots,
 } from "../../services/draft-bookings/draft-booking-service.js";
+import { createUmrahProgram } from "../../services/umrah-programs/umrah-program-service.js";
 import { buildInventoryRequirementsFromDraft } from "../../services/draft-bookings/draft-inventory-builder.js";
 import { serializeBookedServices } from "../../services/operations/booking-operations-service.js";
 
@@ -165,6 +167,184 @@ test("resolver supports the actual admin categories with server-derived quantiti
     assert.equal(Object.hasOwn(snapshot, "createdBy"), false);
     assert.equal(Object.hasOwn(snapshot, "deletedBy"), false);
   });
+});
+
+test("package AUTO and MARKUP prices use server product prices and allocate refunds proportionally", async () => {
+  const stored = program([
+    { productId: IDS.visa, category: "visas" },
+    { productId: IDS.extra, category: "extraServices" },
+  ]);
+  stored.capacity.totalSeats = 4;
+  stored.pricing = {
+    mode: "AUTO",
+    basePrice: 0,
+    totalPrice: 0,
+    currency: "SAR",
+    discountType: "percentage",
+    discountPercentage: 10,
+  };
+  stored.pricingPolicy = {
+    tax: { enabled: true, rate: 15, inclusive: false },
+    couponEligible: true,
+  };
+  const deps = dependencies(stored);
+  deps.findVisa = async () => ({
+    _id: IDS.visa,
+    name: { ar: "تأشيرة", en: "Visa" },
+    description: { ar: "", en: "" },
+    price: 100,
+    isAlwaysAvailable: true,
+  });
+  deps.findExtraService = async () => ({
+    _id: IDS.extra,
+    nameAr: "خدمة إضافية",
+    nameEn: "Extra",
+    pricing: { basePrice: 50, currency: "SAR" },
+    isAlwaysAvailable: true,
+  });
+
+  const automatic = await resolveReadyPackagePricing({
+    program: stored,
+    dependencies: deps,
+  });
+  assert.equal(automatic.pricing.basePrice, 150);
+  assert.equal(automatic.pricing.totalPrice, 155.25);
+  assert.deepEqual(
+    automatic.items.map(({ refundAllocationWeight }) => refundAllocationWeight),
+    [66.67, 33.33],
+  );
+  assert.equal(
+    automatic.items.reduce((sum, item) => sum + item.refundAllocationWeight, 0),
+    100,
+  );
+
+  stored.pricing.mode = "MARKUP";
+  stored.pricing.markup = { type: "PERCENTAGE", value: 10 };
+  const markedUp = await resolveReadyPackagePricing({
+    program: stored,
+    dependencies: deps,
+  });
+  assert.equal(markedUp.pricing.basePrice, 165);
+
+  stored.pricing.mode = "FIXED";
+  stored.pricing.basePrice = 300;
+  const fixed = await resolveReadyPackagePricing({
+    program: stored,
+    dependencies: deps,
+  });
+  assert.equal(fixed.pricing.basePrice, 300);
+});
+
+test("create stores the authoritative automatic service price and refund weights", async () => {
+  const source = program([
+    { productId: IDS.visa, category: "visas" },
+    { productId: IDS.extra, category: "extraServices" },
+  ]);
+  source.capacity.totalSeats = 4;
+  source.pricing = {
+    mode: "AUTO",
+    basePrice: 0,
+    totalPrice: 0,
+    currency: "SAR",
+  };
+  const deps = dependencies(source);
+  deps.findVisa = async () => ({
+    _id: IDS.visa,
+    name: { ar: "تأشيرة", en: "Visa" },
+    description: { ar: "", en: "" },
+    price: 100,
+  });
+  deps.findExtraService = async () => ({
+    _id: IDS.extra,
+    nameAr: "خدمة إضافية",
+    nameEn: "Extra",
+    pricing: { basePrice: 50, currency: "SAR" },
+  });
+  deps.createProgram = async (value) => value;
+  deps.createAudit = async () => undefined;
+
+  const created = await createUmrahProgram({
+    data: {
+      nameAr: "برنامج تجريبي",
+      nameEn: "Test package",
+      startDate: future,
+      endDate: end,
+      durationDays: 10,
+      capacity: { totalSeats: 4 },
+      pricing: source.pricing,
+      pricingPolicy: { tax: { enabled: false, rate: 0, inclusive: false } },
+      items: source.items,
+    },
+    dependencies: deps,
+  });
+
+  assert.equal(created.pricing.mode, "AUTO");
+  assert.equal(created.pricing.basePrice, 150);
+  assert.deepEqual(
+    created.items.map(({ refundAllocationWeight }) => refundAllocationWeight),
+    [66.67, 33.33],
+  );
+});
+
+test("automatic rental pricing uses passenger capacity, duration, and seasonal rates", async () => {
+  const stored = program([{ productId: IDS.rental, category: "vehicleRentals" }]);
+  stored.capacity.totalSeats = 5;
+  stored.pricing = { mode: "AUTO", currency: "SAR", basePrice: 0 };
+  const deps = dependencies(stored);
+  const firstRateEnd = new Date(future);
+  firstRateEnd.setUTCDate(firstRateEnd.getUTCDate() + 1);
+  deps.findVehicleRental = async () => ({
+    _id: IDS.rental,
+    nameAr: "تأجير حافلة",
+    nameEn: "Bus rental",
+    rentalType: "daily",
+    pricing: {
+      basePrice: 100,
+      currency: "SAR",
+      pricingPeriods: [{
+        periodType: "seasonal",
+        startDate: future,
+        endDate: firstRateEnd,
+        price: 200,
+        isActive: true,
+      }],
+    },
+    transport: { _id: IDS.transport, capacity: 2 },
+  });
+
+  const result = await resolveReadyPackagePricing({
+    program: stored,
+    dependencies: deps,
+  });
+
+  assert.equal(result.items[0].quantity, 3);
+  assert.equal(result.summary.itemsReferenceTotal, 3300);
+  assert.equal(result.pricing.basePrice, 660);
+});
+
+test("automatic pricing rejects mixed service currencies instead of silently combining them", async () => {
+  const stored = program([
+    { productId: IDS.visa, category: "visas" },
+    { productId: IDS.extra, category: "extraServices" },
+  ]);
+  stored.pricing = { mode: "AUTO", currency: "SAR", basePrice: 0 };
+  const deps = dependencies(stored);
+  deps.findVisa = async () => ({
+    _id: IDS.visa,
+    name: { ar: "تأشيرة", en: "Visa" },
+    price: 100,
+  });
+  deps.findExtraService = async () => ({
+    _id: IDS.extra,
+    nameAr: "خدمة إضافية",
+    nameEn: "Extra",
+    pricing: { basePrice: 100, currency: "USD" },
+  });
+
+  await assert.rejects(
+    resolveReadyPackagePricing({ program: stored, dependencies: deps }),
+    ({ code }) => code === "PRICING_CURRENCY_MISMATCH",
+  );
 });
 
 test("ziyarat ready-package alias reuses TripDeparture and preserves classification", async () => {

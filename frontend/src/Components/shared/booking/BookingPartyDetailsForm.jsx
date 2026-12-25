@@ -172,6 +172,22 @@ export default function BookingPartyDetailsForm({
               : "Enter the required details for every traveler"
           }
         >
+          {isRequirementVisible(activeRequirements.customer) && travelers.length > 0 && (
+            <PublicButton
+              variant="successOutline"
+              size="sm"
+              className="mb-4"
+              onClick={() => {
+                onTravelerChange(0, "fullName", customer.name || "");
+                onTravelerChange(0, "nationality", customer.nationality || "");
+                onTravelerChange(0, "email", customer.email || "");
+                onTravelerChange(0, "phoneNumber", customer.phone || "");
+                onTravelerChange(0, "whatsapp", customer.phone || "");
+              }}
+            >
+              {isArabic ? "استخدام بيانات العميل للمستفيد الرئيسي" : "Use customer details for the primary beneficiary"}
+            </PublicButton>
+          )}
           <div className="space-y-5">
             {travelers.map((traveler, index) => (
               <TravelerFormSection

@@ -22,6 +22,14 @@ test("review and payment share backend line items, discounts, VAT and total", ()
   }
 });
 
+test("a price line is not attributed to a different saved product", () => {
+  const draftBooking = { data: { selectedProducts: [{ productId: "saved", nameEn: "Saved product" }] } };
+  const pricing = { version: 2, currency: "SAR", total: 100, lines: [{ sourceType: "EXTRA_SERVICE", sourceId: "other", unitPrice: 100, subtotal: 100, quantity: 1, currency: "SAR" }] };
+  render(<DraftBookingSummaryCard title="Review" draftBooking={draftBooking} pricing={pricing} isArabic={false} />);
+  expect(screen.queryByText("Saved product")).toBeNull();
+  expect(screen.getByText(/Unit price:.*100/)).toBeTruthy();
+});
+
 test("shows changed service amounts and requires explicit acceptance", () => {
   const accept = jest.fn();
   render(<DraftPriceChangeNotice isArabic={false} onAccept={accept} onEdit={() => {}} consent={{ pricingFingerprint: "current", previousPricing: { total: 100, currency: "SAR", lines: [{ sourceType: "ROOM_TYPE", sourceId: "room-1", total: 100 }] } }} pricing={{ total: 150, currency: "SAR", lines: [{ sourceType: "ROOM_TYPE", sourceId: "room-1", total: 150 }] }} />);

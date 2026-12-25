@@ -57,12 +57,13 @@ import { buildPagination } from "../../utils/Builders/buildPagination.js";
 import { INVENTORY_TYPES } from "../../constants/inventory/inventory-types.js";
 import { normalizeInventoryDate } from "../booking/inventory-service.js";
 import {
+  requireDraftCommercialTravelerCount,
   isAccommodationServiceType,
   normalizeServiceType,
 } from "../../constants/booking/service-types.js";
 import { calculateStayNights } from "../../utils/dates/calculateStayNights.js";
 import { assertAccommodationSelectionAvailable } from "../availability/accommodation-availability-service.js";
-import { assertUniqueDraftExtraServices, buildAuthoritativeDraftQuote, calculatePaymentCurrencyQuote, pricingQuoteChanged, quoteFingerprint } from "../pricing/draft-pricing-service.js";
+import { assertUniqueDraftExtraServices, buildAuthoritativeDraftQuote, calculatePaymentCurrencyQuote, pricingQuoteChanged, quoteFingerprint, productIdOf, resolveDomain } from "../pricing/draft-pricing-service.js";
 import { calculateRequiredVehicles } from "../vehicle-rentals/vehicle-rental-contract.js";
 import { assertDraftVisaInventoryContract, selectedVisaOf } from "../visas/visa-inventory-contract-service.js";
 import { buildInventoryRequirementsFromDraft } from "./draft-inventory-builder.js";
@@ -430,7 +431,7 @@ export const resolveVehicleRentalSnapshot = async (source = {}) => {
   if (!transport) throw new AppError("VEHICLE_RENTAL_TRANSPORT_UNAVAILABLE", 409, "vehicleRental.transportId");
   const pilgrimsCount = Math.max(
     1,
-    Number(source.travelers?.length || source.data?.searchCriteria?.travelersCount || 1),
+    requireDraftCommercialTravelerCount(source),
   );
   return {
     vehicleRentalId: rental._id,
@@ -1165,7 +1166,7 @@ export const buildBookingItemsFromDraft = (
         getPositiveInteger(
           visaPricingLine?.quantity ||
             (String(visaPricingLine?.chargeType || "PER_TRAVELER") === "PER_TRAVELER"
-              ? draft.travelers?.length || draft.data?.searchCriteria?.travelersCount || 1
+              ? requireDraftCommercialTravelerCount(draft)
               : visaProduct?.quantity || 1),
           1,
         ),
@@ -1403,7 +1404,7 @@ export const resolveAuthoritativeBookingVisaSnapshot = async ({
 
   const defaultChargeType = String(visa.pricingPolicy?.chargeType || "PER_TRAVELER").toUpperCase();
   const chargeType = pricingLine?.chargeType || defaultChargeType;
-  const travelersCount = Math.max(1, Number(draft.travelers?.length || draft.data?.searchCriteria?.travelersCount || 1));
+  const travelersCount = requireDraftCommercialTravelerCount(draft);
   const quantity = pricingLine?.quantity ?? (chargeType === "PER_TRAVELER" ? travelersCount : 1);
 
   return {
@@ -1480,6 +1481,35 @@ export const draftRequiresTravelers = (draft = {}) =>
     String(draft.serviceType || "").toUpperCase() === "EXTRA_SERVICE"
   );
 
+// Run at review/conversion, not while customers are still entering a draft.
+export const validateDraftBeneficiaries = (draft = {}) => {
+  const type = String(draft.serviceType || "").toUpperCase();
+  const composition = Array.isArray(draft.readyPackageComposition) ? draft.readyPackageComposition : [];
+  const selected = draft.data?.selectedProducts || draft.data?.selectedProductsList || [];
+  const hasVisa = type === "VISA" || Boolean(selectedVisaOf(draft)) || composition.some((item) => item.componentType === "VISA");
+  const hasFlight = type === "FLIGHT" || Boolean(draft.trip?.external?.offerId);
+  const hasTrip = type === "TRIP" || (type !== "ZIYARAT" && Boolean(draft.trip?.departureId)) ||
+    (type !== "ZIYARAT" && Array.isArray(selected) && selected.some((item) => ["trip", "trips", "tripdeparture"].includes(String(item.category || item.type || item.productType || "").replace(/[^a-z]/gi, "").toLowerCase())));
+  const allRequired = hasVisa || hasFlight || hasTrip;
+  const travelers = Array.isArray(draft.travelers) ? draft.travelers : [];
+  const count = requireDraftCommercialTravelerCount(draft);
+  if (!travelers.length || (allRequired && travelers.length !== count)) {
+    throw new AppError("BOOKING_TRAVELER_COUNT_INVALID", 400, "travelers");
+  }
+  for (const [index, traveler] of travelers.entries()) {
+    const required = hasFlight
+      ? ["firstName", "lastName", "birthDate", "gender", "email", "phoneNumber", "documentNumber", "passportExpiryDate"]
+      : ["fullName"];
+    if (hasVisa) required.push("passportNumber", "nationality", "birthDate", "gender");
+    if (hasTrip) required.push("nationality", "birthDate", "gender");
+    for (const field of new Set(required)) {
+      if (!String(traveler[field] ?? "").trim()) {
+        throw new AppError("BOOKING_TRAVELER_FIELD_REQUIRED", 400, `travelers.${index}.${field}`);
+      }
+    }
+  }
+};
+
 export const buildBookingProductReferences = (bookingItems = {}) => ({
   hotel: bookingItems.room?.hotelId || undefined,
   roomType: bookingItems.room?.roomTypeId || undefined,
@@ -1522,7 +1552,7 @@ export const buildBookingPricingFromDraft = (
     const currency = draft.trip.external.pricing.currency || draft.trip.currency || "SAR";
     return {
       pricingSource: "EXTERNAL_FLIGHT",
-      travelersCount: Math.max(1, draft.travelers?.length || 0),
+      travelersCount: requireDraftCommercialTravelerCount(draft),
       packageUnitPrice: 0,
       packageSubtotal: 0,
       productsSubtotal: externalFlightPrice,
@@ -1540,12 +1570,7 @@ export const buildBookingPricingFromDraft = (
       currency,
     };
   }
-  const travelersCount = Math.max(
-    1,
-    Array.isArray(draft.travelers)
-      ? draft.travelers.length
-      : 0,
-  );
+  const travelersCount = requireDraftCommercialTravelerCount(draft);
 
   const selectedPackage =
     draft.data?.selectedPackage || null;
@@ -1850,8 +1875,38 @@ export const buildBookingPaymentFromDraft = (
   };
 };
 
+// The same selection can occur both in data and in a resolved snapshot.
+// Count its identity once, and preserve previously saved mixed drafts without
+// permitting new services to be added to them.
+const serviceSelectionIds = (draft = {}) => {
+  const ids = new Set();
+  const add = (domain, value) => { if (value) ids.add(`${domain}:${String(value)}`); };
+  const items = draft.data?.selectedProducts || draft.data?.selectedProductsList || [];
+  if (Array.isArray(items)) for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    add(resolveDomain(item) || "UNKNOWN", productIdOf(item));
+  }
+  add("ROOM_TYPE", draft.hotel?.roomTypeId);
+  if (draft.trip?.external?.offerId) add("FLIGHT_OFFER", draft.trip.external.offerId);
+  else add("TRIP_DEPARTURE", draft.trip?.departureId);
+  if (draft.vehicleRental?.vehicleRentalId) add("VEHICLE_RENTAL", draft.vehicleRental.vehicleRentalId);
+  else add("TRANSPORT_RESOURCE", draft.transport?.transportId);
+  const selectedPackage = draft.data?.selectedPackage || {};
+  add("UMRAH_PROGRAM", selectedPackage._id || selectedPackage.id || selectedPackage.refId || selectedPackage.programId || draft.program?.programId);
+  return ids;
+};
+
+export const assertSingleServiceSelection = (draft, previousIds = new Set()) => {
+  if (String(draft?.bookingContext || "").toUpperCase() !== "SERVICE") return;
+  const nextIds = serviceSelectionIds(draft);
+  if (nextIds.size > 1 && (previousIds.size <= 1 || [...nextIds].some((id) => !previousIds.has(id)))) {
+    throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "items");
+  }
+};
+
 export const createDraftBooking = async ({ data = {}, userId, actor = null }) => {
   const normalized = normalizeDraftData(data);
+  assertSingleServiceSelection(normalized);
   const salesAttribution = buildSalesAttributionSnapshot({ actor, bookingOwnerUserId: userId });
   normalized.travelers = normalizeAndValidateResponsibleAdults(normalized.travelers);
   await applyAuthoritativeReadyPackageContract(normalized);
@@ -1868,7 +1923,7 @@ export const createDraftBooking = async ({ data = {}, userId, actor = null }) =>
   }
   normalized.trip = await resolveDraftTripSnapshot(
     getRequestedDraftTrip(normalized),
-    normalized.travelers.length || normalized.data?.searchCriteria?.travelersCount || 1,
+    requireDraftCommercialTravelerCount(normalized),
   );
   normalized.vehicleRental = await resolveVehicleRentalSnapshot(normalized);
   if (normalized.vehicleRental) normalized.transport = null;
@@ -2026,6 +2081,7 @@ export const updateDraftCartService = async ({ draftId, userId, expectedVersion,
       const draft = await DraftBooking.findOne({ _id: draftId, user: userId, status: DRAFT_BOOKING_STATUS.DRAFT, isDeleted: false, finalBooking: null }).session(session);
       if (!draft) throw new AppError("DRAFT_BOOKING_UNAVAILABLE", 404, "draftId");
       if (draft.__v !== expectedVersion) throw new AppError("DRAFT_CONCURRENT_UPDATE", 409, "draftId");
+      const previousServiceIds = String(draft.bookingContext || "").toUpperCase() === "SERVICE" ? serviceSelectionIds(draft) : new Set();
       if (visaItem && !rolloutAdmission && !visaCartTestEnabled() && !(visaCartAdmissionMatches(draft) && String(draft.visaCartAdmission) === String(visaItem.productId)) && !experimentalVisaCart) throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "items");
       if (await findBlockingPublicPaymentForDraftService({ draftBookingId: draft._id, session })) throw new AppError("DRAFT_PAYMENT_IN_PROGRESS", 409, "draftId");
       if (removeComponents.length && await InventoryHold.exists({ draftBooking: draft._id, isActive: true }).session(session)) throw new AppError("DRAFT_PAYMENT_IN_PROGRESS", 409, "draftId");
@@ -2102,6 +2158,7 @@ export const updateDraftCartService = async ({ draftId, userId, expectedVersion,
       const cartProducts = localTrip ? [{ type: "trip", productId: String(draft.trip.departureId) }, ...selectedProducts] : selectedProducts;
       const searchCriteria = draft.data?.searchCriteria || {};
       draft.data = { ...(draft.data || {}), selectedProducts: cartProducts, selectedProductsList: undefined, selectedProductsByCategory: undefined, searchCriteria: { ...searchCriteria, travelersCount, startDate: startDate === undefined ? searchCriteria.startDate || null : startDate || null, endDate: endDate === undefined ? searchCriteria.endDate || null : endDate || null } };
+      assertSingleServiceSelection(draft, previousServiceIds);
       draft.visaCartAdmission = visaItem ? visaItem.productId : null;
       if (selectedProducts.some((item) => item.type === "visa")) {
         if (!accommodation || !localTrip) throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "items");
@@ -2184,11 +2241,23 @@ export const updateDraftBooking = async ({ draftId, data, userId, req = null, ex
     throw new AppError("DRAFT_CONCURRENT_UPDATE", 409, "draftId");
   }
 
+  const previousServiceIds = String(draft.bookingContext || "").toUpperCase() === "SERVICE" ? serviceSelectionIds(draft) : new Set();
+
+  if (
+    String(draft.bookingContext || "").toUpperCase() === "SERVICE" &&
+    previousServiceIds.size > 0 &&
+    data.bookingContext !== undefined &&
+    String(data.bookingContext || "").toUpperCase() !== "SERVICE"
+  ) {
+    throw new AppError("DRAFT_BOOKING_CONTEXT_IMMUTABLE", 409, "bookingContext");
+  }
+
   if (visaCartAdmissionMatches(draft) && (data.hotel !== undefined || data.trip !== undefined || data.bookingContext !== undefined || data.serviceType !== undefined)) {
     throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "items");
   }
 
   await assertDraftHasNoBlockingPayment(draft._id);
+
 
   const previousPricing = draft.pricing?.toObject?.() || draft.pricing || {};
   const previousDocumentPaths = collectDraftDocumentPaths(draft);
@@ -2225,7 +2294,7 @@ export const updateDraftBooking = async ({ draftId, data, userId, req = null, ex
   const nextHosts = Array.isArray(data.hosts) ? data.hosts : draft.hosts;
   validateHostAssignments({ hosts: nextHosts, travelers: nextTravelers });
 
-  const requiresVisaDocuments = draft.serviceType === "VISA" || Boolean(selectedVisaOf(draft)) || Boolean(selectedVisaOf({ data: data.data }));
+  const requiresVisaDocuments = draft.serviceType === "VISA" || Boolean(selectedVisaOf(draft)) || Boolean(selectedVisaOf({ data: data.data })) || (draft.readyPackageComposition || []).some((item) => item.componentType === "VISA");
   const requiresUmrahDocuments =
     draft.bookingContext !== "SERVICE" ||
     requiresVisaDocuments;
@@ -2281,10 +2350,7 @@ export const updateDraftBooking = async ({ draftId, data, userId, req = null, ex
   ) {
     draft.trip = await resolveDraftTripSnapshot(
       getRequestedDraftTrip(data),
-      data.travelers?.length ||
-        data.data?.searchCriteria?.travelersCount ||
-        draft.travelers?.length ||
-        1,
+      requireDraftCommercialTravelerCount({ ...draft.toObject(), data: { ...(draft.data || {}), ...(data.data || {}) } }),
     );
   }
 
@@ -2302,13 +2368,16 @@ export const updateDraftBooking = async ({ draftId, data, userId, req = null, ex
       ...data.data,
     };
   }
+  assertSingleServiceSelection(draft, previousServiceIds);
   if (draft.visaCartAdmission && !visaCartAdmissionMatches(draft)) throw new AppError("DRAFT_UNSUPPORTED_COMBINATION", 400, "items");
+
+  if (["review", "payment", "success"].includes(data.currentStep)) validateDraftBeneficiaries(draft);
 
   await applyAuthoritativeReadyPackageContract(draft);
   if (draft.bookingContext === "READY_PACKAGE") {
     draft.trip = await resolveDraftTripSnapshot(
       getRequestedDraftTrip(draft),
-      draft.travelers?.length || draft.data?.searchCriteria?.travelersCount || 1,
+      requireDraftCommercialTravelerCount(draft),
     );
   }
 
@@ -3112,6 +3181,7 @@ const convertDraftToBookingInSession = async ({
       "travelers",
     );
   }
+  validateDraftBeneficiaries(draft);
 
   const interruptedBooking = await Booking.findOne({
     sourceDraft: draft._id,
@@ -3132,7 +3202,7 @@ const convertDraftToBookingInSession = async ({
 
   draft.travelers = normalizeAndValidateResponsibleAdults(draft.travelers);
   validateHostAssignments({ hosts: draft.hosts, travelers: draft.travelers });
-  const requiresVisaDocuments = draft.serviceType === "VISA" || Boolean(selectedVisaOf(draft));
+  const requiresVisaDocuments = draft.serviceType === "VISA" || Boolean(selectedVisaOf(draft)) || (draft.readyPackageComposition || []).some((item) => item.componentType === "VISA");
   const requiresUmrahDocuments =
     draft.bookingContext !== "SERVICE" ||
     requiresVisaDocuments;

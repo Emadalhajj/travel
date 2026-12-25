@@ -1,28 +1,21 @@
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { useSelector } from "react-redux";
+import { useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useSelector, useStore } from "react-redux";
 import { useTranslation } from "react-i18next";
 import ErrorOverlay from "../../../Components/common/feedback/ErrorOverlay";
 import LoadingOverlay from "../../../Components/common/feedback/LoadingOverlay";
 import PageHeader from "../../../Components/layout/PageHeader";
 import PublicPageLayout from "../../../Components/layout/PublicPageLayout";
 import PublicButton from "../../../Components/shared/buttons/PublicButton";
+import DraftBookingSummaryCard from "../../../Components/shared/draft-bookings/DraftBookingSummaryCard";
 import EntityFilter from "../../../Components/common/EntityFilter";
 import PublicFiltersDrawer from "../../../Components/shared/filters/PublicFiltersDrawer";
 import UniversalCardsContainer from "../../../Components/common/cards/UniversalCardsContainer";
 import { Plane } from "lucide-react";
 import {
   apiSearchPublicFlights,
+  apiCreatePublicFlightDraft,
 } from "../../../services/api/public/flightApi";
-import {
-  apiAcceptDraftPriceChange,
-  apiCreateDraftBooking,
-  apiGetDraftBookingById,
-  apiUpdateDraftCart,
-} from "../../../services/api/public/bookingApi";
-import DraftBookingSummaryCard, {
-  DraftPriceChangeNotice,
-} from "../../../Components/shared/draft-bookings/DraftBookingSummaryCard";
 import { getRiyadhDate } from "../../../Utils/dateUtils";
 
 const today = getRiyadhDate();
@@ -179,7 +172,7 @@ const mapFlightOfferToCard = (offer, isArabic) => ({
 const getErrorMessage = (error, fallback) =>
   error?.response?.data?.message || error?.message || fallback;
 
-const createFlightCartItem = (offer, criteria) => {
+const createFlightSelection = (offer, criteria) => {
   const origin = offer.origin?.code || criteria.origin;
   const destination = offer.destination?.code || criteria.destination;
   const passengers = {
@@ -207,87 +200,9 @@ const createFlightCartItem = (offer, criteria) => {
   };
 };
 
-const getCartItemsFromDraft = (draft) => {
-  if (
-    draft?.data?.selectedPackage ||
-    draft?.program?.programId ||
-    draft?.transport ||
-    draft?.vehicleRental
-  ) {
-    throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
-  }
-  const source =
-    draft?.data?.selectedProducts ||
-    draft?.data?.selectedProductsList ||
-    [];
-  if (!Array.isArray(source)) throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
-  const items = [];
-  for (const product of source) {
-    if (!product || typeof product !== "object" || Array.isArray(product)) {
-      throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
-    }
-    const type = String(product.category || product.type || "")
-      .replace(/[^a-z]/gi, "")
-      .toLowerCase();
-    if (["extras", "extraservice", "extraservices"].includes(type)) {
-      const productId = product.productId || product.refId || product._id;
-      if (!productId) throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
-      items.push({ type: "EXTRA_SERVICE", productId: String(productId) });
-      continue;
-    }
-    if (
-      [
-        "trip",
-        "trips",
-        "flight",
-        "flights",
-        "ticket",
-        "ziyarat",
-        "ziyarats",
-      ].includes(type)
-    ) {
-      if (!draft.trip?.departureId && !draft.trip?.external?.offerId) {
-        throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
-      }
-      continue;
-    }
-    if (
-      ["room", "rooms", "roomtype", "roomtypes", "hotel", "hotels"].includes(
-        type,
-      )
-    ) {
-      const productId = product.roomTypeId || product.refId || product.productId;
-      if (
-        !draft.hotel?.roomTypeId ||
-        String(productId || "") !== String(draft.hotel.roomTypeId)
-      ) {
-        throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
-      }
-      continue;
-    }
-    throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
-  }
-  if (draft.hotel?.roomTypeId) {
-    items.push({
-      type: "ROOM_TYPE",
-      productId: String(draft.hotel.roomTypeId),
-    });
-  }
-  if (draft.trip?.departureId && draft.trip.source === "MANUAL") {
-    items.push({
-      type: "TRIP_DEPARTURE",
-      productId: String(draft.trip.departureId),
-      tripId: String(draft.trip.tripId || ""),
-    });
-  } else if (draft.trip?.departureId && !draft.trip.external) {
-    throw new Error("DRAFT_UNSUPPORTED_COMBINATION");
-  }
-  return items;
-};
-
 export default function PublicFlightsPage() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const store = useStore();
   const { i18n } = useTranslation();
   const isArabic = i18n.language?.startsWith("ar");
   const currentUser = useSelector((state) => state.auth?.currentUser);
@@ -295,8 +210,6 @@ export default function PublicFlightsPage() {
     (state) => state.auth?.bootstrapStatus,
   );
   const userId = String(currentUser?._id || currentUser?.id || "");
-  const cartStorageKey = userId ? `travel.extra-cart.${userId}` : "";
-  const editingDraftId = searchParams.get("draftId") || "";
   const [criteria, setCriteria] = useState(initialCriteria);
   const [offers, setOffers] = useState([]);
   const [hasSearched, setHasSearched] = useState(false);
@@ -304,109 +217,16 @@ export default function PublicFlightsPage() {
   const [selectingId, setSelectingId] = useState("");
   const [expandedOfferId, setExpandedOfferId] = useState("");
   const [error, setError] = useState("");
-  const [cartDraft, setCartDraft] = useState(null);
-  const [cartLoading, setCartLoading] = useState(false);
-  const [guestCartState, setGuestCartState] = useState(() => {
-    try {
-      const stored = JSON.parse(
-        sessionStorage.getItem("travel.guest-cart") || "{}",
-      );
-      return {
-        owner: "",
-        items: Array.isArray(stored.items) ? stored.items : [],
-        criteria: stored.criteria || {},
-      };
-    } catch {
-      return { owner: "", items: [], criteria: {} };
-    }
-  });
-  useEffect(() => { window.dispatchEvent(new Event("travel:cart-changed")); }, [guestCartState, cartDraft]);
-  const guestCart =
-    guestCartState.owner === userId
-      ? guestCartState
-      : { items: [], criteria: {} };
+  const [selection, setSelection] = useState(null);
+  const selectionLock = useRef(false);
   const filterConfig = useMemo(
     () => createFlightFilterConfig(isArabic, criteria.departureDate),
     [criteria.departureDate, isArabic],
-  );
-  const passengerTotal = useMemo(
-    () =>
-      Number(criteria.adults) +
-      Number(criteria.children) +
-      Number(criteria.infants),
-    [criteria.adults, criteria.children, criteria.infants],
   );
   const cardItems = useMemo(
     () => offers.map((offer) => mapFlightOfferToCard(offer, isArabic)),
     [offers, isArabic],
   );
-
-  useEffect(() => {
-    try {
-      const stored = JSON.parse(
-        sessionStorage.getItem(
-          userId ? `travel.guest-cart.${userId}` : "travel.guest-cart",
-        ) || "{}",
-      );
-      setGuestCartState({
-        owner: userId,
-        items: Array.isArray(stored.items) ? stored.items : [],
-        criteria: stored.criteria || {},
-      });
-    } catch {
-      setGuestCartState({ owner: userId, items: [], criteria: {} });
-    }
-  }, [userId]);
-
-  useEffect(() => {
-    if (!userId) {
-      setCartDraft(null);
-      setCartLoading(false);
-      return undefined;
-    }
-    const draftId =
-      editingDraftId ||
-      sessionStorage.getItem(cartStorageKey) ||
-      sessionStorage.getItem(`${cartStorageKey}.pending`) ||
-      "";
-    if (!draftId) {
-      setCartDraft(null);
-      setCartLoading(false);
-      return undefined;
-    }
-    let cancelled = false;
-    setCartLoading(true);
-    apiGetDraftBookingById(draftId)
-      .then((response) => {
-        if (cancelled) return;
-        const draft = response?.data;
-        if (!draft?._id || !Number.isSafeInteger(draft.__v)) {
-          throw new Error("DRAFT_BOOKING_UNAVAILABLE");
-        }
-        setCartDraft(draft);
-        sessionStorage.setItem(cartStorageKey, draft._id);
-        sessionStorage.removeItem(`${cartStorageKey}.pending`);
-      })
-      .catch((cartError) => {
-        if (!cancelled) {
-          setCartDraft(null);
-          setError(
-            getErrorMessage(
-              cartError,
-              isArabic
-                ? "تعذر استعادة السلة الموحدة."
-                : "Unable to restore the unified cart.",
-            ),
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setCartLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [cartStorageKey, editingDraftId, isArabic, userId]);
 
   const changeFilters = (nextFilters) => {
     setCriteria((previous) => {
@@ -418,6 +238,7 @@ export default function PublicFlightsPage() {
 
   const search = async () => {
     setError("");
+    setSelection(null);
     const validationMessage = validateFlightCriteria(criteria, isArabic);
     if (validationMessage) {
       setError(validationMessage);
@@ -442,140 +263,35 @@ export default function PublicFlightsPage() {
     }
   };
 
-  const addOfferToCart = async (offer) => {
-    if (authBootstrapStatus !== "resolved") {
-      throw new Error(
-        isArabic
-          ? "انتظر حتى يكتمل التحقق من تسجيل الدخول."
-          : "Wait for sign-in status to finish loading.",
-      );
-    }
-    const flightItem = createFlightCartItem(offer, criteria);
-    if (!userId) {
-      const currentFlights = guestCart.items.filter(
-        (item) => item.type === "FLIGHT_OFFER",
-      );
-      if (
-        guestCart.items.some((item) => item.type === "VISA") ||
-        guestCart.items.some((item) => item.type === "TRIP_DEPARTURE") ||
-        currentFlights.some(
-          (item) => String(item.offerId) !== String(flightItem.offerId),
-        )
-      ) {
-        throw new Error(
-          isArabic
-            ? "لا يمكن جمع الرحلة الجوية مع تأشيرة أو رحلة يدوية أو عرض طيران آخر."
-            : "A flight offer cannot be combined with a visa, a manual trip or another flight offer.",
-        );
-      }
-      if (
-        guestCart.items.length &&
-        Number(guestCart.criteria?.travelersCount || 1) !== passengerTotal
-      ) {
-        throw new Error(
-          isArabic
-            ? "عدد المسافرين مختلف عن السلة؛ راجعه قبل إضافة الرحلة."
-            : "The passenger count differs from the cart; review it before adding the flight.",
-        );
-      }
-      const items = currentFlights.length
-        ? guestCart.items
-        : [...guestCart.items, flightItem];
-      const next = {
-        owner: "",
-        items,
-        criteria: {
-          ...guestCart.criteria,
-          travelersCount: passengerTotal,
-          startDate: guestCart.criteria?.startDate || "",
-          endDate: guestCart.criteria?.endDate || "",
-        },
-      };
-      sessionStorage.setItem("travel.guest-cart", JSON.stringify(next));
-      setGuestCartState(next);
-      return;
-    }
-
-    if (guestCart.items.some((item) => ["VISA", "TRIP_DEPARTURE"].includes(item.type))) {
-      throw new Error(isArabic ? "تعارض اختيارات سلة الزائر عرض الطيران؛ راجع السلة أولًا." : "Pending visa or manual trip selections conflict with this flight; review the cart first.");
-    }
-    if (cartLoading) {
-      throw new Error(
-        isArabic
-          ? "انتظر استعادة السلة قبل إضافة الرحلة."
-          : "Wait for the cart to restore before adding the flight.",
-      );
-    }
-    let current = cartDraft;
-    const storedId =
-      editingDraftId ||
-      sessionStorage.getItem(cartStorageKey) ||
-      sessionStorage.getItem(`${cartStorageKey}.pending`);
-    if (!current && storedId) {
-      throw new Error(
-        isArabic
-          ? "تعذر تحميل السلة المحفوظة؛ أعد تحميل الصفحة."
-          : "Unable to load the saved cart; reload the page.",
-      );
-    }
-    const replacingFlight = Boolean(current?.trip?.external?.offerId && String(current.trip.external.offerId) !== String(flightItem.offerId));
-    if (!current) {
-      const created = await apiCreateDraftBooking({});
-      current = created?.data;
-      if (!current?._id || !Number.isSafeInteger(current.__v)) {
-        throw new Error(
-          isArabic
-            ? "تعذر إنشاء مسودة السلة الموحدة."
-            : "Unable to create the unified cart draft.",
-        );
-      }
-      sessionStorage.setItem(`${cartStorageKey}.pending`, current._id);
-    }
-    const items = [
-      ...getCartItemsFromDraft(current),
-      {
-        type: flightItem.type,
-        offerId: flightItem.offerId,
-        expected: flightItem.expected,
-      },
-    ];
-    const criteriaForCart = current.data?.searchCriteria || {};
-    const response = await apiUpdateDraftCart(current._id, {
-      expectedVersion: current.__v,
-      ...(replacingFlight ? { removeComponents: ["FLIGHT_OFFER"] } : {}),
-      items,
-      travelersCount: passengerTotal,
-      startDate: criteriaForCart.startDate || null,
-      endDate: criteriaForCart.endDate || null,
-    });
-    const updated = response?.data;
-    if (!updated?._id || !Number.isSafeInteger(updated.__v)) {
-      throw new Error(
-        isArabic
-          ? "لم يتم حفظ الرحلة في السلة؛ أعد المحاولة."
-          : "The flight was not saved to the cart; please retry.",
-      );
-    }
-    setCartDraft(updated);
-    sessionStorage.setItem(cartStorageKey, updated._id);
-    sessionStorage.removeItem(`${cartStorageKey}.pending`);
-  };
-
   const selectOffer = async (offer) => {
+    if (selectionLock.current) return;
+    selectionLock.current = true;
     setError("");
+    setSelection(null);
     setSelectingId(offer.offerId);
     try {
-      await addOfferToCart(offer);
+      if (!userId) {
+        navigate(`/authpage?returnTo=${encodeURIComponent("/services/flights")}`);
+        return;
+      }
+      const item = createFlightSelection(offer, criteria);
+      const response = await apiCreatePublicFlightDraft({ offerId: item.offerId, expected: item.expected });
+      const owner = store.getState().auth?.currentUser;
+      if (String(owner?._id || owner?.id || "") !== userId) return;
+      const draftId = response?.data?._id;
+      if (!draftId) throw new Error(isArabic ? "تعذر إنشاء مسودة الرحلة." : "Unable to create the flight draft.");
+      setSelection({ owner: userId, draft: response.data, criteria: JSON.stringify(criteria) });
     } catch (selectError) {
       setError(
         getErrorMessage(
           selectError,
           isArabic
-            ? "تعذر إضافة العرض إلى السلة؛ أعد البحث وحاول مجددًا."
-            : "Unable to add this offer to the cart. Search again and retry.",
+            ? "تعذر حجز الرحلة؛ أعد البحث وحاول مجددًا."
+            : "Unable to book this flight. Search again and retry.",
         ),
       );
     } finally {
+      selectionLock.current = false;
       setSelectingId("");
     }
   };
@@ -592,7 +308,7 @@ export default function PublicFlightsPage() {
       />
       <ErrorOverlay show={Boolean(error)} message={error} />
       <div
-        className="grid gap-6 lg:grid-cols-[minmax(16rem,20rem)_minmax(0,1fr)]"
+        className="grid gap-6 lg:grid-cols-[minmax(15rem,19rem)_minmax(0,1fr)_minmax(0,19rem)]"
         dir={isArabic ? "rtl" : "ltr"}
       >
         <PublicFiltersDrawer
@@ -710,74 +426,49 @@ export default function PublicFlightsPage() {
                       loading={selectingId === item.id}
                       disabled={
                         selectingId === item.id ||
-                        (userId && cartLoading) ||
                         authBootstrapStatus !== "resolved"
                       }
                     >
                       {isArabic
-                        ? "إضافة الرحلة إلى السلة"
-                        : "Add flight to unified cart"}
+                        ? "حجز الرحلة"
+                        : "Book flight"}
                     </PublicButton>
                   </div>
                 </div>
               )}
             />
           )}
-          {cartLoading && (
-            <LoadingOverlay
-              show
-              text={isArabic ? "جارٍ استعادة السلة..." : "Restoring cart..."}
-              overlay={false}
-              size="sm"
-            />
-          )}
-          {cartDraft && (
+        </div>
+        <aside className="min-w-0 lg:sticky lg:top-24" aria-label={isArabic ? "ملخص الحجز" : "Booking summary"}>
+          {selection?.owner === userId && selection.draft?._id ? (
             <DraftBookingSummaryCard
-              title={isArabic ? "السلة الموحدة" : "Unified cart"}
+              title={isArabic ? "ملخص الحجز" : "Booking summary"}
               isArabic={isArabic}
-              draftBooking={cartDraft}
-              pricing={cartDraft.pricing}
+              draftBooking={selection.draft}
+              pricing={selection.draft.pricing}
+              rows={[
+                { label: isArabic ? "الرحلة" : "Flight", value: `${selection.draft.trip?.fromCity || "—"} → ${selection.draft.trip?.toCity || "—"}` },
+                { label: isArabic ? "المغادرة" : "Departure", value: selection.draft.trip?.departureAt ? new Date(selection.draft.trip.departureAt).toLocaleString(isArabic ? "ar-SA" : "en-US") : "—" },
+                { label: isArabic ? "المسافرون" : "Travelers", value: selection.draft.trip?.external?.passengers?.total ?? "—" },
+              ]}
               primaryAction={{
-                label: isArabic ? "متابعة إلى المراجعة" : "Continue to review",
-                onClick: () =>
-                  navigate(`/booking/draft/${cartDraft._id}/details`),
-                disabled: cartLoading || !cartDraft._id,
+                label: isArabic ? "متابعة وحجز" : "Continue booking",
+                disabled: Boolean(selectingId) || selection.criteria !== JSON.stringify(criteria) || Number(selection.draft.pricing?.version) !== 2,
+                onClick: () => {
+                  const owner = store.getState().auth?.currentUser;
+                  const expiresAt = selection.draft.trip?.external?.expiresAt || selection.draft.expiresAt;
+                  if (String(owner?._id || owner?.id || "") !== selection.owner || (expiresAt && (!Number.isFinite(Date.parse(expiresAt)) || Date.parse(expiresAt) <= Date.now()))) {
+                    setError(isArabic ? "انتهت صلاحية العرض أو تغير الحساب؛ أعد البحث." : "The offer expired or the account changed; search again.");
+                    return;
+                  }
+                  navigate(`/booking/draft/${selection.draft._id}/details`);
+                },
               }}
             >
-              <DraftPriceChangeNotice
-                consent={cartDraft.priceChangeConsent}
-                pricing={cartDraft.pricing}
-                isArabic={isArabic}
-                busy={selectingId === "cart-price"}
-                onAccept={async () => {
-                  if (!cartDraft.priceChangeConsent?.pricingFingerprint) return;
-                  setSelectingId("cart-price");
-                  setError("");
-                  try {
-                    await apiAcceptDraftPriceChange({
-                      draftId: cartDraft._id,
-                      pricingFingerprint:
-                        cartDraft.priceChangeConsent.pricingFingerprint,
-                    });
-                    const latest = await apiGetDraftBookingById(cartDraft._id);
-                    setCartDraft(latest.data);
-                  } catch (acceptError) {
-                    setError(
-                      getErrorMessage(
-                        acceptError,
-                        isArabic
-                          ? "تعذر قبول السعر؛ حدّث السلة وحاول مجددًا."
-                          : "Unable to accept the price. Refresh the cart and retry.",
-                      ),
-                    );
-                  } finally {
-                    setSelectingId("");
-                  }
-                }}
-              />
+              {selection.criteria !== JSON.stringify(criteria) && <p role="alert" className="mt-3 text-sm text-amber-800">{isArabic ? "تغيرت بيانات البحث؛ اختر عرضًا مجددًا." : "Search details changed; select an offer again."}</p>}
             </DraftBookingSummaryCard>
-          )}
-        </div>
+          ) : <div className="rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-600" role="status">{selectingId ? (isArabic ? "جاري التحقق من العرض..." : "Checking the offer...") : (isArabic ? "اختر رحلة لعرض تفاصيلها وسعرها المعتمد." : "Select a flight to see its details and confirmed price.")}</div>}
+        </aside>
       </div>
     </PublicPageLayout>
   );

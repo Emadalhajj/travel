@@ -10,6 +10,7 @@ export default function ProductCategoryPanel({
   error,
   onAddItem,
   onRemoveItem,
+  addLabel,
   lang = "ar",
   mode = "admin",
   travelersCount = 1,
@@ -59,6 +60,7 @@ export default function ProductCategoryPanel({
         isSelected={isSelected(productId)}
         onAddItem={onAddItem}
         onRemoveItem={onRemoveItem}
+        addLabel={addLabel}
         lang={lang}
         mode={mode}
         travelersCount={travelersCount}

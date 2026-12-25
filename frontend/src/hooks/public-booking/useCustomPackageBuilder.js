@@ -75,7 +75,7 @@ export default function useCustomPackageBuilder() {
   =====================================================
   تعديل بيانات البرنامج المخصص.
   */
-  const handleFormChange = (name, value) => {
+  const handleFormChange = useCallback((name, value) => {
     setFormData((prev) => {
       const next = {
         ...prev,
@@ -96,7 +96,7 @@ export default function useCustomPackageBuilder() {
     if (["startDate", "endDate", "travelersCount"].includes(name)) {
       setSelectedProducts((prev) => ({ ...prev, flights: [], trips: [] }));
     }
-  };
+  }, []);
 
   /*
   =====================================================

@@ -1,0 +1,472 @@
+export const SERVICE_CONFIG = {
+  trips: {
+    categoryKey: "trips",
+    serviceType: "TRIP",
+    titleAr: "الرحلات البرية والبحرية",
+    titleEn: "Land & Sea Trips",
+    subtitleAr: "استعرض الرحلات المتاحة وحدد المسار والتاريخ المناسبين.",
+    subtitleEn:
+      "Browse available trips and choose the suitable route and dates.",
+    categoryLabelAr: "الرحلات",
+    categoryLabelEn: "Trips",
+    requiresDates: true,
+    fields: [
+      {
+        name: "search",
+        labelAr: "اسم الرحلة",
+        labelEn: "Trip name",
+        type: "text",
+        col: 12,
+      },
+      {
+        name: "pickupLocation",
+        labelAr: "مدينة الانطلاق",
+        labelEn: "Origin",
+        type: "text",
+        col: 6,
+      },
+      {
+        name: "dropoffLocation",
+        labelAr: "مدينة الوصول",
+        labelEn: "Destination",
+        type: "text",
+        col: 6,
+      },
+      {
+        name: "startDate",
+        labelAr: "من تاريخ",
+        labelEn: "From date",
+        type: "date",
+        col: 6,
+        required: true,
+      },
+      {
+        name: "endDate",
+        labelAr: "إلى تاريخ",
+        labelEn: "To date",
+        type: "date",
+        col: 6,
+        required: true,
+      },
+      {
+        name: "travelersCount",
+        labelAr: "عدد المسافرين",
+        labelEn: "Travelers",
+        type: "number",
+        min: 1,
+        col: 6,
+        required: true,
+      },
+      {
+        name: "sort",
+        labelAr: "الترتيب",
+        labelEn: "Sort",
+        type: "select",
+        col: 6,
+        options: [
+          {
+            value: "priceAsc",
+            labelAr: "الأقل سعرًا",
+            labelEn: "Lowest price",
+          },
+          {
+            value: "priceDesc",
+            labelAr: "الأعلى سعرًا",
+            labelEn: "Highest price",
+          },
+        ],
+      },
+    ],
+  },
+  hotels: {
+    categoryKey: "roomTypes",
+
+    serviceType: "ACCOMMODATION",
+
+    titleAr: "الفنادق والإقامة",
+    titleEn: "Hotels & Accommodation",
+
+    subtitleAr: "اختر السكن المناسب خلال فترة إقامتك.",
+    subtitleEn: "Choose the right accommodation for your selected stay dates.",
+
+    categoryLabelAr: "الفنادق والإقامة",
+    categoryLabelEn: "Hotels & Accommodation",
+    requiresDates: true,
+    fields: [
+      {
+        name: "search",
+        labelAr: "اسم الفندق أو الغرفة",
+        labelEn: "Hotel or room name",
+        type: "text",
+        col: 12,
+      },
+      {
+        name: "city",
+        labelAr: "المدينة",
+        labelEn: "City",
+        type: "text",
+        col: 6,
+      },
+      {
+        name: "country",
+        labelAr: "الدولة",
+        labelEn: "Country",
+        type: "text",
+        col: 6,
+      },
+      {
+        name: "startDate",
+        labelAr: "تاريخ الوصول",
+        labelEn: "Check-in",
+        type: "date",
+        col: 6,
+        required: true,
+      },
+      {
+        name: "endDate",
+        labelAr: "تاريخ المغادرة",
+        labelEn: "Check-out",
+        type: "date",
+        col: 6,
+        required: true,
+      },
+      {
+        name: "adults",
+        labelAr: "البالغون",
+        labelEn: "Adults",
+        type: "number",
+        min: 1,
+        col: 4,
+        required: true,
+      },
+      {
+        name: "children",
+        labelAr: "الأطفال",
+        labelEn: "Children",
+        type: "number",
+        min: 0,
+        col: 4,
+      },
+      {
+        name: "roomsCount",
+        labelAr: "عدد الغرف",
+        labelEn: "Rooms",
+        type: "number",
+        min: 1,
+        col: 4,
+        required: true,
+      },
+      {
+        name: "stars",
+        labelAr: "تصنيف مكان الإقامة",
+        labelEn: "Accommodation rating",
+        type: "checkboxes",
+        col: 4,
+        dynamicOptions: true,
+      },
+      {
+        name: "hotelType",
+        labelAr: "نوع مكان الإقامة",
+        labelEn: "Accommodation type",
+        type: "checkboxes",
+        col: 4,
+        dynamicOptions: true,
+      },
+      {
+        name: "bedType",
+        labelAr: "نوع السرير",
+        labelEn: "Bed type",
+        type: "checkboxes",
+        col: 4,
+        dynamicOptions: true,
+      },
+      {
+        name: "mealPlan",
+        labelAr: "خطة الوجبات",
+        labelEn: "Meal plan",
+        type: "checkboxes",
+        col: 6,
+        dynamicOptions: true,
+      },
+      {
+        name: "facilities",
+        labelAr: "المرافق",
+        labelEn: "Facilities",
+        type: "checkboxes",
+        col: 6,
+        dynamicOptions: true,
+      },
+      {
+        name: "distanceFromHaram",
+        labelAr: "يبعد عن الحرم",
+        labelEn: "Distance from Haram",
+        type: "checkboxes",
+        col: 6,
+        dynamicOptions: true,
+      },
+      {
+        name: "area",
+        labelAr: "المنطقة",
+        labelEn: "Area",
+        type: "checkboxes",
+        col: 6,
+        dynamicOptions: true,
+      },
+      {
+        name: "minPrice",
+        labelAr: "أقل سعر",
+        labelEn: "Minimum price",
+        type: "number",
+        min: 0,
+        col: 4,
+      },
+      {
+        name: "maxPrice",
+        labelAr: "أعلى سعر",
+        labelEn: "Maximum price",
+        type: "number",
+        min: 0,
+        col: 4,
+      },
+      {
+        name: "sort",
+        labelAr: "الترتيب",
+        labelEn: "Sort",
+        type: "select",
+        col: 6,
+        options: [
+          {
+            value: "price_asc",
+            labelAr: "الأقل سعرًا لليلة",
+            labelEn: "Lowest nightly price",
+          },
+          {
+            value: "price_desc",
+            labelAr: "الأعلى سعرًا لليلة",
+            labelEn: "Highest nightly price",
+          },
+          {
+            value: "stars_desc",
+            labelAr: "الأعلى نجومًا",
+            labelEn: "Highest stars",
+          },
+          {
+            value: "stars_asc",
+            labelAr: "الأقل نجومًا",
+            labelEn: "Lowest stars",
+          },
+          {
+            value: "name_asc",
+            labelAr: "الاسم تصاعديًا",
+            labelEn: "Name ascending",
+          },
+          {
+            value: "name_desc",
+            labelAr: "الاسم تنازليًا",
+            labelEn: "Name descending",
+          },
+        ],
+      },
+    ],
+  },
+
+  transports: {
+    categoryKey: "transports",
+
+    serviceType: "TRANSPORT",
+
+    titleAr: "خدمات النقل",
+    titleEn: "Transport Services",
+
+    subtitleAr: "اختر وسيلة النقل المناسبة وحدد مسار الخدمة.",
+    subtitleEn: "Choose the suitable transport and specify the service route.",
+
+    categoryLabelAr: "النقل",
+    categoryLabelEn: "Transport",
+    requiresDates: false,
+    fields: [
+      {
+        name: "pickupLocation",
+        labelAr: "مكان الانطلاق",
+        labelEn: "Pickup location",
+        type: "text",
+        col: 6,
+      },
+      {
+        name: "dropoffLocation",
+        labelAr: "مكان الوصول",
+        labelEn: "Drop-off location",
+        type: "text",
+        col: 6,
+      },
+      {
+        name: "travelersCount",
+        labelAr: "عدد الركاب",
+        labelEn: "Passengers",
+        type: "number",
+        min: 1,
+        col: 6,
+        required: true,
+      },
+    ],
+  },
+
+  visas: {
+    categoryKey: "visas",
+
+    serviceType: "VISA",
+
+    titleAr: "التأشيرات",
+    titleEn: "Visas",
+
+    subtitleAr: "استعرض واختر خدمات التأشيرات المتاحة.",
+    subtitleEn: "Browse and select from available visa services.",
+
+    categoryLabelAr: "التأشيرات",
+    categoryLabelEn: "Visas",
+    requiresDates: false,
+    fields: [
+      {
+        name: "search",
+        labelAr: "ابحث عن التأشيرة",
+        labelEn: "Search visas",
+        type: "text",
+        col: 6,
+      },
+      {
+        name: "nationality",
+        labelAr: "الجنسية",
+        labelEn: "Nationality",
+        type: "text",
+        col: 6,
+      },
+      {
+        name: "travelersCount",
+        labelAr: "عدد المتقدمين",
+        labelEn: "Applicants",
+        type: "number",
+        min: 1,
+        col: 6,
+        required: true,
+      },
+    ],
+  },
+
+  ziyarats: {
+    categoryKey: "ziyarats",
+
+    serviceType: "ZIYARAT",
+
+    titleAr: "الزيارات",
+    titleEn: "Ziyarats",
+
+    subtitleAr: "اختر برامج الزيارات المناسبة خلال رحلتك.",
+    subtitleEn: "Choose the ziyarat services that suit your trip.",
+
+    categoryLabelAr: "الزيارات",
+    categoryLabelEn: "Ziyarats",
+    requiresDates: true,
+    fields: [
+      {
+        name: "search",
+        labelAr: "ابحث عن الزيارة",
+        labelEn: "Search visits",
+        type: "text",
+        col: 12,
+      },
+      {
+        name: "startDate",
+        labelAr: "تاريخ البداية",
+        labelEn: "Start date",
+        type: "date",
+        col: 6,
+        required: true,
+      },
+      {
+        name: "endDate",
+        labelAr: "تاريخ النهاية",
+        labelEn: "End date",
+        type: "date",
+        col: 6,
+        required: true,
+      },
+      {
+        name: "travelersCount",
+        labelAr: "عدد الزوار",
+        labelEn: "Visitors",
+        type: "number",
+        min: 1,
+        col: 6,
+        required: true,
+      },
+    ],
+  },
+
+  extras: {
+    categoryKey: "extraServices",
+
+    serviceType: "EXTRA_SERVICE",
+
+    titleAr: "الخدمات الإضافية",
+    titleEn: "Extra Services",
+
+    subtitleAr: "اختر الخدمات الإضافية المناسبة لرحلتك.",
+    subtitleEn: "Choose additional services for your trip.",
+
+    categoryLabelAr: "الخدمات الإضافية",
+    categoryLabelEn: "Extra Services",
+    requiresDates: false,
+    fields: [
+      {
+        name: "search",
+        labelAr: "ابحث عن خدمة",
+        labelEn: "Search services",
+        type: "text",
+        col: 8,
+      },
+      {
+        name: "travelersCount",
+        labelAr: "الكمية / عدد المستفيدين",
+        labelEn: "Quantity / beneficiaries",
+        type: "number",
+        min: 1,
+        col: 4,
+        required: true,
+      },
+      {
+        name: "startDate",
+        labelAr: "بداية الخدمة (للخدمات المحدودة)",
+        labelEn: "Service start (for limited services)",
+        type: "date",
+        col: 6,
+      },
+      {
+        name: "endDate",
+        labelAr: "نهاية الخدمة (للخدمات المحدودة)",
+        labelEn: "Service end (for limited services)",
+        type: "date",
+        col: 6,
+      },
+      {
+        name: "sort",
+        labelAr: "الترتيب",
+        labelEn: "Sort",
+        type: "select",
+        col: 6,
+        options: [
+          {
+            value: "priceAsc",
+            labelAr: "الأقل سعرًا",
+            labelEn: "Lowest price",
+          },
+          {
+            value: "priceDesc",
+            labelAr: "الأعلى سعرًا",
+            labelEn: "Highest price",
+          },
+        ],
+      },
+    ],
+  },
+};
+

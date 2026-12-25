@@ -47,7 +47,10 @@ import { deleteImagesFromDisk } from "../../utils/imageManager.js";
 
 import { AUDIT_ACTIONS } from "../../constants/audit/audit-actions.js";
 import { AUDIT_ENTITIES } from "../../constants/audit/audit-entities.js";
-import { validateReadyPackageCompositionForPublication } from "./ready-package-composition-service.js";
+import {
+  resolveReadyPackagePricing,
+  validateReadyPackageCompositionForPublication,
+} from "./ready-package-composition-service.js";
 
 import {
   UMRAH_PROGRAM_STATUS,
@@ -133,9 +136,14 @@ const pickEditableProgramFields = (data = {}) => Object.fromEntries(
 const buildCreateProgramData = ({ data, userId }) => {
   const editable = pickEditableProgramFields(data);
   const totalSeats = Number(data?.capacity?.totalSeats);
+  const pricing = {
+    ...editable.pricing,
+    mode: editable.pricing?.mode || "AUTO",
+  };
 
   return {
     ...editable,
+    pricing,
     status: UMRAH_PROGRAM_STATUS.DRAFT,
     isActive: false,
     capacity: {
@@ -148,10 +156,45 @@ const buildCreateProgramData = ({ data, userId }) => {
   };
 };
 
+const applyAuthoritativeProgramPricing = async (program, dependencies) => {
+  const result = await resolveReadyPackagePricing({ program, dependencies });
+  program.items = result.items;
+  program.pricing = {
+    ...program.pricing,
+    ...result.pricing,
+  };
+};
+
 const toPlainProgram = (program) =>
   typeof program?.toObject === "function" ? program.toObject() : { ...program };
 
 const imageUrl = (image) => typeof image === "string" ? image : image?.url || "";
+
+const packagePricingSignature = (program = {}) => {
+  const pricing = program.pricing || {};
+  const mode = String(pricing.mode || "FIXED").toUpperCase();
+  return JSON.stringify({
+    startDate: program.startDate ? new Date(program.startDate).toISOString() : null,
+    endDate: program.endDate ? new Date(program.endDate).toISOString() : null,
+    totalSeats: Number(program.capacity?.totalSeats || 0),
+    items: (program.items || []).map(({ productId, category }) => ({
+      productId: String(productId || ""),
+      category: String(category || ""),
+    })),
+    mode,
+    markup: mode === "MARKUP" ? pricing.markup || null : null,
+    basePrice: mode === "FIXED" ? Number(pricing.basePrice || 0) : null,
+    discountType: String(pricing.discountType || "none").toLowerCase(),
+    discountPercentage: Number(pricing.discountPercentage || 0),
+    discountAmount: Number(pricing.discountAmount || 0),
+    discountExpiresAt: pricing.discountExpiresAt
+      ? new Date(pricing.discountExpiresAt).toISOString()
+      : null,
+    currency: String(pricing.currency || "SAR").toUpperCase(),
+    tax: program.pricingPolicy?.tax || null,
+    couponEligible: program.pricingPolicy?.couponEligible === true,
+  });
+};
 
 export const sanitizeUmrahProgramAudit = (program) => {
   if (!program) return null;
@@ -229,7 +272,11 @@ export const createUmrahProgram = async ({
   const deleteImages = dependencies.deleteImages || deleteImagesFromDisk;
   let program;
   try {
-    program = await createProgram(buildCreateProgramData({ data, userId }));
+    const programData = buildCreateProgramData({ data, userId });
+    if (programData.items?.length || programData.pricing.mode !== "FIXED") {
+      await applyAuthoritativeProgramPricing(programData, dependencies);
+    }
+    program = await createProgram(programData);
   } catch (error) {
     if (uploadedImages.length) await deleteImages(uploadedImages).catch(() => undefined);
     throw error;
@@ -379,6 +426,23 @@ export const getPublicUmrahProgramById = async (programId) => {
   return program;
 };
 
+export const previewUmrahProgramPricing = async ({ data, dependencies = {} }) => {
+  const result = await resolveReadyPackagePricing({ program: data, dependencies });
+  return {
+    pricing: result.pricing,
+    summary: result.summary,
+    items: result.items.map((item, index) => ({
+      productId: item.productId,
+      category: item.category,
+      priceAtTime: item.priceAtTime,
+      quantity: item.quantity,
+      currency: item.currency,
+      refundAllocationWeight: item.refundAllocationWeight,
+      serviceTotal: result.componentTotals[index],
+    })),
+  };
+};
+
 /*
 =====================================================
 getUmrahProgramById
@@ -452,6 +516,46 @@ export const updateUmrahProgram = async ({
   const supersededImages = currentImages.filter((image) => deletedUrls.has(imageUrl(image)));
 
   const editable = pickEditableProgramFields(data);
+  const targetProgram = {
+    ...before,
+    ...editable,
+    pricing: {
+      ...(before.pricing || {}),
+      ...(editable.pricing || {}),
+    },
+    pricingPolicy: {
+      ...(before.pricingPolicy || {}),
+      ...(editable.pricingPolicy || {}),
+    },
+    capacity: {
+      ...before.capacity,
+      ...(data?.capacity || {}),
+    },
+  };
+  const targetPricingMode = targetProgram.pricing?.mode || "FIXED";
+  targetProgram.pricing.mode = targetPricingMode;
+  const shouldReprice =
+    packagePricingSignature(before) !== packagePricingSignature(targetProgram);
+  if (shouldReprice && (targetProgram.items?.length || targetPricingMode !== "FIXED")) {
+    await applyAuthoritativeProgramPricing(targetProgram, dependencies);
+    editable.items = targetProgram.items;
+    editable.pricing = targetProgram.pricing;
+  } else if (!shouldReprice) {
+    delete editable.items;
+    if (editable.pricing) editable.pricing = before.pricing;
+  }
+  if (editable.pricing) {
+    editable.pricing = {
+      ...(before.pricing || {}),
+      ...editable.pricing,
+    };
+  }
+  if (editable.pricingPolicy) {
+    editable.pricingPolicy = {
+      ...(before.pricingPolicy || {}),
+      ...editable.pricingPolicy,
+    };
+  }
   Object.assign(program, editable);
 
   if (data?.capacity && Object.hasOwn(data.capacity, "totalSeats")) {

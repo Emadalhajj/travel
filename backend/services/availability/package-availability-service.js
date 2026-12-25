@@ -27,6 +27,7 @@ import {
   getInventoryAvailabilityByProduct,
 } from "../../services/availability/inventory-availability-service.js";
 import {
+  LAND_TRIP_SUBTYPES,
   TRIP_SOURCES,
   TRIP_TYPES,
 } from "../../constants/trips/trip.constants.js";
@@ -45,6 +46,13 @@ const getNumber = (value, fallback = 0) => {
   const number = Number(value);
   return Number.isNaN(number) ? fallback : number;
 };
+
+const isZiyaratTrip = ({ tripType, subtype }) =>
+  tripType === TRIP_TYPES.LAND &&
+  [LAND_TRIP_SUBTYPES.TOUR, LAND_TRIP_SUBTYPES.ACTIVITY].includes(subtype);
+
+const isNonAirTransportTrip = (trip) =>
+  trip.tripType !== TRIP_TYPES.AIR && !isZiyaratTrip(trip);
 
 const getBasePrice = (doc) => {
   return (
@@ -756,7 +764,7 @@ export const getAvailablePackageProductsService = async ({
         pilgrimsCount: requestedCount,
         tripMatch: {
           type: TRIP_TYPES.LAND,
-          subtype: { $in: ["TOUR", "ACTIVITY"] },
+          subtype: { $in: [LAND_TRIP_SUBTYPES.TOUR, LAND_TRIP_SUBTYPES.ACTIVITY] },
         },
         category: "ziyarats",
       });
@@ -777,7 +785,7 @@ export const getAvailablePackageProductsService = async ({
             : [],
         trips:
           category === "trips"
-            ? tripProducts.filter(({ tripType }) => tripType !== TRIP_TYPES.AIR)
+            ? tripProducts.filter(isNonAirTransportTrip)
             : [],
       };
     }
@@ -841,7 +849,7 @@ export const getAvailablePackageProductsService = async ({
       pilgrimsCount: requestedCount,
       tripMatch: {
         type: TRIP_TYPES.LAND,
-        subtype: { $in: ["TOUR", "ACTIVITY"] },
+        subtype: { $in: [LAND_TRIP_SUBTYPES.TOUR, LAND_TRIP_SUBTYPES.ACTIVITY] },
       },
       category: "ziyarats",
     });
@@ -861,7 +869,7 @@ export const getAvailablePackageProductsService = async ({
           : [],
       trips:
         category === "trips"
-          ? tripProducts.filter(({ tripType }) => tripType !== TRIP_TYPES.AIR)
+          ? tripProducts.filter(isNonAirTransportTrip)
           : [],
     };
   }
@@ -890,14 +898,9 @@ export const getAvailablePackageProductsService = async ({
 
   const flights = trips.filter(({ tripType }) => tripType === TRIP_TYPES.AIR);
   const ziyarats = trips
-    .filter(
-      ({ tripType, subtype }) =>
-        tripType === TRIP_TYPES.LAND && ["TOUR", "ACTIVITY"].includes(subtype),
-    )
+    .filter(isZiyaratTrip)
     .map((product) => ({ ...product, category: "ziyarats" }));
-  const nonAirTrips = trips.filter(
-    ({ tripType }) => tripType !== TRIP_TYPES.AIR,
-  );
+  const nonAirTrips = trips.filter(isNonAirTransportTrip);
 
   return {
     roomTypes,

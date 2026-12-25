@@ -159,6 +159,23 @@ const umrahProgramSchema = new mongoose.Schema(
     */
 
     pricing: {
+      mode: {
+        type: String,
+        enum: ["AUTO", "MARKUP", "FIXED"],
+        default: "FIXED",
+      },
+
+      markup: {
+        type: {
+          type: String,
+          enum: ["AMOUNT", "PERCENTAGE"],
+        },
+        value: {
+          type: Number,
+          min: 0,
+        },
+      },
+
       basePrice: {
         type: Number,
         required: true,

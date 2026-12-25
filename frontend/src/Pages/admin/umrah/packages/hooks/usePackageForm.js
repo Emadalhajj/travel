@@ -1,6 +1,11 @@
 import { useCallback, useMemo, useState } from "react";
 import { getProductPrice } from "../../../../../Utils/products/productSelection";
 
+const normalizeProgramPricingPolicy = (policy = {}) => ({
+  tax: policy.tax || { enabled: false, rate: 0, inclusive: false },
+  couponEligible: policy.couponEligible === true,
+});
+
 export default function usePackageForm() {
   const [basicInfo, setBasicInfo] = useState({
     nameAr: "",
@@ -14,18 +19,12 @@ export default function usePackageForm() {
     maxCapacity: 1,
     serviceLevel: "economy",
     status: "draft",
+    pricingMode: "AUTO",
+    markupType: "AMOUNT",
+    markupValue: 0,
     sellingPrice: 0,
     sellingCurrency: "SAR",
-    pricingPolicy: {
-      tax: { enabled: false, rate: 0, inclusive: false },
-      discount: {
-        enabled: false,
-        type: "PERCENTAGE",
-        value: 0,
-        expiresAt: null,
-      },
-      couponEligible: false,
-    },
+    pricingPolicy: normalizeProgramPricingPolicy(),
     images: [],
   });
 
@@ -115,16 +114,10 @@ const loadPackageForEdit = useCallback((program) => {
       program.pricing?.finalPrice ??
       0,
     sellingCurrency: program.pricing?.currency || "SAR",
-    pricingPolicy: program.pricingPolicy || {
-      tax: { enabled: false, rate: 0, inclusive: false },
-      discount: {
-        enabled: false,
-        type: "PERCENTAGE",
-        value: 0,
-        expiresAt: null,
-      },
-      couponEligible: false,
-    },
+    pricingMode: program.pricing?.mode || "FIXED",
+    markupType: program.pricing?.markup?.type || "AMOUNT",
+    markupValue: program.pricing?.markup?.value || 0,
+    pricingPolicy: normalizeProgramPricingPolicy(program.pricingPolicy),
     images: program.images || [],
   });
   setSelectedItems((program.items || []).map((item) => ({
@@ -152,13 +145,6 @@ const loadPackageForEdit = useCallback((program) => {
           )
       )
     );
-  };
-
-  const updateAllocationWeight = (item, value) => {
-    setSelectedItems((previous) => previous.map((candidate) =>
-      String(candidate.productId) === String(item.productId) && candidate.category === item.category
-        ? { ...candidate, refundAllocationWeight: value }
-        : candidate));
   };
 
   const totals = useMemo(() => {
@@ -245,10 +231,14 @@ const loadPackageForEdit = useCallback((program) => {
 
     capacity: {
       totalSeats: maxCapacity,
-      availableSeats: maxCapacity,
     },
 
     pricing: {
+      mode: currentBasicInfo.pricingMode || "AUTO",
+      markup: {
+        type: currentBasicInfo.markupType || "AMOUNT",
+        value: Number(currentBasicInfo.markupValue || 0),
+      },
       basePrice: sellingPrice,
       totalPrice: sellingPrice,
       discountType: discount.discountType,
@@ -259,7 +249,7 @@ const loadPackageForEdit = useCallback((program) => {
       currency: currentBasicInfo.sellingCurrency || "SAR",
     },
 
-    pricingPolicy: currentBasicInfo.pricingPolicy,
+    pricingPolicy: normalizeProgramPricingPolicy(currentBasicInfo.pricingPolicy),
 
     items: selectedItems.map((item) => ({
       productId: item.productId,
@@ -271,9 +261,7 @@ const loadPackageForEdit = useCallback((program) => {
       descriptionEn: item.descriptionEn,
       image: item.image,
       priceAtTime: Number(item.priceAtTime || 0),
-      refundAllocationWeight: item.refundAllocationWeight === null || item.refundAllocationWeight === ""
-        ? null
-        : Number(item.refundAllocationWeight),
+      refundAllocationWeight: null,
       quantity: Number(item.quantity || 1),
       currency: item.currency || "SAR",
       productSnapshot: item.productSnapshot || null,
@@ -300,7 +288,6 @@ const loadPackageForEdit = useCallback((program) => {
   setFormErrors,
   addItem,
   removeItem,
-  updateAllocationWeight,
   buildPayload,
   canLoadProducts,
   loadPackageForEdit,

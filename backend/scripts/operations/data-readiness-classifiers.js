@@ -33,7 +33,7 @@ export const classifyUmrahProgram = (program = {}) => {
   if (items.some((item) => item.refundAllocationWeight == null || item.refundAllocationWeight === "")) {
     reasons.push("MISSING_REFUND_ALLOCATION_WEIGHT");
   }
-  if (weights.some((weight) => weight !== null && (!Number.isFinite(weight) || weight <= 0 || weight > 100))) {
+  if (weights.some((weight) => weight !== null && (!Number.isFinite(weight) || weight < 0 || weight > 100))) {
     reasons.push("INVALID_REFUND_ALLOCATION_WEIGHT");
   }
   const total = Math.round(weights.reduce((sum, weight) => sum + (Number.isFinite(weight) ? weight : 0), 0) * 1e6) / 1e6;

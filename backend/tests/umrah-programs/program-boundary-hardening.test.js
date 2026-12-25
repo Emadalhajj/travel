@@ -12,6 +12,7 @@ import {
 } from "../../services/umrah-programs/umrah-program-service.js";
 import {
   createUmrahProgramValidation,
+  previewUmrahProgramPricingValidation,
   updateUmrahProgramStatusValidation,
   updateUmrahProgramValidation,
 } from "../../services/validators/umrah-programs/umrah-program-validation.js";
@@ -235,6 +236,22 @@ test("Joi mutation schemas reject protected fields and runtime capacity counters
     capacity: { totalSeats: 10 },
   };
   assert.equal(createUmrahProgramValidation.validate(valid).error, undefined);
+  assert.equal(createUmrahProgramValidation.validate({
+    ...valid,
+    pricing: { mode: "MARKUP", markup: { type: "PERCENTAGE", value: 10 }, basePrice: 0, totalPrice: 0 },
+  }).error, undefined);
+  assert.ok(createUmrahProgramValidation.validate({
+    ...valid,
+    pricing: { mode: "MARKUP", basePrice: 0, totalPrice: 0 },
+  }).error);
+
+  assert.equal(previewUmrahProgramPricingValidation.validate({
+    startDate: "2027-01-01",
+    endDate: "2027-01-10",
+    capacity: { totalSeats: 2 },
+    pricing: { mode: "AUTO", currency: "SAR" },
+    items: [{ productId: PROGRAM_ID, category: "visas" }],
+  }).error, undefined);
 
   for (const payload of [
     { status: "active" },

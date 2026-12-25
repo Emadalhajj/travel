@@ -224,11 +224,11 @@ try {
       env.E2E_CART_SECOND_VISA_ID = String(secondVisa._id);
     }
     const [{ default: Trip }, { default: TripDeparture }] = await Promise.all([import("../../models/transportition/trip-model.js"), import("../../models/transportition/trip-departure-model.js")]);
-    const trip = await Trip.create({ nameAr: "رحلة السلة", nameEn: "Cart Trip", type: "LAND", subtype: "TOUR", source: "MANUAL", pricing: { basePrice: 150, currency: "SAR" }, createdBy: user._id, isActive: true });
+    const trip = await Trip.create({ nameAr: "رحلة السلة", nameEn: "Cart Trip", type: "LAND", subtype: "TRANSPORT", source: "MANUAL", pricing: { basePrice: 150, currency: "SAR" }, createdBy: user._id, isActive: true });
     const departure = await TripDeparture.create({ tripId: trip._id, departureAt: new Date(2030, 9, 3, 12), status: "SCHEDULED", source: "MANUAL", pricing: { basePrice: 150, currency: "SAR" }, isActive: true });
     await Inventory.create({ inventoryType: "tripDeparture", itemId: departure._id, date: new Date(2030, 9, 3), total: 10, available: 10, isActive: true });
     if (restoreTrip) {
-      const otherTrip = await Trip.create({ nameAr: "رحلة ثانية", nameEn: "Second Trip", type: "LAND", subtype: "TOUR", source: "MANUAL", pricing: { basePrice: 125, currency: "SAR" }, createdBy: user._id, isActive: true });
+      const otherTrip = await Trip.create({ nameAr: "رحلة ثانية", nameEn: "Second Trip", type: "LAND", subtype: "TRANSPORT", source: "MANUAL", pricing: { basePrice: 125, currency: "SAR" }, createdBy: user._id, isActive: true });
       const otherDeparture = await TripDeparture.create({ tripId: otherTrip._id, departureAt: new Date(2030, 9, 3, 13), status: "SCHEDULED", source: "MANUAL", pricing: { basePrice: 125, currency: "SAR" }, isActive: true });
       env.E2E_CART_SECOND_DEPARTURE_ID = String(otherDeparture._id);
       await Inventory.create({ inventoryType: "tripDeparture", itemId: otherDeparture._id, date: new Date(2030, 9, 3), total: 10, available: 10, isActive: true });

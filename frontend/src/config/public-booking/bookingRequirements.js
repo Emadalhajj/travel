@@ -33,6 +33,7 @@ const basicTravelerFields = ({
 });
 
 const accommodationRequirements = {
+  allTravelersRequired: false,
   customer: section(),
   travelers: section(),
   hosts: section({ visible: false, required: false }),
@@ -42,6 +43,7 @@ const accommodationRequirements = {
 
 export const BOOKING_REQUIREMENTS = Object.freeze({
   UMRAH: {
+    allTravelersRequired: true,
     customer: section(),
     travelers: section(),
     hosts: section(),
@@ -61,6 +63,7 @@ export const BOOKING_REQUIREMENTS = Object.freeze({
   },
 
   FLIGHT: {
+    allTravelersRequired: true,
     customer: section({ visible: false, required: false }),
     travelers: section({ fixedCount: true }),
     hosts: section({ visible: false, required: false }),
@@ -100,6 +103,7 @@ export const BOOKING_REQUIREMENTS = Object.freeze({
   },
 
   TRIP: {
+    allTravelersRequired: true,
     customer: section(),
     travelers: section(),
     hosts: section({ visible: false, required: false }),
@@ -122,6 +126,7 @@ export const BOOKING_REQUIREMENTS = Object.freeze({
     documents: {},
   },
   VISA: {
+    allTravelersRequired: true,
     customer: section(),
     travelers: section(),
     hosts: section({ visible: false, required: false }),
@@ -138,6 +143,7 @@ export const BOOKING_REQUIREMENTS = Object.freeze({
     },
   },
   ZIYARAT: {
+    allTravelersRequired: false,
     customer: section(),
     travelers: section(),
     hosts: section({ visible: false, required: false }),
@@ -145,8 +151,9 @@ export const BOOKING_REQUIREMENTS = Object.freeze({
     documents: {},
   },
   EXTRA_SERVICE: {
+    allTravelersRequired: false,
     customer: section(),
-    travelers: section({ fixedCount: true }),
+    travelers: section(),
     hosts: section({ visible: false, required: false }),
     travelerFields: basicTravelerFields({ whatsapp: true }),
     travelersLabelAr: "المستفيد",
@@ -193,15 +200,27 @@ export function getBookingRequirements(draftBooking) {
     BOOKING_REQUIREMENTS.UMRAH
   );
   const selections = draftBooking?.data?.selectedProducts || draftBooking?.data?.selectedProductsList || [];
-  const hasVisa = Array.isArray(selections) && selections.some((item) =>
-    ["visa", "visas"].includes(String(item?.type || item?.category || item?.productType || "").replace(/[^a-z]/gi, "").toLowerCase()),
+  const components = Array.isArray(draftBooking?.readyPackageComposition) ? draftBooking.readyPackageComposition : [];
+  const categories = [...(Array.isArray(selections) ? selections : []), ...components].map((item) =>
+    String(item?.type || item?.category || item?.productType || item?.componentType || "").replace(/[^a-z]/gi, "").toLowerCase(),
   );
-  if (getBookingRequirementKey(draftBooking) === "UMRAH" || getBookingRequirementKey(draftBooking) === "VISA" || !hasVisa) return base;
-  const visa = BOOKING_REQUIREMENTS.VISA;
-  return {
-    ...base,
-    travelers: { ...base.travelers, visible: true, required: true },
-    travelerFields: { ...base.travelerFields, ...visa.travelerFields },
-    documents: { ...base.documents, ...visa.documents },
-  };
+  const types = [];
+  if (categories.some((category) => ["visa", "visas"].includes(category))) types.push("VISA");
+  if (draftBooking?.trip?.external?.offerId) types.push("FLIGHT");
+  else if (categories.some((category) => ["trip", "trips", "tripdeparture"].includes(category))) types.push("TRIP");
+  const mergeFields = (existing, added) => Object.fromEntries(
+    [...new Set([...Object.keys(existing || {}), ...Object.keys(added || {})])].map((key) => {
+      const a = existing?.[key];
+      const b = added?.[key];
+      if (!a || !b) return [key, a || b];
+      return [key, { ...a, ...b, visible: isRequirementVisible(a) || isRequirementVisible(b), required: isRequirementRequired(a) || isRequirementRequired(b) }];
+    }),
+  );
+  return types.reduce((combined, type) => ({
+    ...combined,
+    allTravelersRequired: true,
+    travelers: { ...combined.travelers, visible: true, required: true },
+    travelerFields: mergeFields(combined.travelerFields, BOOKING_REQUIREMENTS[type].travelerFields),
+    documents: mergeFields(combined.documents, BOOKING_REQUIREMENTS[type].documents),
+  }), base);
 }

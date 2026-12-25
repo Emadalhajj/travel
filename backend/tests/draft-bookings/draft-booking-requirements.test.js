@@ -5,10 +5,35 @@ import { updateDraftBookingValidation } from "../../services/validators/draft-bo
 
 import {
   draftRequiresTravelers,
+  createDraftBooking,
   updateDraftBooking,
   updateDraftCartService,
   validateRequiredDraftDocuments,
+  validateDraftBeneficiaries,
 } from "../../services/draft-bookings/draft-booking-service.js";
+
+test("optional hotel guests do not need a record for each booked occupant", () => {
+  const draft = { bookingContext: "SERVICE", serviceType: "HOTEL", hotel: { adults: 2, children: 1 }, travelers: [{ fullName: "Lead" }] };
+  assert.doesNotThrow(() => validateDraftBeneficiaries(draft));
+  assert.throws(() => validateDraftBeneficiaries({ ...draft, travelers: [] }), { code: "BOOKING_TRAVELER_COUNT_INVALID" });
+});
+
+test("visa requires a complete record for every beneficiary", () => {
+  const traveler = { fullName: "Guest", passportNumber: "P1", nationality: "SA", birthDate: "1990-01-01", gender: "male" };
+  const draft = { bookingContext: "SERVICE", serviceType: "VISA", data: { searchCriteria: { travelersCount: 2 } }, travelers: [traveler] };
+  assert.throws(() => validateDraftBeneficiaries(draft), { code: "BOOKING_TRAVELER_COUNT_INVALID" });
+  draft.travelers.push({ ...traveler, passportNumber: "P2" });
+  assert.doesNotThrow(() => validateDraftBeneficiaries(draft));
+  draft.travelers[1].nationality = "";
+  assert.throws(() => validateDraftBeneficiaries(draft), { code: "BOOKING_TRAVELER_FIELD_REQUIRED" });
+});
+
+test("standalone draft creation rejects distinct services before persisting", async () => {
+  await assert.rejects(
+    () => createDraftBooking({ userId: "owner", data: { bookingContext: "SERVICE", serviceType: "EXTRA_SERVICE", data: { selectedProducts: [{ category: "extras", productId: "one" }, { category: "visas", productId: "two" }] } } }),
+    ({ code }) => code === "DRAFT_UNSUPPORTED_COMBINATION",
+  );
+});
 
 test("visa documents require both passport and personal photo without changing non-visa requirements", () => {
   assert.throws(() => validateRequiredDraftDocuments({ travelers: [{ passportImage: "/passport" }], requireVisaPhoto: true }), ({ code }) => code === "TRAVELER_PERSONAL_PHOTO_REQUIRED");
@@ -47,6 +72,17 @@ test("explicit draft version rejects stale or malformed updates before mutation"
       await assert.rejects(() => updateDraftBooking({ draftId: "draft", userId: "owner", data: {}, expectedVersion }), ({ code }) => code === "DRAFT_CONCURRENT_UPDATE");
     }
     await assert.rejects(() => updateDraftBooking({ draftId: "draft", userId: "other", data: {}, expectedVersion: 3 }), ({ code }) => code === "DRAFT_UPDATE_FORBIDDEN");
+  } finally { DraftBooking.findOne = original; }
+});
+
+test("selected standalone drafts cannot change classification to bypass the service guard", async () => {
+  const original = DraftBooking.findOne;
+  DraftBooking.findOne = async () => ({ _id: "draft", user: "owner", status: "draft", __v: 4, bookingContext: "SERVICE", data: { selectedProducts: [{ type: "extraService", productId: "item" }] } });
+  try {
+    await assert.rejects(
+      () => updateDraftBooking({ draftId: "draft", userId: "owner", expectedVersion: 4, data: { bookingContext: "CUSTOM_PACKAGE" } }),
+      ({ code }) => code === "DRAFT_BOOKING_CONTEXT_IMMUTABLE",
+    );
   } finally { DraftBooking.findOne = original; }
 });
 

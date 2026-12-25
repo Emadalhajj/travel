@@ -166,10 +166,9 @@ export default function useDraftBookingPartyForm({
           }))
         : [],
     );
-    const hydratedTravelerCount =
-      serviceType === "EXTRA_SERVICE"
-        ? initialTravelerCount
-        : Math.max(initialTravelerCount, savedTravelers.length);
+    const hydratedTravelerCount = requirements.allTravelersRequired === false
+      ? Math.max(1, savedTravelers.length)
+      : Math.max(initialTravelerCount, savedTravelers.length);
     setTravelers(
       Array.from({ length: hydratedTravelerCount }, (_, index) => {
         const traveler = savedTravelers[index] || {};
@@ -214,7 +213,7 @@ export default function useDraftBookingPartyForm({
       }),
     );
     hydratedDraftIdRef.current = draftBooking._id;
-  }, [currentUser, draftBooking, initialTravelerCount, serviceType]);
+  }, [currentUser, draftBooking, initialTravelerCount, requirements.allTravelersRequired, serviceType]);
 
   useEffect(() => {
     if (!draftBooking?._id || hydratedDraftIdRef.current !== draftBooking._id) {

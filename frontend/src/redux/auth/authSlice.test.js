@@ -52,6 +52,15 @@ describe("auth login state", () => {
     TypeAction: "login",
   };
 
+  test("sign-in leaves legacy guest selections untouched", () => {
+    const legacyCart = JSON.stringify({ items: [{ type: "VISA", productId: "visa-1" }] });
+    sessionStorage.setItem("travel.guest-cart", legacyCart);
+    authReducer(undefined, loginUser.fulfilled({ user: { _id: "new-user" }, token: "token" }));
+    expect(sessionStorage.getItem("travel.guest-cart")).toBe(legacyCart);
+    expect(sessionStorage.getItem("travel.guest-cart.new-user")).toBeNull();
+    sessionStorage.removeItem("travel.guest-cart");
+  });
+
   test("clears a stale successful action when a new login starts", () => {
     const state = authReducer(existingSession, loginUser.pending("request-id"));
 

@@ -14,10 +14,14 @@ const terms = { accepted: true, acceptedAt: new Date(), evidenceHash: "hash" };
 const policy = { serviceType: "HOTEL", deductions: { irreversibleSupplierCostsAllowed: false } };
 const pricing = [{ sourceType: "ROOM_TYPE", sourceId: id("11"), serviceType: "HOTEL" }];
 
-test("Umrah programs classify exact positive 100 percent weights", () => {
+test("Umrah programs classify exact nonnegative 100 percent weights", () => {
   assert.equal(classifyUmrahProgram({ items: [
     { category: "hotel", productId: id("11"), refundAllocationWeight: 60 },
     { category: "visa", productId: id("12"), refundAllocationWeight: 40 },
+  ] }).classification, "SAFE");
+  assert.equal(classifyUmrahProgram({ items: [
+    { category: "visa", productId: id("11"), refundAllocationWeight: 100 },
+    { category: "transport", productId: id("12"), refundAllocationWeight: 0 },
   ] }).classification, "SAFE");
   assert.equal(classifyUmrahProgram({ items: [
     { category: "hotel", productId: id("11"), refundAllocationWeight: 60 },

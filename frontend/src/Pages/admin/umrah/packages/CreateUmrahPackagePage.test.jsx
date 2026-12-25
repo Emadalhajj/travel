@@ -13,6 +13,7 @@ import {
   fetchOneUmrahProgram,
   updateUmrahProgram,
 } from "../../../../redux/umrah/umrahProgramSlice";
+import { apiPreviewUmrahProgramPricing } from "../../../../services/api/admin/umrahPrograms";
 
 const mockRoute = { current: "/admin/umrah-program/create" };
 const mockId = { current: undefined };
@@ -46,6 +47,24 @@ jest.mock("../../../../redux/umrah/umrahProgramSlice", () => ({
   fetchOneUmrahProgram: jest.fn((id) => ({ type: "umrah/fetchOne", id })),
 }));
 
+jest.mock("../../../../services/api/admin/umrahPrograms", () => ({
+  apiPreviewUmrahProgramPricing: jest.fn().mockResolvedValue({
+    data: {
+      data: {
+        summary: {
+          currency: "SAR",
+          itemsReferenceTotal: 750,
+          totalBeforeDiscount: 750,
+          discountValue: 0,
+          taxValue: 0,
+          finalPrice: 750,
+        },
+        items: [],
+      },
+    },
+  }),
+}));
+
 jest.mock("../../../../hooks/products/useAvailableProducts", () => () => ({
   availableProducts: {},
   loadingProducts: false,
@@ -57,7 +76,7 @@ jest.mock("./PackageBasicInfoForm", () => {
   const React = require("react");
 
   return React.forwardRef(function MockPackageBasicInfoForm(
-    { initialData, loading },
+    { initialData, loading, onFormStateChange },
     ref,
   ) {
     React.useImperativeHandle(
@@ -71,6 +90,18 @@ jest.mock("./PackageBasicInfoForm", () => {
     return (
       <div data-testid="package-form" data-loading={loading}>
         {initialData.nameAr || "empty package form"}
+        <button
+          type="button"
+          onClick={() =>
+            onFormStateChange?.({
+              startDate: "2027-01-13",
+              endDate: "2027-01-20",
+              maxCapacity: 10,
+            })
+          }
+        >
+          Set availability dates
+        </button>
       </div>
     );
   });
@@ -166,6 +197,7 @@ beforeEach(() => {
   mockDispatch.mockReset();
   mockNavigate.mockReset();
   mockFetchProductsByDate.mockReset();
+  apiPreviewUmrahProgramPricing.mockClear();
   setFetchResult(Promise.resolve(existingProgram));
 });
 
@@ -179,6 +211,39 @@ test("create mode renders normally without fetching an existing program", () => 
   expect(
     screen.getByRole("button", { name: "Save package" }),
   ).toBeInTheDocument();
+});
+
+test("availability products load as soon as the program dates are entered", async () => {
+  renderPage();
+
+  fireEvent.click(screen.getByRole("button", { name: "Set availability dates" }));
+
+  await waitFor(() => {
+    expect(mockFetchProductsByDate).toHaveBeenCalledWith({
+      startDate: "2027-01-13",
+      endDate: "2027-01-20",
+      pilgrimsCount: 10,
+    });
+  });
+});
+
+test("selected service pricing is previewed by the backend", async () => {
+  renderPage();
+  fireEvent.click(screen.getByRole("button", { name: "Set availability dates" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add sample product" }));
+
+  await waitFor(() => {
+    expect(apiPreviewUmrahProgramPricing).toHaveBeenCalledWith(
+      expect.objectContaining({
+        startDate: "2027-01-13",
+        endDate: "2027-01-20",
+        capacity: { totalSeats: 10 },
+        pricing: expect.objectContaining({ mode: "AUTO" }),
+        items: [{ productId: "sample-visa", category: "visas" }],
+      }),
+      expect.objectContaining({ signal: expect.anything() }),
+    );
+  });
 });
 
 test("edit mode hides the empty form while the existing program is loading", () => {
@@ -296,6 +361,7 @@ test("package save still serializes existing and selected products without chang
   const savedPayload = JSON.parse(formData.get("data"));
   expect(savedPayload.nameAr).toBe("برنامج مكة (نسخة)");
   expect(savedPayload.status).toBe("draft");
+  expect(savedPayload.capacity).toEqual({ totalSeats: 12 });
   expect(savedPayload.items.map((item) => item.productId)).toEqual([
     "existing-visa",
     "sample-visa",

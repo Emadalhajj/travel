@@ -1,6 +1,8 @@
 import reducer, {
   ensurePublicDraftBooking,
+  createPublicDraftBooking,
   updatePublicDraftBooking,
+  updatePublicDraftCart,
   fetchPublicDraftBookingById,
   resumePublicDraftBooking,
 } from "./bookingSlice";
@@ -81,6 +83,25 @@ describe("public draft request safety", () => {
   const newer = { _id: "draft-1", __v: 2 };
   const second = { _id: "draft-2", __v: 1 };
 
+  it("keeps the newer cart version when update responses arrive out of order", () => {
+    const args = { draftId: "draft-1", data: { expectedVersion: 1, items: [] } };
+    let state = reducer(undefined, updatePublicDraftCart.pending("older", args));
+    state = reducer(state, updatePublicDraftCart.pending("newer", args));
+    state = reducer(state, updatePublicDraftCart.fulfilled({ data: newer }, "newer", args));
+    state = reducer(state, updatePublicDraftCart.fulfilled({ data: first }, "older", args));
+    expect(state.draftBooking).toEqual(newer);
+  });
+
+  it("passes expectedVersion unchanged to the cart endpoint", async () => {
+    const update = jest.spyOn(bookingApi, "apiUpdateDraftCart").mockResolvedValue({ data: newer });
+    const store = configureStore({ reducer: { publicBooking: reducer } });
+    const data = { expectedVersion: 1, items: [] };
+    await store.dispatch(updatePublicDraftCart({ draftId: "draft-1", data })).unwrap();
+    expect(update).toHaveBeenCalledWith("draft-1", data);
+    expect(store.getState().publicBooking.draftBooking).toEqual(newer);
+    update.mockRestore();
+  });
+
   it("keeps the latest request when responses arrive in reverse order", () => {
     let state = reducer(undefined, fetchPublicDraftBookingById.pending("first", "draft-1"));
     state = reducer(state, fetchPublicDraftBookingById.pending("second", "draft-1"));
@@ -155,6 +176,49 @@ describe("public draft request safety", () => {
 
 describe("draft recovery", () => {
   afterEach(() => jest.restoreAllMocks());
+
+  it("does not return a created draft after logout", async () => {
+    const store = configureStore({ reducer: rootReducer });
+    let release;
+    jest.spyOn(bookingApi, "apiCreateDraftBooking").mockReturnValue(new Promise((resolve) => { release = resolve; }));
+    const pending = store.dispatch(createPublicDraftBooking({}));
+    store.dispatch(logoutUser());
+    release({ data: { _id: "draft-1", __v: 0 } });
+    await expect(pending.unwrap()).rejects.toEqual({ code: "DRAFT_RECOVERY_SUPERSEDED" });
+    expect(store.getState().publicBooking.draftBooking).toBeNull();
+  });
+
+  it("does not return a cart update after another draft becomes active", async () => {
+    const store = configureStore({ reducer: rootReducer });
+    let release;
+    jest.spyOn(bookingApi, "apiUpdateDraftCart").mockReturnValue(new Promise((resolve) => { release = resolve; }));
+    const pending = store.dispatch(updatePublicDraftCart({ draftId: "draft-1", data: { expectedVersion: 1 } }));
+    store.dispatch(fetchPublicDraftBookingById.pending("other", "draft-2"));
+    release({ data: { _id: "draft-1", __v: 2 } });
+    await expect(pending.unwrap()).rejects.toEqual({ code: "DRAFT_RECOVERY_SUPERSEDED" });
+  });
+
+  it("rejects a fetch response superseded by another draft before returning it", async () => {
+    const store = configureStore({ reducer: rootReducer });
+    let release;
+    jest.spyOn(bookingApi, "apiGetDraftBookingById").mockImplementation((id) => id === "draft-1" ? new Promise((resolve) => { release = resolve; }) : Promise.resolve({ data: { _id: "draft-2", __v: 2 } }));
+    const previous = store.dispatch(fetchPublicDraftBookingById("draft-1"));
+    await store.dispatch(fetchPublicDraftBookingById("draft-2")).unwrap();
+    release({ data: { _id: "draft-1", __v: 1 } });
+    await expect(previous.unwrap()).rejects.toEqual({ code: "DRAFT_RECOVERY_SUPERSEDED" });
+    expect(store.getState().publicBooking.draftBooking._id).toBe("draft-2");
+  });
+
+  it("rejects a fetch response after the account changes", async () => {
+    const store = configureStore({ reducer: rootReducer });
+    let release;
+    jest.spyOn(bookingApi, "apiGetDraftBookingById").mockReturnValue(new Promise((resolve) => { release = resolve; }));
+    const previous = store.dispatch(fetchPublicDraftBookingById("draft-1"));
+    store.dispatch(loginUser.fulfilled({ user: { _id: "other-user" } }, "login"));
+    release({ data: { _id: "draft-1", __v: 1 } });
+    await expect(previous.unwrap()).rejects.toEqual({ code: "DRAFT_RECOVERY_SUPERSEDED" });
+    expect(store.getState().publicBooking.draftBooking).toBeNull();
+  });
 
   it("revalidates and force-fetches the authoritative draft into Redux", async () => {
     const store = configureStore({ reducer: rootReducer });

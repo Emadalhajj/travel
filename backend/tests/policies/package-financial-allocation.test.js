@@ -36,14 +36,14 @@ const composition = [
   { componentType: "VISA", productId: "visa", category: "visas", refundAllocationWeight: 33.34 },
 ];
 
-test("ready package weights must be positive and total exactly 100%", () => {
+test("ready package weights must be nonnegative and total exactly 100%", () => {
   assert.deepEqual(assertReadyPackageAllocationWeights(composition), [33.33, 33.33, 33.34]);
   assert.throws(() => assertReadyPackageAllocationWeights([
     { refundAllocationWeight: 50 }, { refundAllocationWeight: 49.99 },
   ]), /PACKAGE_ALLOCATION_WEIGHTS_TOTAL_INVALID/);
-  assert.throws(() => assertReadyPackageAllocationWeights([
+  assert.deepEqual(assertReadyPackageAllocationWeights([
     { refundAllocationWeight: 100 }, { refundAllocationWeight: 0 },
-  ]), /PACKAGE_ALLOCATION_WEIGHT_INVALID/);
+  ]), [100, 0]);
 });
 
 test("largest remainder allocation is deterministic and exact", () => {

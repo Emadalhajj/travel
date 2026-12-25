@@ -9,6 +9,9 @@ export const apiGetOneUmrahProgram = (id) => api.get(`/umrah-programs/${id}`);
 export const apiCreateUmrahProgram = (data) =>
   api.post("/umrah-programs", data);
 
+export const apiPreviewUmrahProgramPricing = (data, config) =>
+  api.post("/umrah-programs/pricing-preview", data, config);
+
 export const apiUpdateUmrahProgram = (id, data) =>
   api.patch(`/umrah-programs/${id}`, data);
 

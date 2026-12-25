@@ -5,6 +5,7 @@ import ExtraService from "../../models/extra-services/extra-service-model.js";
 import TripDeparture from "../../models/transportition/trip-departure-model.js";
 import Trip from "../../models/transportition/trip-model.js";
 import UmrahProgram from "../../models/umrah-programs/umrah-program-model.js";
+import { assertSingleServiceSelection } from "../../services/draft-bookings/draft-booking-service.js";
 import {
   buildAuthoritativeDraftQuote,
   pricingQuoteChanged,
@@ -15,6 +16,18 @@ const mockFindOne = (Model, value) => {
   Model.findOne = () => ({ lean: async () => value });
   return () => { Model.findOne = original; };
 };
+
+test("single-service classification rejects mixing without blocking packages or unchanged legacy drafts", () => {
+  const mixed = { bookingContext: "SERVICE", hotel: { roomTypeId: "room" }, data: { selectedProducts: [{ category: "roomTypes", productId: "room" }, { category: "extras", productId: "extra" }] } };
+  assert.throws(() => assertSingleServiceSelection(mixed), { code: "DRAFT_UNSUPPORTED_COMBINATION" });
+  assert.doesNotThrow(() => assertSingleServiceSelection({ ...mixed, bookingContext: "CUSTOM_PACKAGE" }));
+  assert.doesNotThrow(() => assertSingleServiceSelection({ ...mixed, bookingContext: "READY_PACKAGE" }));
+  assert.doesNotThrow(() => assertSingleServiceSelection(mixed, new Set(["ROOM_TYPE:room", "EXTRA_SERVICE:extra"])));
+  assert.throws(() => assertSingleServiceSelection(mixed, new Set(["ROOM_TYPE:room", "EXTRA_SERVICE:other"])), { code: "DRAFT_UNSUPPORTED_COMBINATION" });
+  assert.doesNotThrow(() => assertSingleServiceSelection({ bookingContext: "SERVICE", hotel: { roomTypeId: "room" }, data: { selectedProducts: [{ category: "roomTypes", productId: "room" }] } }));
+  assert.throws(() => assertSingleServiceSelection({ bookingContext: "SERVICE", data: { selectedProducts: [{ category: "visas", productId: "same" }, { category: "extras", productId: "same" }] } }), { code: "DRAFT_UNSUPPORTED_COMBINATION" });
+  assert.throws(() => assertSingleServiceSelection({ bookingContext: "SERVICE", data: { selectedPackage: { _id: "program" }, selectedProducts: [{ category: "extras", productId: "extra" }] } }), { code: "DRAFT_UNSUPPORTED_COMBINATION" });
+});
 
 test("client unitPrice, subtotal, tax, discount and total are ignored", async () => {
   const id = new mongoose.Types.ObjectId();
@@ -43,6 +56,29 @@ test("client unitPrice, subtotal, tax, discount and total are ignored", async ()
   } finally { restore(); }
 });
 
+test("commercial quantity, not optional traveler records, controls extra service pricing", async () => {
+  const id = new mongoose.Types.ObjectId();
+  const restore = mockFindOne(ExtraService, {
+    _id: id, pricing: { basePrice: 100, currency: "SAR" },
+    pricingPolicy: { tax: { enabled: false } },
+  });
+  try {
+    const draft = { bookingContext: "SERVICE", serviceType: "EXTRA_SERVICE", travelers: [{}], data: {
+      searchCriteria: { travelersCount: 3 }, selectedProducts: [{ type: "extraService", productId: id }],
+    } };
+    const first = await buildAuthoritativeDraftQuote({ draft });
+    draft.travelers.push({});
+    const afterAdding = await buildAuthoritativeDraftQuote({ draft });
+    draft.travelers.pop();
+    const afterRemoving = await buildAuthoritativeDraftQuote({ draft });
+    assert.equal(first.total, 300);
+    assert.equal(afterAdding.total, first.total);
+    assert.equal(afterRemoving.total, first.total);
+    draft.data.searchCriteria.travelersCount = 4;
+    assert.equal((await buildAuthoritativeDraftQuote({ draft })).total, 400);
+  } finally { restore(); }
+});
+
 test("distinct extra services are priced individually and duplicate selections are rejected", async () => {
   const ids = [new mongoose.Types.ObjectId(), new mongoose.Types.ObjectId()];
   const original = ExtraService.findOne;
@@ -66,6 +102,7 @@ test("ready package uses administrative DB selling price", async () => {
     pricing: { basePrice: 500, finalPrice: 1, currency: "SAR" },
     pricingPolicy: { tax: { enabled: false, rate: 0, inclusive: false } },
   });
+
   try {
     const quote = await buildAuthoritativeDraftQuote({
       draft: {
@@ -82,6 +119,42 @@ test("ready package uses administrative DB selling price", async () => {
       },
     });
     assert.equal(quote.subtotal, 1000);
+  } finally { restore(); }
+});
+
+test("ready package retains general discount and tax without applying program admin discounts", async () => {
+  const id = new mongoose.Types.ObjectId();
+  const restore = mockFindOne(UmrahProgram, {
+    _id: id,
+    pricing: {
+      basePrice: 500,
+      currency: "SAR",
+      discountType: "percentage",
+      discountPercentage: 10,
+    },
+    pricingPolicy: {
+      tax: { enabled: true, rate: 15, inclusive: false },
+      discount: { enabled: true, type: "PERCENTAGE", value: 50 },
+    },
+  });
+  try {
+    const quote = await buildAuthoritativeDraftQuote({
+      draft: {
+        bookingContext: "READY_PACKAGE",
+        travelers: [{}, {}],
+        program: { programId: id },
+        readyPackageComposition: [{
+          componentType: "VISA",
+          productId: id,
+          category: "visas",
+          refundAllocationWeight: 100,
+        }],
+      },
+    });
+    assert.equal(quote.subtotal, 1000);
+    assert.equal(quote.adminDiscountAmount, 100);
+    assert.equal(quote.taxAmount, 135);
+    assert.equal(quote.total, 1035);
   } finally { restore(); }
 });
 

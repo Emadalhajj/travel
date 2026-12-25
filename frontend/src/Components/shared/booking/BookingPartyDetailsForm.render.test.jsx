@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import {
   default as BookingPartyDetailsForm,
   getTravelerTypeLabel,
@@ -39,6 +39,27 @@ const traveler = {
   vaccinationCertificateFiles: [],
   visaAttachmentFiles: [],
 };
+
+test("copies customer details only to the primary beneficiary when requested", () => {
+  const onTravelerChange = jest.fn();
+  render(
+    <BookingPartyDetailsForm
+      customer={{ name: "Sara Ali", phone: "+966500000000", email: "sara@example.com", nationality: "SA" }}
+      travelers={[traveler, { ...traveler, travelerId: "other" }]}
+      onCustomerChange={jest.fn()}
+      onTravelerChange={onTravelerChange}
+      onAddTraveler={jest.fn()}
+      onRemoveTraveler={jest.fn()}
+      requirements={BOOKING_REQUIREMENTS.HOTEL}
+      isArabic={false}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Use customer details for the primary beneficiary" }));
+  expect(onTravelerChange).toHaveBeenCalledWith(0, "fullName", "Sara Ali");
+  expect(onTravelerChange).toHaveBeenCalledWith(0, "nationality", "SA");
+  expect(onTravelerChange).toHaveBeenCalledWith(0, "email", "sara@example.com");
+  expect(onTravelerChange.mock.calls.every(([index]) => index === 0)).toBe(true);
+});
 
 test("an unrelated traveler error does not render this traveler row", () => {
   const stableProps = {

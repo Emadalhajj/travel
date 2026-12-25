@@ -27,16 +27,6 @@ const persistSession = (
   { user, token, csrfToken },
   { newSession = false } = {},
 ) => {
-  const userId = user?._id || user?.id;
-  const guestCart = sessionStorage.getItem("travel.guest-cart");
-  if (newSession && userId && guestCart) {
-    const ownerKey = `travel.guest-cart.${userId}`;
-    let destination = ownerKey;
-    let suffix = 1;
-    while (sessionStorage.getItem(destination)) destination = `${ownerKey}.pending.${suffix++}`;
-    sessionStorage.setItem(destination, guestCart);
-    sessionStorage.removeItem("travel.guest-cart");
-  }
   state.currentUser = user;
   state.token = token;
   state.bootstrapStatus = "resolved";

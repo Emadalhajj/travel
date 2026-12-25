@@ -141,7 +141,10 @@ test("failed update preserves old media and cleans only the new upload", async (
 test("failed create cleans uploaded media and emits no successful audit", async () => {
   const deleted = [];
   await assert.rejects(createUmrahProgram({
-    data: { capacity: { totalSeats: 10 } },
+    data: {
+      capacity: { totalSeats: 10 },
+      pricing: { mode: "FIXED", basePrice: 0, totalPrice: 0 },
+    },
     uploadedImages: ["/uploads/umrah-programs/new.jpg"],
     dependencies: {
       createProgram: async () => { throw new Error("create failed"); },

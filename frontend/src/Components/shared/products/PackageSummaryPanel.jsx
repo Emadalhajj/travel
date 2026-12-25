@@ -15,7 +15,7 @@
 ويعتمد على البيانات القادمة من usePackageForm.
 */
 import React from "react";
-import { Card, Badge } from "react-bootstrap";
+import { Alert, Card, Badge } from "react-bootstrap";
 import { Save, ArrowLeft, ArrowRight, CheckCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import ActionButton from "../../common/buttons/ActionButton";
@@ -31,10 +31,12 @@ export default function SelectedProductsSummary({
   selectedItems = [],
   maxCapacity = 1,
   totals = {},
+  pricingPreview = null,
+  pricingPreviewLoading = false,
+  pricingPreviewError = "",
   loading = false,
   actionDisabled = false,
   onRemoveItem,
-  onAllocationWeightChange,
   onAction,
   mode = "admin", // admin | booking | custom
 }) {
@@ -78,6 +80,10 @@ export default function SelectedProductsSummary({
     isTravelCategory(item.category)
       ? maxCapacity
       : item.quantity || maxCapacity;
+
+  const previewForItem = (item) => pricingPreview?.items?.find((previewItem) =>
+    String(previewItem.productId) === String(item.productId) &&
+    previewItem.category === item.category);
 
   const actionLabel = () => {
     if (mode === "admin") {
@@ -141,7 +147,12 @@ export default function SelectedProductsSummary({
           </div>
         ) : (
           <div className="d-flex flex-column gap-3">
-            {selectedItems.map((item) => (
+            {selectedItems.map((item) => {
+              const pricing = previewForItem(item);
+              const quantity = pricing?.quantity ?? getItemQuantity(item);
+              const unitPrice = pricing?.priceAtTime ?? item.priceAtTime;
+              const currency = pricing?.currency || item.currency;
+              return (
               <div
                 key={`${item.category}-${getProductSelectionId(item)}`}
                 className="border rounded-3 p-3 bg-light"
@@ -176,43 +187,37 @@ export default function SelectedProductsSummary({
 
                     <div className="small text-muted">
                       {isArabic ? "الكمية" : "Quantity"}:{" "}
-                      <strong>{getItemQuantity(item)}</strong>
+                      <strong>{quantity}</strong>
                     </div>
 
                     {mode === "admin" && (
-                      <label className="small text-muted d-block mt-2">
-                        {isArabic ? "وزن توزيع الاسترداد (%)" : "Refund allocation weight (%)"}
-                        <input
-                          type="number"
-                          min="0.01"
-                          max="100"
-                          step="0.01"
-                          className="form-control form-control-sm mt-1"
-                          value={item.refundAllocationWeight ?? ""}
-                          onChange={(event) => onAllocationWeightChange?.(item, event.target.value)}
-                        />
-                      </label>
+                      <div className="small text-muted">
+                        {isArabic ? "وزن الاسترداد" : "Refund allocation weight"}:{" "}
+                        <strong>
+                          {Number(pricing?.refundAllocationWeight ?? item.refundAllocationWeight ?? 0).toFixed(2)}%
+                        </strong>
+                      </div>
                     )}
 
                     <div className="small text-muted">
                       {isArabic ? "السعر" : "Price"}:{" "}
                       <strong>
-                        {formatPrice(item.priceAtTime, item.currency)}
+                        {formatPrice(unitPrice, currency)}
                       </strong>
                     </div>
 
-                    {isTravelCategory(item.category) && (
-                      <div className="small text-muted">
-                        {isArabic ? "الإجمالي" : "Total"}:{" "}
-                        <strong>
-                          {formatPrice(
-                            Number(item.priceAtTime || 0) *
-                              Number(getItemQuantity(item) || 1),
-                            item.currency,
-                          )}
-                        </strong>
-                      </div>
-                    )}
+                    <div className="small text-muted">
+                      {isArabic ? "إجمالي الخدمة" : "Service Total"}:{" "}
+                      <strong>
+                        {formatPrice(
+                          Number(
+                            pricing?.serviceTotal ??
+                              Number(unitPrice || 0) * Number(quantity || 1),
+                          ),
+                          currency,
+                        )}
+                      </strong>
+                    </div>
                   </div>
 
                   <ActionButton
@@ -221,14 +226,57 @@ export default function SelectedProductsSummary({
                   />
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
         <hr />
 
+        {pricingPreviewLoading && mode === "admin" && (
+          <div className="small text-muted mb-3">
+            {isArabic ? "جارٍ احتساب الأسعار والتحقق من العملة..." : "Recalculating prices and validating currency..."}
+          </div>
+        )}
+        {pricingPreviewError && mode === "admin" && (
+          <Alert variant="danger" className="py-2">
+            {pricingPreviewError}
+          </Alert>
+        )}
+        {mode === "admin" && totals.unpricedComponents?.includes("TRANSPORT_RESOURCE_NOT_PRICED") && (
+          <Alert variant="warning" className="py-2">
+            {isArabic
+              ? "النقل المحدد مورد بلا سعر بيع. استخدم خدمة تأجير المركبات لإدراج تكلفة نقل."
+              : "The selected transport is an unpriced resource. Use Vehicle Rental to include a transport charge."}
+          </Alert>
+        )}
+
+        {mode === "admin" && (
+          <div className="d-flex justify-content-between mb-2">
+            <span>
+              {isArabic
+                ? "مجموع أسعار الخدمات المختارة"
+                : "Selected Services Total"}
+            </span>
+            <strong>
+              {formatPrice(
+                Number(totals.itemsReferenceTotal || 0),
+                totals.currency,
+              )}
+            </strong>
+          </div>
+        )}
+
         <div className="d-flex justify-content-between mb-2">
-          <span>{isArabic ? "الإجمالي قبل الخصم" : "Subtotal"}</span>
+          <span>
+            {mode === "admin"
+              ? isArabic
+                ? "سعر البيع قبل الخصم"
+                : "Selling Price Before Discount"
+              : isArabic
+                ? "الإجمالي قبل الخصم"
+                : "Subtotal"}
+          </span>
           <strong>
             {formatPrice(totals.totalBeforeDiscount, totals.currency)}
           </strong>
@@ -240,6 +288,13 @@ export default function SelectedProductsSummary({
             - {formatPrice(totals.discountValue, totals.currency)}
           </strong>
         </div>
+
+        {Number(totals.taxValue || 0) > 0 && (
+          <div className="d-flex justify-content-between mb-2">
+            <span>{isArabic ? "الضريبة" : "Tax"}</span>
+            <strong>{formatPrice(totals.taxValue, totals.currency)}</strong>
+          </div>
+        )}
 
         <div className="d-flex justify-content-between fs-5 fw-bold text-success">
           <span>{isArabic ? "السعر النهائي" : "Final Price"}</span>

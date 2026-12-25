@@ -2,6 +2,7 @@ import { Card, Button, Badge } from "react-bootstrap";
 import { Check, Plus, Trash2, Package, MapPin } from "lucide-react";
 import {
   formatTravelRoute,
+  getProductPrice,
   getProductSelectionId,
   getTravelAvailableSeats,
   isTravelCategory,
@@ -9,6 +10,7 @@ import {
 import TruncatedText from "../../common/TruncatedText";
 import UniversalCard from "../../common/cards/UniversalCard";
 import ActionButton from "../../common/buttons/ActionButton";
+import { formatImagePath } from "../../../Utils/imageUtils";
 
 function getLocalizedText(value, isArabic) {
   if (!value) return "";
@@ -25,8 +27,8 @@ function getLocalizedText(value, isArabic) {
 
 function getProductImage(product) {
   const image = product.thumbnailUrl || product.images?.[0] || product.image;
-  if (typeof image === "string") return image;
-  return image?.thumbnailUrl || image?.url || image?.src || "";
+  const path = typeof image === "string" ? image : image?.thumbnailUrl || image?.url || image?.src || image?.path || image?.filename;
+  return formatImagePath(path, { fallback: "" });
 }
 
 export default function ProductCard({
@@ -35,6 +37,7 @@ export default function ProductCard({
   isSelected = false,
   onAddItem,
   onRemoveItem,
+  addLabel,
   lang = "ar",
   mode = "admin",
   travelersCount = 1,
@@ -53,12 +56,10 @@ export default function ProductCard({
     localized(product.shortDescriptionEn) || "";
 
   // Preserve the existing selection payload; the backend remains authoritative.
-  const price =
-    product.price || product.basePrice || product.priceAtTime ||
-    product.pricing?.basePrice || product.pricing?.totalPrice ||
-    product.pricing?.price || 0;
+  const price = getProductPrice(product);
   const hasDisplayPrice = [
-    product.price, product.basePrice, product.priceAtTime,
+    product.price, product.basePrice, product.priceAtTime, product.finalPrice,
+    product.discountPrice, product.pricing?.finalPrice, product.pricing?.discountPrice,
     product.pricing?.basePrice, product.pricing?.totalPrice, product.pricing?.price,
   ].some((value) => value !== undefined && value !== null && value !== "");
   const currency = product.currency || product.pricing?.currency || "SAR";
@@ -133,7 +134,7 @@ export default function ProductCard({
               ? (isArabic ? "إزالة الخدمة" : "Remove service")
               : insufficientAvailability
                 ? (isArabic ? `المتاح ${availableSeats} فقط` : `Only ${availableSeats} available`)
-                : (isArabic ? "إضافة إلى الخدمات المختارة" : "Add to selected services")}
+                : (addLabel || (isArabic ? "إضافة إلى الخدمات المختارة" : "Add to selected services"))}
             disabled={!isSelected && insufficientAvailability}
             onClick={isSelected ? handleRemove : handleAdd}
           />
@@ -222,7 +223,7 @@ export default function ProductCard({
                 <Plus size={16} />
                 {insufficientAvailability
                   ? (isArabic ? `المتاح ${availableSeats} فقط` : `Only ${availableSeats} available`)
-                  : (isArabic ? "إضافة" : "Add")}
+                  : (addLabel || (isArabic ? "إضافة" : "Add"))}
               </Button>
             )
           )}
